@@ -89,7 +89,7 @@ void process(Talker& t, float* frame, const Settings& cfg, bool test_talk) {
                        (cfg.key && device::key_down(cfg.key));
   // What goes to the other players.
   if (cfg.mode == 1 ? over : pressed) t.hold = cfg.mode == 1 ? kHoldOpenMic : kHoldPushToTalk;
-  const bool live = cfg.enabled && st.session.load(std::memory_order_relaxed);
+  const bool live = cfg.enabled && !cfg.muted && st.session.load(std::memory_order_relaxed);
   const bool send = live && t.hold > 0;
   // "Hear yourself": open mic through its gate, so the threshold can be set by ear; push to talk all the time
   // (no button to hold in the launcher's window).
@@ -152,6 +152,7 @@ void worker() {
     Talker talker;
     float frame[kFrame];
     int filled = 0;
+    bool mute_key_was = false;
     double phase = 0;
     auto next_tick = std::chrono::steady_clock::now();
     for (;;) {
@@ -173,7 +174,11 @@ void worker() {
       }
       if (filled < kFrame) continue;
       filled = 0;
-      process(talker, frame, cfg, test_talk);
+      // The easy mute's key, read every 20 ms while the microphone runs (it always does in a voice session).
+      const bool mute_key = cfg.mute_key && device::key_down(cfg.mute_key);
+      if (mute_key && !mute_key_was) { toggle_mute(); host::log("voice: %s by its key", settings().muted ? "muted" : "unmuted"); }
+      mute_key_was = mute_key;
+      process(talker, frame, settings(), test_talk);
     }
     if (talker.encoder) opus_encoder_destroy(talker.encoder);
     if (tone_hz <= 0) device::capture_close();

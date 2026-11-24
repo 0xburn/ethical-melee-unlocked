@@ -3,7 +3,9 @@
 // "hear yourself" where no game audio runs.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #ifdef _WIN32
+#ifndef NOMINMAX
 #define NOMINMAX
+#endif
 #include "voice_device.h"
 #include "host.h"
 #include <windows.h>

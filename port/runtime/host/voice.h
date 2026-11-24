@@ -31,6 +31,8 @@ struct Settings {
   int placement = 0;           // 0 = 2D (pan and distance), 1 = 3D (beta)
   int key = 0;                 // keyboard push to talk (virtual key), 0 = none (keyboard players may bind V and others)
   bool dpad_down = true;       // D-pad Down is push to talk
+  bool muted = false;          // the easy mute: nobody heard and the microphone not sent (saved)
+  int mute_key = 0x74;         // the key that flips `muted` while the game has focus (VK_F5), 0 = none
 };
 void configure(const Settings& settings);   // any thread
 Settings settings();
@@ -61,6 +63,8 @@ void set_muted(int player, bool muted);
 bool muted(int player);
 bool talking(int player);                    // their voice is playing now
 bool sending();                              // this player's microphone is going out now
+void toggle_mute();                          // the easy mute (F5 by default): flips Settings::muted and saves through the panel
+bool mute_changed_since(unsigned* seen);     // the panel's cue to save after the key flipped it
 
 // ---- settings panel
 struct Device { std::string id, name; };

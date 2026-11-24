@@ -149,6 +149,7 @@ def main():
     ap.add_argument("--threshold", type=int, default=40, help="--talk open: voice_threshold (the tone reads 75)")
     ap.add_argument("--placement", type=int, default=0, choices=[0, 1])
     ap.add_argument("--off", type=int, default=0, choices=[0, 1, 2], help="this player keeps voice chat off")
+    ap.add_argument("--mute", type=int, default=0, choices=[0, 1, 2], help="this player starts with the easy mute on")
     ap.add_argument("--slippi", action="store_true", help="no MELEE_TEST_VOICE_PEER: the pairing stays a Slippi one")
     ap.add_argument("--range", type=int, default=0, help="voice_range for both (0: the default)")
     ap.add_argument("--lag-ms", type=int, default=0)
@@ -184,6 +185,8 @@ def main():
                 lines += "voice_enabled 1\n"
             if args.range:
                 lines += f"voice_range {args.range}\n"
+            if args.mute == i + 1:
+                lines += "voice_muted 1\n"
             if args.placement:
                 lines += f"voice_placement {args.placement}\n"
             if i == 0 and args.talk == "open":
@@ -243,7 +246,7 @@ def main():
         for i, v in enumerate(voices):
             if v["session_on"] or v["sent"] or v["received"]:
                 problems.append(f"P{i + 1} had voice: {v}")
-    elif args.talk == "open" and args.threshold > 75:
+    elif (args.talk == "open" and args.threshold > 75) or args.mute == 1:
         for i, v in enumerate(voices):
             if not v["session_on"]:
                 problems.append(f"P{i + 1} voice session never started")
@@ -272,7 +275,10 @@ def main():
             tone = (left + right) / max(other, 1e-9)
             side = (right - left) / max(left + right, 1e-9)
         print(f"P2 heard: tone {tone:.1f}x the neighbour band, balance {side:+.3f} (right positive)")
-        if tone < 5:
+        if args.mute == 2:   # muted: the frames arrive, nothing is heard
+            if tone >= 5:
+                problems.append(f"P2 is muted but heard the tone ({tone:.2f}x)")
+        elif tone < 5:
             problems.append(f"the tone is not in P2's recording ({tone:.2f}x)")
         rows = talking = 0
         trace = out / "p2" / "voice.csv"
@@ -296,7 +302,7 @@ def main():
                   f"(volume spread {aligned['volume_sd']:.3f}), balance vs pan r={aligned['r_pan']:.3f} "
                   f"(pan spread {aligned['pan_sd']:.3f}, {aligned['n_pan']} moments)")
             # Steady talk over one game: the recording's envelope is the placement's (menus between games play centred).
-            judged = args.talk == "env" and not args.loss_pct and not args.jitter_ms and args.games == 1
+            judged = args.talk == "env" and not args.loss_pct and not args.jitter_ms and args.games == 1 and not args.mute
             if judged and aligned['volume_sd'] > 0.05 and aligned['r_volume'] < 0.8:
                 problems.append(f"loudness does not follow distance (r={aligned['r_volume']:.3f})")
             if judged and aligned['pan_sd'] > 0.1 and aligned['n_pan'] > 20 and aligned['r_pan'] < 0.8:

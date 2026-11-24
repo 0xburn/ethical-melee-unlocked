@@ -21,6 +21,8 @@ std::mutex g_settings_mutex;
 Settings g_settings;
 std::atomic<bool> g_enabled{false}, g_monitor{false};
 std::atomic<int> g_volume{100}, g_range{260}, g_placement{0};
+std::atomic<bool> g_muted_all{false};
+std::atomic<unsigned> g_mute_flips{0};
 
 std::atomic<bool> g_in_match{false};
 std::atomic<unsigned> g_present{0};
@@ -114,7 +116,7 @@ void mix_core(float* acc, size_t frames, uint32_t rate, double master) {
     const size_t need = (size_t)(s.position + frames * step) + 2;
     while (s.fifo.size() - s.read < need) if (!decode_frame(s)) break;
     const size_t available = s.fifo.size() - s.read;
-    const bool heard = is_monitor ? monitor : enabled;
+    const bool heard = is_monitor ? monitor : enabled && !g_muted_all.load(std::memory_order_relaxed);
     g_talking[index].store(available > 1 && heard, std::memory_order_relaxed);
     if (available < 2) { s.gain_left = s.gain_right = 0; s.position = 0; continue; }
     const Placement p = placement_of(index);
@@ -211,6 +213,7 @@ void configure(const Settings& in) {
     g_settings = s;
   }
   g_enabled.store(s.enabled); g_volume.store(s.volume); g_range.store(s.range); g_placement.store(s.placement);
+  g_muted_all.store(s.muted);
   detail::capture_wake();
 }
 Settings settings() {
@@ -232,6 +235,8 @@ bool load_setting(const std::string& key, const std::string& value) {
   else if (key == "voice_placement") s.placement = n;
   else if (key == "voice_key") s.key = n;
   else if (key == "voice_dpad_down") s.dpad_down = n != 0;
+  else if (key == "voice_muted") s.muted = n != 0;
+  else if (key == "voice_mute_key") s.mute_key = n;
   else return true;   // a later build's key: ours, ignored
   configure(s);
   return true;
@@ -242,7 +247,8 @@ std::string saved_settings() {
          "\nvoice_device " + s.device + "\nvoice_gain " + std::to_string(s.gain) + "\nvoice_threshold " +
          std::to_string(s.threshold) + "\nvoice_volume " + std::to_string(s.volume) + "\nvoice_range " +
          std::to_string(s.range) + "\nvoice_placement " + std::to_string(s.placement) + "\nvoice_key " +
-         std::to_string(s.key) + "\nvoice_dpad_down " + std::to_string(s.dpad_down ? 1 : 0);
+         std::to_string(s.key) + "\nvoice_dpad_down " + std::to_string(s.dpad_down ? 1 : 0) +
+         "\nvoice_muted " + std::to_string(s.muted ? 1 : 0) + "\nvoice_mute_key " + std::to_string(s.mute_key);
 }
 
 void receive(int player, uint16_t sequence, uint8_t flags, const uint8_t* opus, size_t size) {
@@ -267,6 +273,19 @@ void set_scene(bool in_match, const Vec2 positions[kPlayers], unsigned present, 
 }
 
 namespace detail { uint64_t received_frames() { return g_received.load(std::memory_order_relaxed); } }
+
+void toggle_mute() {
+  Settings s = settings();
+  s.muted = !s.muted;
+  configure(s);
+  g_mute_flips.fetch_add(1);
+}
+bool mute_changed_since(unsigned* seen) {
+  const unsigned now = g_mute_flips.load();
+  if (!seen || *seen == now) return false;
+  *seen = now;
+  return true;
+}
 
 void set_muted(int player, bool muted) { if (player >= 0 && player < kPlayers) g_muted[player].store(muted); }
 bool muted(int player) { return player >= 0 && player < kPlayers && g_muted[player].load(); }

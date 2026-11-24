@@ -25,6 +25,19 @@ static void voice_meter(float level, int threshold, bool open_mic) {
 // displays and the FPS counter): "You" while your microphone goes out, then each player heard right now.
 static void draw_voice_overlay() {
   if (!host::voice::session_active()) return;
+  const host::voice::Settings cfg = host::voice::settings();
+  if (cfg.muted) {   // the easy mute: say so, and how to undo it
+    const OverlayBounds bounds = overlay_bounds();
+    ImGui::SetNextWindowPos(ImVec2(bounds.left + 12, bounds.bottom - 12), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+    ImGui::SetNextWindowBgAlpha(0.55f);
+    ImGui::Begin("VoiceMuted", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                          ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing);
+    clamp_overlay_window();
+    if (cfg.mute_key == 0x74) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), "Voice chat muted (F5)");
+    else ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.4f, 1.0f), "Voice chat muted");
+    ImGui::End();
+    return;
+  }
   const auto names = slippi::online::player_names_for_overlay();
   const bool me = host::voice::sending();
   bool others = false;
@@ -55,6 +68,18 @@ static bool settings_voice_chat() {
     ImGui::SetTooltip("Off by default. You hear and talk to the other players of a YouGame match who turned it on too.\n"
                       "A change applies from your next match.");
   ImGui::BeginDisabled(!v.enabled);
+  if (settings_toggle("Mute voice chat", &v.muted)) changed = true;
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("Nobody is heard and your microphone is not sent, until you turn it off again. The mute key does the same\n"
+                      "in game (F5 unless changed below). Voice chat stays on, so unmuting needs no new match.");
+  {
+    struct Key { const char* name; int code; };
+    static const Key keys[] = {{"None", 0}, {"F2", 0x71}, {"F3", 0x72}, {"F4", 0x73}, {"F5", 0x74}, {"M", 'M'}, {"Pause", 0x13}, {"Scroll Lock", 0x91}};
+    const char* names[sizeof keys / sizeof keys[0]];
+    int choice = 0;
+    for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); ++i) { names[i] = keys[i].name; if (keys[i].code == v.mute_key) choice = i; }
+    if (settings_combo("Mute key", &choice, names, (int)(sizeof keys / sizeof keys[0]))) { v.mute_key = keys[choice].code; changed = true; }
+  }
 
   // Microphone
   static std::vector<host::voice::Device> mics;

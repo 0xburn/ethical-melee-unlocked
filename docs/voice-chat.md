@@ -14,6 +14,7 @@ match.
 
 | Setting | What it does |
 |---|---|
+| Mute voice chat | The easy mute: nobody is heard and your microphone is not sent. F5 flips it in game (the Mute key setting changes it); "Voice chat muted (F5)" shows bottom left while on. Saved |
 | Microphone | The capture device (the system default unless one is picked) |
 | Mode | Push to talk (default) or Open mic |
 | D-pad Down is push to talk | Hold D-pad Down on any controller, in menus and matches |
@@ -54,6 +55,11 @@ to replays and goes through no server of ours.
 
 The listener keeps about 60 ms of voice per talker (`voice_jitter.h`) and mixes it straight into the
 output device beside the music, so the game's own sound latency is unchanged.
+
+## Who can use it
+
+Every player, in every YouGame match: Ranked, Unranked, Friends, Doubles, Squad Strike. It needs no extension and
+no launcher: a copy started on its own that joins a YouGame match has it too. Opt-in for each player.
 
 ## Engines
 

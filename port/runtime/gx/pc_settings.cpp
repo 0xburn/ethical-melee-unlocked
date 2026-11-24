@@ -12703,6 +12703,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       draw_lcancel_overlays();
       draw_discord_invite_overlay();
       draw_voice_overlay();
+      { static unsigned voice_mute_seen = 0; if (host::voice::mute_changed_since(&voice_mute_seen)) state.dirty = true; }   // F5 flipped it: save
       if (options.skin_online_notice) draw_skin_online_notice();
     }
     // The plain readouts: frame rate and, while online, the ping. Small, top left, no window

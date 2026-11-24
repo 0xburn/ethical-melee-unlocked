@@ -177,11 +177,45 @@ static void test_mix() {
   CHECK(three_d.left > three_d.right && three_d.left > 500);
 }
 
+// A one-second burst then silence, as push to talk sends it, with the output pulled in 10 ms callbacks
+// while the packets arrive in real time: the voice plays about as long as it was sent, then stops being
+// "talking". (Overnight pair run: player 2 showed player 1 talking for 238 of every 240 frames.)
+static void test_burst_ends() {
+  Settings s;
+  s.enabled = true;
+  configure(s);
+  Vec2 positions[kPlayers] = {};
+  set_scene(false, positions, 0, 0);
+  int error = 0;
+  OpusEncoder* enc = opus_encoder_create(kSampleRate, 1, OPUS_APPLICATION_VOIP, &error);
+  float pcm[kFrame];
+  double phase = 0;
+  std::vector<float> out(480 * 2);
+  int talking_callbacks = 0, total = 0;
+  static uint16_t sequence = 1000;
+  for (int cb = 0; cb < 400; ++cb) {   // 4 s of 10 ms callbacks
+    if (cb % 2 == 0 && cb / 2 < 50) {   // 50 frames = 1 s, one every 20 ms
+      for (float& v : pcm) { v = 0.25f * (float)std::sin(phase); phase += 2 * 3.14159265358979 * 440 / kSampleRate; }
+      uint8_t packet[wire::kMaxOpus];
+      const int n = opus_encode_float(enc, pcm, kFrame, packet, sizeof packet);
+      receive(2, sequence++, cb / 2 == 49 ? wire::kFlagEnd : 0, packet, (size_t)n);
+    }
+    std::fill(out.begin(), out.end(), 0.0f);
+    mix(out.data(), 480, kSampleRate, 1.0);
+    ++total;
+    if (talking(2)) ++talking_callbacks;
+  }
+  opus_encoder_destroy(enc);
+  std::printf("burst: talking in %d of %d callbacks (sent for 100)\n", talking_callbacks, total);
+  CHECK(talking_callbacks >= 90 && talking_callbacks <= 130);
+}
+
 int main() {
   test_scene();
   test_wire();
   test_jitter();
   test_mix();
+  test_burst_ends();
   if (g_failures) { std::printf("voice: %d failures\n", g_failures); return 1; }
   std::printf("voice: all passed\n");
   return 0;

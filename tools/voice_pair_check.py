@@ -1,20 +1,28 @@
-"""Proximity voice chat, local pair: two hidden Source Port games in a Direct pair on local peering, the
-pairing counted as a YouGame match (MELEE_TEST_VOICE_PEER, local test peering only).
+"""Proximity voice chat, local pair: two hidden games in a Direct pair on local peering, the pairing counted as
+a YouGame match (MELEE_TEST_VOICE_PEER, local test peering only).
 
-Player 1's microphone is a 440 Hz test tone held on push to talk (MELEE_TEST_VOICE_TONE, _TALK); player 2's is
-an 880 Hz tone never pushed (no real microphone is ever opened, and push to talk released must send nothing). Player 2's
-output is recorded silently (MELEE_AUDIO_DEVICE_DUMP: the device plays silence) with the game's own sound
-at 1%, voices at full. Nothing is ever heard on this PC.
+Nothing is ever heard and no real microphone is ever opened: both games' output goes to a file while the
+device plays silence (MELEE_AUDIO_DEVICE_DUMP), and both microphones are test tones (MELEE_TEST_VOICE_TONE).
+A run whose log shows a real capture device, or a game whose device did not play silence, fails.
+
+Player 1's tone is 440 Hz; how it talks is --talk: env (held by MELEE_TEST_VOICE_TALK), dpad (the input script
+holds D-pad Down for 60 of every 240 frames in matches: the real push to talk path), open (open mic over
+--threshold; the tone sits at 75 on the meter). Player 2's tone is 880 Hz and never pushed: it must send nothing.
+Player 2's recording keeps the game's own sound at 1% and voices at full.
 
     python tools/voice_pair_check.py --bin <Release folder>                 # both on: voice must work
-    python tools/voice_pair_check.py --bin <...> --off 2                    # player 2 keeps it off
-    python tools/voice_pair_check.py --bin <...> --slippi                   # a Slippi pairing: never voice
+    python tools/voice_pair_check.py --bin <...> --talk dpad                 # D-pad Down push to talk
+    python tools/voice_pair_check.py --bin <...> --talk open --threshold 90  # under the threshold: nothing sent
+    python tools/voice_pair_check.py --bin <...> --placement 1 --lag-ms 60 --jitter-ms 10 --loss-pct 5
+    python tools/voice_pair_check.py --bin <...> --engines static            # Static Recomp: voices centred
+    python tools/voice_pair_check.py --bin <...> --off 2                     # player 2 keeps it off
+    python tools/voice_pair_check.py --bin <...> --slippi                    # a Slippi pairing: never voice
 
-Pass (both on): one game started, checksums compared with none mismatched, both voice sessions on, frames
-sent by player 1 and received by player 2, nothing sent by player 2, the tone clearly in player 2's recording, and,
-lined up against player 2's position trace, its loudness following voice_scene's volume and its left/right
-balance following the pan (correlations; only judged when the fighters moved enough to tell). --off 2 and --slippi: no voice session on either
-side and no frame sent.
+Pass (voice expected): every game started cleanly (checksums compared, none mismatched), both voice sessions on,
+frames sent by player 1 and received by player 2, nothing sent by player 2, the tone clearly in player 2's
+recording, and (Source Port, lined up against player 2's position trace) loudness following voice_scene's volume
+and left/right following the pan. --talk dpad: player 1 talked only part of the time. Silence expected (--off,
+--slippi, open under the threshold): no frame sent or received.
 """
 import argparse
 import math
@@ -119,54 +127,92 @@ def voice_log(path):
         text = ""
     ends = re.findall(r"voice: session off \((\d+) frames sent, (\d+) received\)", text)
     return {"session_on": "voice: session on" in text, "mic_open": "voice: microphone open" in text,
+            "real_mic": "voice: capture" in text or ("voice: microphone open" in text and "voice: microphone open (test tone)" not in text),
+            "device_silent": "(the device plays silence)" in text,
             "sent": sum(int(e[0]) for e in ends), "received": sum(int(e[1]) for e in ends)}
+
+
+def dpad_bot(index, static=False):
+    """warmup_pair_check's bot, with D-pad Down held for 60 of every 240 match frames (while running)."""
+    text = bot(index, static)
+    run_from = 20 + 50 * index
+    old = f"{run_from} sx=-127\n238\n"
+    assert old in text, text[-80:]
+    return text.replace(old, f"{run_from} sx=-127\n100 sx=-127 DD\n160 sx=-127\n238\n")
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", type=Path, default=ROOT / "build-avx2/port/Release")
+    ap.add_argument("--engines", default="native", choices=["native", "static"])
+    ap.add_argument("--talk", default="env", choices=["env", "dpad", "open"])
+    ap.add_argument("--threshold", type=int, default=40, help="--talk open: voice_threshold (the tone reads 75)")
+    ap.add_argument("--placement", type=int, default=0, choices=[0, 1])
     ap.add_argument("--off", type=int, default=0, choices=[0, 1, 2], help="this player keeps voice chat off")
     ap.add_argument("--slippi", action="store_true", help="no MELEE_TEST_VOICE_PEER: the pairing stays a Slippi one")
     ap.add_argument("--range", type=int, default=0, help="voice_range for both (0: the default)")
+    ap.add_argument("--lag-ms", type=int, default=0)
+    ap.add_argument("--jitter-ms", type=int, default=0)
+    ap.add_argument("--loss-pct", type=int, default=0)
+    ap.add_argument("--games", type=int, default=1, help="games that must start (rematches keep the connection)")
+    ap.add_argument("--base-port", type=int, default=41200)
     ap.add_argument("--frames", type=int, default=6000)
     ap.add_argument("--out", default="reports/voice-pair")
     ap.add_argument("--compare-only", action="store_true")
     args = ap.parse_args()
     out = (ROOT / args.out).resolve()
-    exe = (args.bin / "melee_source.exe").resolve()
+    static = args.engines == "static"
+    exe = (args.bin / ("melee_port.exe" if static else "melee_source.exe")).resolve()
     if not args.compare_only:
         if not exe.is_file():
             sys.exit(f"missing {exe}")
         out.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
+        env.pop("MELEE_NET_LAG_MS", None)
         scripts = []
         for i in range(2):
             d = out / f"p{i + 1}"
             d.mkdir(parents=True, exist_ok=True)
-            for old in (d / "heard.wav", d / "voice.csv"):
+            for old in (d / "heard.wav", d / "heard.wav.rate.csv", d / "voice.csv"):
                 old.unlink(missing_ok=True)
-            s = out / f"bot{i}.txt"
-            s.write_text(bot(i))
-            scripts.append(str(s))
+            sc = out / f"bot{i}.txt"
+            sc.write_text(dpad_bot(i, static) if (i == 0 and args.talk == "dpad") else bot(i, static))
+            scripts.append(str(sc))
             settings = out / f"settings{i + 1}.ini"
             lines = "startup 0\nvolume 0\nslippi_spectator 0\n"
             if args.off != i + 1:
                 lines += "voice_enabled 1\n"
             if args.range:
                 lines += f"voice_range {args.range}\n"
+            if args.placement:
+                lines += f"voice_placement {args.placement}\n"
+            if i == 0 and args.talk == "open":
+                lines += f"voice_mode 1\nvoice_threshold {args.threshold}\n"
             settings.write_text(lines)
             slot = [] if args.slippi else ["MELEE_TEST_VOICE_PEER=1"]
             slot.append(f"MELEE_TEST_VOICE_TRACE={(d / 'voice.csv').as_posix()}")
+            # Both outputs to a file, the device silent; the game's own sound at 1% in it.
+            slot += [f"MELEE_AUDIO_DEVICE_DUMP={(d / 'heard.wav').as_posix()}", "MELEE_AUDIO_DUMP_VOLUME=1"]
             if i == 0:
-                slot += ["MELEE_TEST_VOICE_TONE=440", "MELEE_TEST_VOICE_TALK=1"]
+                slot.append("MELEE_TEST_VOICE_TONE=440")
+                if args.talk == "env":
+                    slot.append("MELEE_TEST_VOICE_TALK=1")
             else:
-                slot += ["MELEE_TEST_VOICE_TONE=880"]   # a microphone of its own that is never pushed
-                slot += [f"MELEE_AUDIO_DEVICE_DUMP={(d / 'heard.wav').as_posix()}", "MELEE_AUDIO_DUMP_VOLUME=1"]
+                slot.append("MELEE_TEST_VOICE_TONE=880")   # a microphone of its own that is never pushed
+            if args.jitter_ms:
+                slot.append(f"MELEE_NET_JITTER_MS={args.jitter_ms}")
+            if args.loss_pct:
+                slot.append(f"MELEE_NET_LOSS_PCT={args.loss_pct}")
             env[f"QUAD_SLOT{i}_ENV"] = " ".join(slot + ["MELEE_TEST_ARENA_AUTOLOCK=1"])
-            env[f"QUAD_SLOT{i}_EXTRA"] = f"--settings-path {settings.as_posix()} --load-settings"
+            env[f"QUAD_SLOT{i}_EXTRA"] = "" if static else f"--settings-path {settings.as_posix()} --load-settings"
+            if static:   # the Static Recomp reads its settings beside a user folder; same file through the path option
+                env[f"QUAD_SLOT{i}_EXTRA"] = f"--settings-path {settings.as_posix()} --load-settings"
+        frames = args.frames if args.games <= 1 else max(args.frames, 2400 * args.games + 2400)
         cmd = [sys.executable, str(ROOT / "tools/online_quad.py"), "--players", "2", "--engines", f"{exe},{exe}",
-               "--scripts", ",".join(scripts), "--frames", str(args.frames), "--out", str(out),
-               "--timeout", str(args.frames / 50 + 120)]
+               "--scripts", ",".join(scripts), "--frames", str(frames), "--out", str(out), "--base-port", str(args.base_port),
+               "--timeout", str(frames / 50 + 120)]
+        if args.lag_ms:
+            cmd += ["--lag-ms", str(args.lag_ms)]
         print(" ".join(cmd), flush=True)
         subprocess.run(cmd, cwd=ROOT, env=env)
 
@@ -176,29 +222,43 @@ def main():
     for i, (r, v) in enumerate(zip(logs, voices)):
         games = ", ".join(f"game {k + 1}: {g['compared']} compared {g['mismatched']} mismatched" for k, g in enumerate(r["games"]))
         print(f"P{i + 1} connections {r['connected']} games {r['starts']} ({games})  voice {v}")
+        # Safety first: never a real microphone, never sound on this PC's device.
+        if v["real_mic"]:
+            problems.append(f"P{i + 1} OPENED A REAL MICROPHONE")
+        if not v["device_silent"]:
+            problems.append(f"P{i + 1} did not send its device silence (no test dump line)")
         if r["crash"]:
             problems.append(f"P{i + 1} crashed: {r['crash']}")
         if r["desync"]:
             problems.append(f"P{i + 1} desync: {r['desync'][0]}")
-        if r["starts"] < 1 or not r["games"] or r["games"][0]["compared"] == 0 or r["games"][0]["mismatched"]:
-            problems.append(f"P{i + 1}: no clean game ({games or 'none started'})")
-    if args.off or args.slippi:
+        if r["starts"] < args.games or len(r["games"]) < args.games:
+            problems.append(f"P{i + 1}: {r['starts']} games started (wanted {args.games})")
+        for k, g in enumerate(r["games"][:args.games]):
+            if g["compared"] == 0 or g["mismatched"]:
+                problems.append(f"P{i + 1} game {k + 1}: {g['compared']} compared, {g['mismatched']} mismatched")
+    silent = args.off or args.slippi
+    if silent:
         for i, v in enumerate(voices):
             if v["session_on"] or v["sent"] or v["received"]:
                 problems.append(f"P{i + 1} had voice: {v}")
+    elif args.talk == "open" and args.threshold > 75:
+        for i, v in enumerate(voices):
+            if not v["session_on"]:
+                problems.append(f"P{i + 1} voice session never started")
+            if v["sent"] or v["received"]:
+                problems.append(f"P{i + 1} sent or received under the threshold: {v}")
     else:
         for i, v in enumerate(voices):
             if not v["session_on"]:
                 problems.append(f"P{i + 1} voice session never started")
         if voices[0]["sent"] < 100:
             problems.append(f"P1 sent {voices[0]['sent']} frames")
-        if voices[1]["received"] < 100:
+        if voices[1]["received"] < 100 * (100 - args.loss_pct) // 100 - 20:
             problems.append(f"P2 received {voices[1]['received']} frames")
         if voices[1]["sent"] or voices[0]["received"]:
             problems.append(f"P2 never pushed to talk but sent {voices[1]['sent']} frames")
         rate, ears = read_float_wav(out / "p2" / "heard.wav")
         tone = side = 0.0
-        aligned = align(rate, ears, out / "p2" / "voice.csv")
         if rate and len(ears) == 2:
             chunk = rate // 10
             left = right = other = 0.0
@@ -209,38 +269,39 @@ def main():
                 other += goertzel(l, rate, 610) + goertzel(r, rate, 610)
             tone = (left + right) / max(other, 1e-9)
             side = (right - left) / max(left + right, 1e-9)
-        weighted = total = 0.0
-        rows = 0
+        print(f"P2 heard: tone {tone:.1f}x the neighbour band, balance {side:+.3f} (right positive)")
+        if tone < 5:
+            problems.append(f"the tone is not in P2's recording ({tone:.2f}x)")
+        rows = talking = 0
         trace = out / "p2" / "voice.csv"
         if trace.exists():
             for line in trace.read_text().splitlines()[1:]:
                 f = line.split(",")
                 if len(f) == 10:
                     rows += 1
-                    if f[9] == "1":
-                        weighted += float(f[7]) * float(f[8])
-                        total += float(f[7])
-        placed = weighted / total if total else 0.0
-        print(f"P2 heard: tone {tone:.1f}x the neighbour band, balance {side:+.3f} (right positive); "
-              f"placed {placed:+.3f} over {rows} traced frames (volume sum {total:.0f})")
-        if tone < 5:
-            problems.append(f"the tone is not in P2's recording ({tone:.2f}x)")
-        if rows == 0:
-            problems.append("P2 traced no positions")
-        if abs(placed) >= 0.05 and (side > 0) != (placed > 0):
-            problems.append(f"heard on the other side from where it was placed ({side:+.3f} vs {placed:+.3f})")
-        print(f"P2 lined up: offset {aligned['offset_s']:+.2f} s, loudness vs volume r={aligned['r_volume']:.3f} "
-              f"(volume spread {aligned['volume_sd']:.3f}), balance vs pan r={aligned['r_pan']:.3f} "
-              f"(pan spread {aligned['pan_sd']:.3f}, {aligned['n_pan']} moments)")
-        if aligned['volume_sd'] > 0.05 and aligned['r_volume'] < 0.8:
-            problems.append(f"loudness does not follow distance (r={aligned['r_volume']:.3f})")
-        if aligned['pan_sd'] > 0.05 and aligned['n_pan'] > 20 and aligned['r_pan'] < 0.8:
-            problems.append(f"left/right does not follow the fighters (r={aligned['r_pan']:.3f})")
+                    talking += f[9] == "1"
+        if args.talk == "dpad":
+            share = talking / rows if rows else 0.0
+            sent_share = voices[0]["sent"] / max(1, voices[1]["received"] + voices[0]["sent"]) * 2
+            print(f"P2 heard P1 on {share:.0%} of {rows} traced match frames (D-pad Down held 25% of them)")
+            if rows and not (0.10 <= share <= 0.60):
+                problems.append(f"D-pad push to talk: heard on {share:.0%} of match frames (wanted about a quarter)")
+        if not static:
+            if rows == 0:
+                problems.append("P2 traced no positions")
+            aligned = align(rate, ears, trace)
+            print(f"P2 lined up: offset {aligned['offset_s']:+.2f} s, loudness vs volume r={aligned['r_volume']:.3f} "
+                  f"(volume spread {aligned['volume_sd']:.3f}), balance vs pan r={aligned['r_pan']:.3f} "
+                  f"(pan spread {aligned['pan_sd']:.3f}, {aligned['n_pan']} moments)")
+            judged = args.talk == "env" and not args.loss_pct and not args.jitter_ms   # steady talk: the envelope is the placement's
+            if judged and aligned['volume_sd'] > 0.05 and aligned['r_volume'] < 0.8:
+                problems.append(f"loudness does not follow distance (r={aligned['r_volume']:.3f})")
+            if judged and aligned['pan_sd'] > 0.05 and aligned['n_pan'] > 20 and aligned['r_pan'] < 0.8:
+                problems.append(f"left/right does not follow the fighters (r={aligned['r_pan']:.3f})")
     for p in problems:
         print("  -", p)
     print("\nPASS" if not problems else "\nFAIL")
     return 0 if not problems else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -189,8 +189,11 @@ std::vector<float>& scratch(size_t frames) {
   acc.assign(frames * 2, 0.0f);
   return acc;
 }
+// Nothing playing or waiting: the output skips the voice mix entirely. The talking marks are cleared here,
+// since the mix that would clear them does not run (they stayed on from the end of a burst until the next one).
 bool anything_to_mix() {
   for (const auto& s : g_streams) if (s.active || s.pending.load(std::memory_order_relaxed)) return true;
+  for (auto& t : g_talking) t.store(false, std::memory_order_relaxed);
   return false;
 }
 }  // namespace

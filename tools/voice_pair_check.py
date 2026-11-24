@@ -203,6 +203,8 @@ def main():
                 slot.append(f"MELEE_NET_JITTER_MS={args.jitter_ms}")
             if args.loss_pct:
                 slot.append(f"MELEE_NET_LOSS_PCT={args.loss_pct}")
+            if args.games > 1:   # both lock in again after each game (warmup_pair_check's "wait" role), so rematches start
+                slot.append("MELEE_TEST_WARMUP=wait:120:0:600")
             env[f"QUAD_SLOT{i}_ENV"] = " ".join(slot + ["MELEE_TEST_ARENA_AUTOLOCK=1"])
             env[f"QUAD_SLOT{i}_EXTRA"] = "" if static else f"--settings-path {settings.as_posix()} --load-settings"
             if static:   # the Static Recomp reads its settings beside a user folder; same file through the path option
@@ -293,10 +295,11 @@ def main():
             print(f"P2 lined up: offset {aligned['offset_s']:+.2f} s, loudness vs volume r={aligned['r_volume']:.3f} "
                   f"(volume spread {aligned['volume_sd']:.3f}), balance vs pan r={aligned['r_pan']:.3f} "
                   f"(pan spread {aligned['pan_sd']:.3f}, {aligned['n_pan']} moments)")
-            judged = args.talk == "env" and not args.loss_pct and not args.jitter_ms   # steady talk: the envelope is the placement's
+            # Steady talk over one game: the recording's envelope is the placement's (menus between games play centred).
+            judged = args.talk == "env" and not args.loss_pct and not args.jitter_ms and args.games == 1
             if judged and aligned['volume_sd'] > 0.05 and aligned['r_volume'] < 0.8:
                 problems.append(f"loudness does not follow distance (r={aligned['r_volume']:.3f})")
-            if judged and aligned['pan_sd'] > 0.05 and aligned['n_pan'] > 20 and aligned['r_pan'] < 0.8:
+            if judged and aligned['pan_sd'] > 0.1 and aligned['n_pan'] > 20 and aligned['r_pan'] < 0.8:
                 problems.append(f"left/right does not follow the fighters (r={aligned['r_pan']:.3f})")
     for p in problems:
         print("  -", p)

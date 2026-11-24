@@ -122,9 +122,9 @@ void process(Talker& t, float* frame, const Settings& cfg, bool test_talk) {
 
 void worker() {
   State& st = state();
-  const char* tone_text = test_env::getenv("MELEE_TEST_VOICE_TONE");
+  const char* tone_text = host::test_env::getenv("MELEE_TEST_VOICE_TONE");
   const double tone_hz = tone_text ? std::atof(tone_text) : 0.0;
-  const bool test_talk = test_env::getenv("MELEE_TEST_VOICE_TALK") != nullptr;
+  const bool test_talk = host::test_env::getenv("MELEE_TEST_VOICE_TALK") != nullptr;
   bool own_output = false;
   for (;;) {
     {

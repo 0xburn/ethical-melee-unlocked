@@ -52,6 +52,7 @@
 #include "mod_profile.h"
 #endif
 #include "net_trace.h"
+#include "voice.h"   // D-pad Down is push to talk while voice chat runs
 #include "netplay_state.h"
 #include "early_input.h"
 #include "render_options.h"
@@ -1136,7 +1137,7 @@ void handle_online_inputs(const uint8_t* payload, uint32_t size, std::vector<uin
     held = dpad;
     if (pressed & 1) mark(2);
     if (pressed & 2) mark(3);
-    if (pressed & 4) mark(4);
+    if ((pressed & 4) && !(host::voice::session_active() && host::voice::settings().dpad_down)) mark(4);   // else push to talk
   }
   std::memcpy(g_trace_record.pad, inputs, PAD_DATA_SIZE);
   g_trace_open = true;

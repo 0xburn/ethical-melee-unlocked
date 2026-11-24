@@ -97,6 +97,9 @@ enum NetMsg : uint8_t {
   // pads, slippi_port_inputs.h), so between builds with the third capability byte it rides 0xE9 and
   // caps3 bit 0x10, and toward those two releases 0xE5 (NP_MSG_MU_WARMUP_UPSTREAM).
   NP_MSG_MU_WARMUP = 0xE9,
+  // Melee Unlocked only: one 20 ms frame of proximity voice chat (host/voice_wire.h), in a YouGame match only,
+  // sent only to a peer whose build message carried MU_BUILD_CAPS3_VOICE. Unreliable, on the pads' channel.
+  NP_MSG_MU_VOICE = 0xEA,
 };
 static_assert(NP_MSG_MU_SETUP_HASH == MU_SETUP_HASH_MSG, "one setup hash id");
 // The warm-up message's id on the wire toward (and from) Melee Unlocked 0.9.215 and 0.9.216, which have
@@ -110,6 +113,8 @@ constexpr uint8_t MU_BUILD_CAPS3_WARMUP = 0x10;
 // pausing goes off only when every peer sends 0x20 (and the setup hash covers the pause bit anyway).
 constexpr uint8_t MU_BUILD_CAPS3_PAUSE_RULE = 0x20;
 constexpr uint8_t MU_BUILD_CAPS3_NO_PAUSE = 0x40;
+// 0x80: this player has voice chat on and takes NP_MSG_MU_VOICE (YouGame matches only; never sent to Slippi).
+constexpr uint8_t MU_BUILD_CAPS3_VOICE = 0x80;
 // First capability byte bit Melee Unlocked 0.9.215 and 0.9.216 read as warm-up (their 0xE5 messages).
 constexpr uint8_t MU_BUILD_CAPS_UPSTREAM_WARMUP = 0x80;
 
@@ -373,6 +378,7 @@ class NetplayClient {
                        bool gecko = false;            // takes Gecko code messages (NP_MSG_MU_GECKO)
                        bool warmup = false;           // takes and sends warm-up messages (NP_MSG_MU_WARMUP)
                        bool pause_rule = false, no_pause = false;   // MU_BUILD_CAPS3_PAUSE_RULE / _NO_PAUSE
+                       bool voice = false;            // voice chat on and takes NP_MSG_MU_VOICE (MU_BUILD_CAPS3_VOICE)
                        int8_t port_colour[2] = {-1, -1}; };   // their port colour choices (1.0.2 on), -1 none
   // Warm-up (slippi_warmup.h): tell every opponent whose build takes it that this player is warming up
   // in Training (true) or on the character select (false), and the character picked there (Slippi's
@@ -530,6 +536,9 @@ class NetplayClient {
   std::deque<std::vector<uint8_t>> gecko_inbox_;
   std::atomic<int8_t> remote_warmup_[REMOTE_PLAYER_MAX] = {-1, -1, -1};   // NP_MSG_MU_WARMUP, by remote index
   std::atomic<bool> yougame_peer_{false};
+  std::atomic<bool> sent_voice_{false};     // this side's build said voice chat (MU_BUILD_CAPS3_VOICE)
+  std::atomic<bool> voice_session_{false};  // host::voice session started by this connection
+  void StartVoiceIfBoth();
   std::atomic<int32_t> remote_pick_[REMOTE_PLAYER_MAX] = {-1, -1, -1};    // and the pick it carried
   void SendBuild();
   // Pick previews. pick_mutex_ is a leaf: never held while taking another lock (SendAsync and

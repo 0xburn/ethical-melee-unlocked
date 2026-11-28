@@ -2417,10 +2417,17 @@ void fill_rect(ImDrawList* dl, float x0, float y0, float x1, float y1, uint32_t 
 }  // namespace gold
 void font_ensure() { font_ready(); }
 
+bool g_open_ghosts = false;   // open_on_fight_a_pro: the next open shows Fight a pro
+void open_on_fight_a_pro() { g_open_ghosts = true; }
 void opened() {
   if (g_stack.empty()) g_stack.push_back(Level{});
   // Back to the top level unless the player is mid-way through a page.
   while (g_stack.size() > 1 && (g_stack.back().page == Page::Code || g_stack.back().page == Page::Stronger)) g_stack.pop_back();
+  if (g_open_ghosts) {
+    g_open_ghosts = false;
+    while (g_stack.size() > 1) g_stack.pop_back();
+    g_stack.push_back(Level{Page::Ghosts, 0, 0});
+  }
   g_page_changed_at = ImGui::GetTime();
   g_prev_buttons = 0xFFFF;
   g_error.clear();

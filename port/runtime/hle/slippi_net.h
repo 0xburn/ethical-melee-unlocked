@@ -134,6 +134,11 @@ constexpr uint8_t MU_BUILD_CAPS4_20XX103 = 0x04;
 // person's by port as in a plain Direct match. Only when every peer sends it: the stage is in the setup
 // hash, so a build that keeps the room's own draw would refuse the match.
 constexpr uint8_t MU_BUILD_CAPS4_ARENA_STAGE_PICK = 0x08;
+// 0x20 an arena room's frozen setup keeps the frozen Pokemon Stadium the people picked (the played pick's alt stage
+// mode, B-1557). Only when every peer sends it: the mode is in the setup hash, so a build that plays it unfrozen would
+// refuse the match; without it everyone plays Stadium unfrozen. (0x10 is the Music & Video plugin's.)
+constexpr uint8_t MU_BUILD_CAPS4_FROZEN_STADIUM = 0x20;
+bool frozen_stadium_advertised();   // this build sends it (tests can leave it out: MELEE_TEST_NO_FROZEN_STADIUM)
 // First capability byte bit Melee Unlocked 0.9.215 and 0.9.216 read as warm-up (their 0xE5 messages).
 constexpr uint8_t MU_BUILD_CAPS_UPSTREAM_WARMUP = 0x80;
 // MU_BUILD fourth capability byte: takes and sends Together messages (NP_MSG_MU_MEDIA). Announced only while the Music &
@@ -413,6 +418,7 @@ class NetplayClient {
                        bool controls = false;         // MU_BUILD_CAPS4_CONTROLS (NP_MSG_MU_CONTROLS)
                        bool melee103 = false;         // MU_BUILD_CAPS4_20XX103
                        bool arena_stage_pick = false; // MU_BUILD_CAPS4_ARENA_STAGE_PICK
+                       bool frozen_stadium = false;   // MU_BUILD_CAPS4_FROZEN_STADIUM
                        bool media = false;            // MU_BUILD_CAPS4_MEDIA: takes Together messages (a plugin)
                        int8_t port_colour[2] = {-1, -1}; };   // their port colour choices (1.0.2 on), -1 none
   // Warm-up (slippi_warmup.h): tell every opponent whose build takes it that this player is warming up

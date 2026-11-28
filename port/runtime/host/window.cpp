@@ -409,7 +409,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (w & 8) { g_pip_answer.store((int)(w & 3)); return 0; }
     if (w & 32) { g_spectate_choice.store((int)((w >> 8) & 3)); return 0; }   // the match window chose a view
-    if (w & 8192) { g_spectate_action.store((int)((w >> 8) & 3)); return 0; }   // a button on the match window
+    if (w & 8192) { g_spectate_action.store((int)((w >> 8) & 7)); return 0; }   // a button on the match window
     if (w & 64) {   // the game that opened us set one
       options.spectate_view = (int)((w >> 8) & 3);
       log("spectate: view %d set by the room's game", options.spectate_view);
@@ -992,7 +992,7 @@ void window_report_spectate_view(int view) {
 }
 int window_spectate_choice() { return g_spectate_choice.exchange(-1); }
 void window_report_spectate_action(int action) {
-  if (options.spectate_owner) PostMessageW((HWND)(uintptr_t)options.spectate_owner, pip_message(), (WPARAM)(8192 | ((action & 3) << 8)), 0);
+  if (options.spectate_owner) PostMessageW((HWND)(uintptr_t)options.spectate_owner, pip_message(), (WPARAM)(8192 | ((action & 7) << 8)), 0);
 }
 int window_spectate_action() { return g_spectate_action.exchange(-1); }
 int window_pip_mode() { return g_pip; }

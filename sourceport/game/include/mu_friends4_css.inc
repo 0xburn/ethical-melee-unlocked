@@ -2446,6 +2446,12 @@ static void mu_friends4_css_frame(void)
         static int ready_frames;
         extern const char* mu_test_getenv(const char* name);
         const char* test_stage = mu_test_getenv("MELEE_TEST_LOBBY_STAGE");
+        /* MELEE_TEST_LOBBY_HUMANS=<n>: and only once n people sit in the home (a friend on another PC joined). */
+        const char* test_humans = mu_test_getenv("MELEE_TEST_LOBBY_HUMANS");
+        int humans = 0, s;
+        for (s = 0; mu_f4.view_ok && s < mu_f4.view.seat_count && s < MU_LOBBY_SEATS; ++s)
+            humans += mu_f4.view.seats[s].kind == MU_LOBBY_KIND_HUMAN;
+        if (test_humans != NULL && *test_humans && humans < test_humans[0] - '0') test_stage = NULL;
         if (test_stage != NULL && *test_stage && mu_f4.view_ok && mu_f4_host() && !mu_f4.leaving &&
             (mu_f4.view.block_hint == MU_LOBBY_HINT_PRESS_START ||
              (mu_f4_doubles() && (mu_f4.view.block_hint == MU_LOBBY_HINT_START_SEARCH ||

@@ -1038,6 +1038,7 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
         remote_build_[pidx].controls = has_caps4 && (caps4 & MU_BUILD_CAPS4_CONTROLS) != 0;
         remote_build_[pidx].melee103 = has_caps4 && (caps4 & MU_BUILD_CAPS4_20XX103) != 0;
         remote_build_[pidx].arena_stage_pick = has_caps4 && (caps4 & MU_BUILD_CAPS4_ARENA_STAGE_PICK) != 0;
+        remote_build_[pidx].frozen_stadium = has_caps4 && (caps4 & MU_BUILD_CAPS4_FROZEN_STADIUM) != 0;
         remote_build_[pidx].media = has_caps4 && (caps4 & MU_BUILD_CAPS4_MEDIA) != 0 && mu_plugin::media_loaded();
         remote_build_[pidx].port_colour[0] = has_colours && colour1 >= 1 && colour1 <= 4 ? (int8_t)(colour1 - 1) : (int8_t)-1;
         remote_build_[pidx].port_colour[1] = has_colours && colour2 >= 1 && colour2 <= 4 ? (int8_t)(colour2 - 1) : (int8_t)-1;
@@ -1288,6 +1289,13 @@ void NetplayClient::SendGamePrepStep(const GamePrepStep& step) {
   SendAsync(std::move(p)); // reliable, ordered channel 0, like Slippi
 }
 
+// Tests (hidden runs): MELEE_TEST_NO_FROZEN_STADIUM=1 leaves MU_BUILD_CAPS4_FROZEN_STADIUM out, as a build before it.
+static bool test_no_frozen_stadium() {
+  static const bool on = [] { const char* v = host::test_env::getenv("MELEE_TEST_NO_FROZEN_STADIUM"); return v && *v == '1'; }();
+  return on;
+}
+bool frozen_stadium_advertised() { return !test_no_frozen_stadium(); }
+
 void NetplayClient::SendBuild() {
   // Tests only: behave like Slippi Dolphin, which never sends a build.
   if (host::test_env::getenv("MELEE_TEST_NO_BUILD_MESSAGE")) { host::log("slippi: build message suppressed (test)"); return; }
@@ -1363,10 +1371,8 @@ void NetplayClient::SendBuild() {
   }
   // The fourth capability byte (MU_BUILD_CAPS4_*). Older builds stop reading at the port colours.
   // With the SHFFL plugin loaded (host/mu_plugin.h) it also says Together messages are taken; without it, as before.
-  if (mu_plugin::media_loaded())
-    *p << (uint8_t)((controls::advertise() ? MU_BUILD_CAPS4_CONTROLS | MU_BUILD_CAPS4_20XX103 : 0) | MU_BUILD_CAPS4_ARENA_STAGE_PICK | MU_BUILD_CAPS4_MEDIA);
-  else
-    *p << (uint8_t)((controls::advertise() ? MU_BUILD_CAPS4_CONTROLS | MU_BUILD_CAPS4_20XX103 : 0) | MU_BUILD_CAPS4_ARENA_STAGE_PICK);
+  *p << (uint8_t)((controls::advertise() ? MU_BUILD_CAPS4_CONTROLS | MU_BUILD_CAPS4_20XX103 : 0) | MU_BUILD_CAPS4_ARENA_STAGE_PICK |
+                  (mu_plugin::media_loaded() ? MU_BUILD_CAPS4_MEDIA : 0) | (test_no_frozen_stadium() ? 0 : MU_BUILD_CAPS4_FROZEN_STADIUM));
   host::log("slippi: sending build: %s%s%s", me.mod_view ? "mod " : "retail game", me.mod_view ? name.c_str() : "",
             early ? " (takes early inputs)" : "");
   SendAsync(std::move(p));
@@ -1805,7 +1811,8 @@ void NetplayClient::SendAsync(std::unique_ptr<Packet> packet) {
 
 void NetplayClient::ThreadFunc() {
   uint64_t start_time = time_ms();
-  const uint64_t timeout = kConnectTimeoutMs;
+  // Three machines or more: their punches end seconds apart (yougame_link punch), so each waits for the others 20 s.
+  const uint64_t timeout = remote_player_count_ > 1 ? 20000 : kConnectTimeoutMs;
   std::vector<bool> connections(remote_player_count_, false);
   std::vector<ENetAddress> remote_addrs;
   for (int i = 0; i < remote_player_count_; ++i) remote_addrs.push_back(server_[i] ? server_[i]->address : ENetAddress{});

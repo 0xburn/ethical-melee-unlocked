@@ -437,6 +437,7 @@ void invite();
 int invite_state(std::string* error = nullptr);
 // Side connections for the Lobby (slippi_arena.cpp): 0 the door, a room on this player's own code that sends
 // friends on to the lobby they are in; 1 the messenger, a short visit to a friend's code room with an invite.
+// 2 the board: the room public Lobbies list themselves on (slippi_arena.cpp public_tick).
 // Each is its own room connection (ticket, socket, pings); state as above (2 open, -1 failed or ended).
 void side_open(int which, const std::string& code);
 void side_close(int which);

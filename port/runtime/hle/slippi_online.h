@@ -238,6 +238,8 @@ struct GameFacts {
   int64_t rng = -1;   // the match's rng offset: the same on both players' games
 };
 GameFacts last_game_facts();
+// A code match's team by port as played (an Arena room's Teams colours too); false outside a team game.
+bool match_port_teams(int out[6]);
 // Ports (bit per 0-based port) the netcode marked disconnected in the current or last match.
 unsigned disconnected_ports();
 // The character (and costume) the local player has picked on the online character select, false
@@ -284,7 +286,8 @@ bool arena_pop_from_match(std::vector<uint8_t>& out);
 // not locked in (the arena test harness only, where nobody presses Start). True if it did.
 // random_stage false: the character only, the stage left to the stage select (a rematch's loser
 // counterpicks there; the warm-up tests play it so).
-bool arena_lock_in(uint8_t character, uint8_t color, bool random_stage = true);
+// team: the team colour to lock in with (0 red, 1 blue, 2 green; tests and an Arena room's Teams), -1 the select's own.
+bool arena_lock_in(uint8_t character, uint8_t color, bool random_stage = true, int team = -1);
 // Counts arena pairings: the room bumps it each time it starts a search for a new opponent, and the
 // online character select gives the first game's stage pick to player 1, as a peer-to-peer session
 // does (a fresh pair has no previous winner). 0 outside a room.

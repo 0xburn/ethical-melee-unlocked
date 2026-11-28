@@ -533,6 +533,9 @@ void triples_setup_ports(std::vector<uint8_t>& block, size_t players, bool teams
 // A six-seat Friends room's match with 5 or 6 ports (people first, CPUs after: 4 people and 2 CPUs too).
 // Set with the match state from the room's frozen setup (prepare_online_match_state).
 static bool g_lobby_six = false;
+// A code match's team by port (its plan as played: Teams' colours included), -1 outside a team game. For the Arena's
+// report of a match of five or six, which is not recorded (slippi_arena plan_winners).
+static int g_match_teams6[6] = {-1, -1, -1, -1, -1, -1};
 // Triples: a match of 5 or 6 players. Its game gets the reply's Triples block and the match state's
 // Triples byte, and its setup hash covers six ports; any smaller match is exactly as before.
 bool triples_match() { return bounded_remote_port_count() > SLIPPI_REMOTE_MAX || g_lobby_six; }
@@ -1218,6 +1221,8 @@ void handle_online_inputs(const uint8_t* payload, uint32_t size, std::vector<uin
     if (yougame::session()) yougame::game_started(g_game_facts.rng, g_game_facts.stage);   // the room records this game's result
 #endif
     host::log("slippi: online game starts, delay %d frames, direct peer to peer", (int)delay);
+    // A match of five or six is not recorded: the Arena room hears its start here (its end from the Game End record).
+    if (triples_match()) slippi::arena::triples_started((uint32_t)g_game_facts.rng ^ 0x5A17u);
     const int chosen_for_game = chosen_delay();
     g_latched_delay = (int)delay;   // the delay the game took: every later answer this match agrees with it
     late_read::begin((int)delay, chosen_for_game);
@@ -2198,6 +2203,9 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
   std::array<int, SLIPPI_PLAYER_MAX> lobby_colors;   // a Doubles lobby match: each machine's colour, by port
   lobby_colors.fill(-1);
   std::vector<PlayerSelections> code_picks;   // a code match: each port's selections as sent (people's picks)
+  // A code match: each machine's team colour on its own port as its selection sent it (Teams' colours, below).
+  std::array<int, 6> sel_team;
+  sel_team.fill(-1);
   if (local_ready && remote_ready) {
     bool decider = g_netplay->IsDecider();
     uint8_t remote_count = bounded_remote_machine_count();
@@ -2217,13 +2225,16 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
     std::vector<PlayerSelections*> ordered(lobby_plan ? lobby_plan->humans : remote_count + 1, nullptr);
     if (lps.player_idx < ordered.size()) ordered[lps.player_idx] = &lps;
     for (int i = 0; i < remote_count; ++i) if (rps[i].player_idx < ordered.size()) ordered[rps[i].player_idx] = &rps[i];
+    for (size_t port = 0; port < ordered.size() && port < sel_team.size(); ++port) if (ordered[port]) sel_team[port] = ordered[port]->team_id;
     if (lobby_plan) {
       // Selection messages remain one per machine. The frozen setup supplies every human port,
       // including local partners; readiness above still waits for each real connection's lock-in.
       frozen_selections.resize(lobby_plan->humans);
       for (int port = 0; port < lobby_plan->humans; ++port) {
         // A code match: a person's own pick stands (their selections); only a Pro AI seat's is the setup's.
-        if (lobby_plan->code_match && lobby_plan->port[port].pro < 0 && ordered[port]) continue;
+        // A couch player (an Arena room's extra controller, owner 11-28) has no door of their own: the room's pick.
+        const bool couch = lobby_plan->port[port].id.rfind("couch:", 0) == 0;
+        if (lobby_plan->code_match && lobby_plan->port[port].pro < 0 && !couch && ordered[port]) continue;
         auto& pick = frozen_selections[port];
         pick.player_idx = uint8_t(port); pick.character_id = uint8_t(lobby_plan->port[port].pick.ch);
         pick.character_color = uint8_t(lobby_plan->port[port].pick.color);
@@ -2510,6 +2521,7 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
     // the block: a machine that mapped other colours refuses the match, never plays a different one.
     const auto team_colors = yougame::lobby::doubles_colors(*lobby_plan, lobby_colors);
     int match_stage = lobby_plan->stage;
+    int frozen_alt = 0;   // B-1557: the code match's frozen Stadium mode, when every peer plays it
     if (lobby_plan->code_match) {
       // A code match: each person's own pick from the select (sent_selections, by port); the Pro AI seats
       // keep the setup's. Hashed with the block, so a machine with other picks refuses the match.
@@ -2519,33 +2531,79 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
         picked.port[port].pick.ch = code_picks[port].character_id;
         picked.port[port].pick.color = code_picks[port].character_color;
       }
+      if (lobby_plan->colour_teams) {
+        // Teams (owner 11-28): each machine's team colour on the select makes the teams; its couch player or Pro AI
+        // wears the same. Every machine holds the same selections, so every machine reads the same teams, and every
+        // machine refuses uneven ones alike (3 teams of 2, 2 of 3, 2 of 2 play).
+        int count[3] = {0, 0, 0};
+        // Nobody changed colour (every machine sent the same one): the room's own split (the first half against the
+        // second, a PC's two players together). Otherwise the colours as chosen.
+        bool one_colour = true;
+        for (int port = 1; port < picked.ports; ++port)
+          if (picked.port[port].local_index == 0 && sel_team[(size_t)port] != sel_team[0]) one_colour = false;
+        for (int port = 0; port < picked.ports; ++port) {
+          auto& x = picked.port[port];
+          if (one_colour) { /* the plan's team stands */ }
+          else if (x.local_index == 1 && port > 0) x.pick.team = picked.port[port - 1].pick.team;
+          else if (sel_team[(size_t)port] >= 0 && sel_team[(size_t)port] <= 2) x.pick.team = sel_team[(size_t)port];
+          if (x.pick.team >= 0 && x.pick.team <= 2) ++count[x.pick.team];
+        }
+        int teams_in = 0, size = 0;
+        bool even = true;
+        for (int c : count) {
+          if (!c) continue;
+          ++teams_in;
+          if (size && c != size) even = false;
+          size = c;
+        }
+        if (teams_in < 2 || !even) {
+          char why[160];
+          std::snprintf(why, sizeof why, "Uneven teams (%d red, %d blue, %d green): every team needs the same number. Pick again",
+                        count[0], count[1], count[2]);
+          host::log("slippi: arena teams refused: %s", why);
+          cleanup_connection();
+          g_forced_error = why;
+          prepare_online_match_state(q);
+          return;
+        }
+        host::log("slippi: arena teams by colour: %d red, %d blue, %d green", count[0], count[1], count[2]);
+      }
       // The stage the people picked (player report 11-26: every pick gave the room's own draw): the first
       // person's by port, as in a plain Direct match; the room's draw when nobody picked a legal one
       // (a 3 or 4 fighter game never plays Fountain of Dreams). Every machine holds the same sent picks,
       // so all take the same stage. Only when every peer's build does the same (MU_BUILD_CAPS4_ARENA_STAGE_PICK).
-      bool every_peer_picks = remote_count > 0;
+      bool every_peer_picks = remote_count > 0, every_peer_frozen = remote_count > 0 && frozen_stadium_advertised();
       for (int i = 0; i < remote_count; ++i) {
         const auto rb = g_netplay->GetRemoteBuild(i);
         if (!rb.received || !rb.arena_stage_pick) every_peer_picks = false;
+        if (!rb.received || !rb.frozen_stadium) every_peer_frozen = false;
       }
+      int picked_alt = 0;   // the played pick's own Stadium mode (frozen), B-1557
       if (every_peer_picks) {
         for (int port = 0; port < picked.humans && port < (int)code_picks.size(); ++port) {
-          if (picked.port[port].pro >= 0) continue;
+          if (picked.port[port].pro >= 0 || picked.port[port].id.rfind("couch:", 0) == 0) continue;
           const auto& s = code_picks[port];
           if (!s.is_stage_selected || !yougame::lobby::stage_ok(s.stage_id) || s.stage_id == stage_pool::kFountain) continue;
           picked.stage = s.stage_id;
+          picked_alt = s.alt_stage_mode;
           break;
         }
         if (picked.stage != lobby_plan->stage)
           host::log("slippi: arena room match plays the picked stage %d (the room drew %d)", picked.stage, lobby_plan->stage);
       }
       match_stage = picked.stage;
+      if (every_peer_frozen && picked.stage == 3) frozen_alt = picked_alt;
+      else if (picked.stage == 3 && picked_alt) host::log("slippi: frozen Pokemon Stadium picked, but a peer's build plays it unfrozen");
+      for (int i = 0; i < 6; ++i) g_match_teams6[i] = i < picked.ports && picked.rules.teams ? picked.port[i].pick.team : -1;
       yougame::lobby::apply(picked, block.data(), block.size(), timer, g_lobby_costumes.data(), &team_colors);
     } else {
       yougame::lobby::apply(*lobby_plan, block.data(), block.size(), timer, g_lobby_costumes.data(), &team_colors);
     }
     rng_offset = lobby_plan->seed;
-    alt_stage_mode = 0;
+    // B-1557: a code match on the frozen Pokemon Stadium the people picked plays it frozen, when every peer's build
+    // does the same (MU_BUILD_CAPS4_FROZEN_STADIUM: the mode is in the setup hash); otherwise it plays unfrozen.
+    alt_stage_mode = lobby_plan->code_match && match_stage == 3 && frozen_alt ? (uint16_t)frozen_alt : 0;
+    if (alt_stage_mode) host::log("slippi: arena room match plays the frozen Pokemon Stadium (mode %u)", (unsigned)alt_stage_mode);
     setup_inputs = yougame::lobby::inputs_hash(*lobby_plan);
     setup_lobby = yougame::lobby::setup_digest(*lobby_plan);
     {
@@ -3322,6 +3380,11 @@ void native_cleanup_match() {
 }
 
 GameFacts last_game_facts() { return g_game_facts; }
+bool match_port_teams(int out[6]) {
+  bool any = false;
+  for (int i = 0; i < 6; ++i) { out[i] = g_match_teams6[i]; any = any || out[i] >= 0; }
+  return any;
+}
 unsigned disconnected_ports() { return g_gone_ports; }
 
 bool native_ranked_next_game(uint8_t character, uint8_t color) {
@@ -3385,7 +3448,7 @@ bool arena_start_search(int mode, const std::string& code, bool locked, uint8_t 
 
 bool arena_start_yg_search(int mode, const std::vector<std::string>& fighters, const std::string& code, bool locked,
                            uint8_t character, uint8_t color, uint8_t team, bool ffa, std::string* error) {
-  if (fighters.size() < 2 || fighters.size() > 4) return false;
+  if (fighters.size() < 2 || fighters.size() > 6) return false;   // 5 and 6: the Lobby's Teams and free-for-all
   if (!yougame::session()) {
     if (error) *error = "The arena needs a YouGame sign-in";
     return false;
@@ -3418,15 +3481,19 @@ std::unique_ptr<Matchmaking> arena_matchmaking() {
 
 bool arena_pop_from_match(std::vector<uint8_t>& out) { return g_netplay && g_netplay->PopArena(out); }
 
-bool arena_lock_in(uint8_t character, uint8_t color, bool random_stage) {
+bool arena_lock_in(uint8_t character, uint8_t color, bool random_stage, int team) {
   if (!g_user || !g_matchmaking || !g_netplay) return false;
   if (g_last_search.mode != Matchmaking::DIRECT && g_last_search.mode != Matchmaking::TEAMS) return false;
   if (g_matchmaking->GetMatchmakeState() != Matchmaking::CONNECTION_SUCCESS || g_local_selections.is_character_selected) return false;
-  uint8_t selections[9] = {g_local_selections.team_id, character, color, 1, 0, 0, (uint8_t)(random_stage ? 3 : 0),
-                           (uint8_t)g_last_search.mode, 0};   // a random legal stage, or none yet
+  uint8_t selections[9] = {team >= 0 && team <= 2 ? (uint8_t)team : g_local_selections.team_id, character, color, 1, 0, 0,
+                           (uint8_t)(random_stage ? 3 : 0), (uint8_t)g_last_search.mode, 0};   // a random legal stage, or none yet
   // Tests (hidden runs): MELEE_TEST_ARENA_STAGE=<id> locks in with that stage picked, as a person's stage select does.
   static const int test_stage = [] { const char* v = host::test_env::getenv("MELEE_TEST_ARENA_STAGE"); return v && *v ? std::atoi(v) : -1; }();
   if (test_stage >= 2 && test_stage <= 32) { selections[4] = 0; selections[5] = (uint8_t)test_stage; selections[6] = 1; }
+  // Tests: MELEE_TEST_ARENA_STAGE_ALT=<mode> picks that alt stage mode with it (1: frozen Pokemon Stadium), as the
+  // stage select's toggle does.
+  static const int test_alt = [] { const char* v = host::test_env::getenv("MELEE_TEST_ARENA_STAGE_ALT"); return v && *v ? std::atoi(v) : 0; }();
+  if (test_stage >= 2 && test_alt > 0) selections[8] = (uint8_t)test_alt;
   set_match_selections(selections);
   return true;
 }
@@ -4044,7 +4111,11 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
     // (id local:<connection>:1), named by the shim (payload: the pro, 0xFF none). Rooms never knows it is a
     // model: the seat goes out as any Player 2's pad, so nothing else changes on any machine.
     case CMD_PROAI_SEAT: {
-      q.assign(5, 0);
+      // [5]: the controller this machine's couch player holds (an Arena room's, owner 11-28) when the setup gives them
+      // this machine's second port; [6]: that controller again when they play this machine's only port (its owner
+      // sits out), else 0xFF.
+      q.assign(7, 0);
+      q[5] = q[6] = 0xFF;
       const uint8_t friends_pro = payload_len >= 1 ? payload[0] : 0xFF;
       const auto lobby = yougame::friends_lobby();
       const auto* p = lobby.open && lobby.plan && lobby.plan->ok ? lobby.plan.get() : nullptr;
@@ -4064,6 +4135,18 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
       q[3] = p && p->cpu_20xx ? 1 : 0;
       const int level = q[0] && in_setup && p->port[second].level >= 1 && p->port[second].level <= 9 ? p->port[second].level : 9;
       q[4] = (uint8_t)level;
+      {
+        const int pad = slippi::arena::couch_controller();
+        if (p && session_mode() >= 0 && pad >= 0 && pad < 4) {
+          if (in_setup && p->port[second].id.rfind("couch:", 0) == 0) {
+            q[5] = (uint8_t)pad;
+            how = "the room's couch player, this machine's second port";
+          } else if (p->local_port >= 0 && p->local_port < p->ports && p->port[p->local_port].id.rfind("couch:", 0) == 0) {
+            q[6] = (uint8_t)pad;
+            how = "the room's couch player on this machine's port";
+          }
+        }
+      }
       for (int slot = 0; slot < 4; ++slot) phillip_ai::set_slot_extra_delay(slot, -1);
       if (q[0]) phillip_ai::set_slot_extra_delay(q[1], (9 - level) * 5);
       host::log("slippi: Pro AI seat asked: setup %d, second local port %d, session %d, partner pro %d -> %s; 20XX CPUs %s, level %d",

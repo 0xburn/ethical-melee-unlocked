@@ -42,6 +42,14 @@ void set_friends_exit(std::function<void()> go);
 // ---- simulation thread ----
 void tick();                                                   // once a frame, any scene
 void recording_event(const uint8_t* data, uint32_t size);     // the local recording, command byte first
+// A match of five or six online is not recorded: its start (the match's own tag, the rng offset) and its Game End
+// record alone (method, LRA-Start port, six placements) come from the match (slippi_online, source_host).
+void triples_started(uint32_t tag);
+void triples_ended(const uint8_t* record, uint32_t size);
+// The controller (the game's port, 0-3) this PC's couch player holds, -1 none: the match reads their pad there
+// (CMD_PROAI_SEAT). The online select's own controller, from the select (cmd CMD_ARENA_HAND): never a couch one.
+int couch_controller();
+void set_css_port(int port);
 void shutdown();
 
 // ---- the panel (UI thread) ----
@@ -54,6 +62,10 @@ enum class Act : uint8_t {
                                  // (arg its character, text[0] the pro); it proposes a free-for-all
   Kick = 13,                     // the Lobby's host: remove member `arg`
   SetKind = 14,                  // the Lobby's host: the next games are Ring `arg` (no vote)
+  // Couch players (owner 11-28), sent by the room itself from the extra controller's presses (couch_tick):
+  AddCouch = 15,                 // this PC's extra controller joins as its couch player, `arg` their first fighter
+  RemoveCouch = 16,              // this PC's couch player leaves the lobby
+  CouchPick = 17,                // this PC's couch player picks fighter `arg`, text[0] the colour
   OpenRoom = 20, AddCode = 21,   // the host's own (AddCode carries a connect code)
   LeaveRoom = 22,                // this player leaves the room (a host's room closes with it)
   JoinYouGame = 23,              // under YouGame: join the arena whose room code is text (an invite)
@@ -62,6 +74,8 @@ enum class Act : uint8_t {
   GoCode = 25,                   // go to the lobby of the player whose YouGame code is text (wherever they are)
   InviteCode = 26,               // invite the player whose code is text to this lobby (they see it in their game)
   JoinInvite = 27,               // go to the lobby of the invite waiting (View::invite_from)
+  SetPublic = 28,                // the Lobby's host: Looking for `arg` (0 off, 1 2v2, 2 3v3, 3 free-for-all) on the board
+  SeekPublic = 30,               // this player looks at the public Lobbies (the Join page opened): two minutes
 };
 void act(Act a, uint8_t arg = 0, const std::string& text = {});
 // A Direct search the player typed a code for under YouGame with no app: the Lobby also goes to that friend's lobby
@@ -86,6 +100,9 @@ struct View {
   std::string my_code;
   std::string invite_from;
   std::string toast;
+  std::string couch;        // this PC's extra controller: what it can do now ("press A on it", "left/right picks"), or empty
+  uint8_t looking_for = 0;  // the Lobby's host: what it is public for (Act::SetPublic), 0 private
+  std::string public_line, public_code;   // the first public Lobby with room for this player (Y joins it), or empty
 };
 View view();
 // Tests only (MELEE_TEST_ARENA_FIXTURE=<state>[:long]): view() answers a made-up room so the panel can
@@ -146,6 +163,9 @@ bool pip_active();   // the two windows are laid out now (a small window is up)
 // side bar's button toggles it (any thread); watch_layout says how it shows now: 0 no match window,
 // 1 small, 2 big with this game small, 3 in its own window (this game as it is).
 void toggle_watch_layout();
+// Picture in picture + warm up (owner 11-28): the match small and this game to Training against Fight a pro's Fox AI
+// (native_practice::submit_warmup_pro). Any thread.
+void pip_and_warm_up();
 int watch_layout();
 // The Arena panel's right side bar card on the select: its bottom, a share of the window's height
 // (said each frame it is drawn). The small window sits under it there.

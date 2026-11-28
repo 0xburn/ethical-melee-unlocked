@@ -4548,6 +4548,26 @@ static void draw_spectate_view_selector() {
   // The room's match in its own window (the default) has the same two buttons: picture in picture and
   // the warm-up are a click away, never forced.
   const bool buttons = big || host::options.spectate_owner != 0;
+  // The room's match in its own window: Picture in picture + warm up stays on screen (it never fades, owner 11-28),
+  // bottom left: one click and the match goes small while this player warms up against a pro.
+  if (host::options.spectate_owner != 0 && host::window_pip_mode() == 0) {
+    const char* label = "PICTURE IN PICTURE + WARM UP";
+    const float text_px = 13.0f * u, pad = 8.0f * u;
+    const float bw = practice_menu::text_width(text_px, label) + pad * 2, bh = text_px + pad * 1.6f;
+    const float x0 = 10.0f * u, y0 = h - bh - 10.0f * u;
+    const bool hover = mouse_in && io.MousePos.x >= x0 && io.MousePos.x < x0 + bw && io.MousePos.y >= y0 && io.MousePos.y < y0 + bh;
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), hover ? IM_COL32(60, 46, 12, 240) : dark, 6.0f * u);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), gold, 6.0f * u, 0, 1.5f);
+    practice_menu::text(dl, x0 + pad, y0 + bh * 0.5f - text_px * 0.55f, text_px, gold, label, 0.0f, false);
+    if (hover && ImGui::IsMouseClicked(0)) {
+      host::window_report_spectate_action(4);
+      host::log("spectate: PICTURE IN PICTURE + WARM UP pressed");
+    }
+    {
+      static bool logged = false;
+      if (!logged) { logged = true; host::log("spectate: the PICTURE IN PICTURE + WARM UP button is up"); }
+    }
+  }
   const bool over = mouse_in && io.MousePos.x < 200.0f * u && io.MousePos.y < (buttons ? 170.0f : 100.0f) * u;
   const float since = (float)std::min(now - shown_at - 7.0, now - moved_at - 2.5);   // > 0: time to hide
   static float a = 1.0f;
@@ -6491,6 +6511,12 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   }
   if (state.legacy_presentation) options.overlay_style = launcher_window ? 7 : options.legacy_menu_style;
   bool tab_pressed = host::window_take_practice_toggle();
+  // Picture in picture + warm up (a Lobby's match): once the pro's AI plays, Fight a pro opens over the match.
+  if (slippi::native_practice::take_open_fight_a_pro()) {
+    practice_menu::open_on_fight_a_pro();
+    state.practice_open = true;
+    host::log("practice menu: Fight a pro opens over the warm-up");
+  }
   // Screenshot tooling (MELEE_TEST_PRACTICE_PAGE=<page>,<frame>): the Practice panel opens on that
   // page at that frame, wherever the game is.
   {

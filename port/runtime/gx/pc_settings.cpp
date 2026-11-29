@@ -11093,6 +11093,12 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: bad words in other players' lines show as asterisks. Off: uncensored.\nOnly changes what you see: everyone types what they like.");
         ImGui::SetNextItemWidth(220.0f);
         chat_changed |= settings_combo("Chat size", &cs.feed_size, sizes, 3);
+        {
+          static const char* const backs[] = {"None", "Panel"};
+          ImGui::SetNextItemWidth(220.0f);
+          chat_changed |= settings_combo("Chat background", &cs.feed_bg, backs, 2);
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("In a match: Panel puts a soft dark panel behind the chat lines so they read on any stage.\nNone: the lines alone, over the stage.");
+        }
         ImGui::SetNextItemWidth(220.0f);
         chat_changed |= settings_toggle("Show chat on the select", &cs.css_show);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: nothing of chat shows on the online select, and Y and U do nothing there.\nOn the select, Ctrl+H or a controller's Z + D-pad Down hides and shows it too.\nIn matches chat stays as set above. Chat Off (above) turns it off everywhere.");

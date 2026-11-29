@@ -420,7 +420,8 @@ std::vector<Shown> shown_lines(const chat::View& v, bool open, size_t most) {
 }
 
 // Lines stacked up from `bottom`, inside x0..x1 (`right`: each row ends at x1). Returns the top used.
-float feed_up(const std::vector<Shown>& lines, float x0, float x1, float bottom, float top_limit, float px, bool right, bool two_row = false) {
+float feed_up(const std::vector<Shown>& lines, float x0, float x1, float bottom, float top_limit, float px, bool right, bool two_row = false,
+              float* used_x0 = nullptr, float* used_x1 = nullptr) {
   const float lh = px * 1.32f, gap = two_row ? px * 0.5f : px * 0.12f;
   float y = bottom;
   for (size_t k = lines.size(); k-- > 0;) {
@@ -445,6 +446,8 @@ float feed_up(const std::vector<Shown>& lines, float x0, float x1, float bottom,
     float ry = y;
     for (const auto& r : rows) {
       const float w = row_width(r);
+      if (used_x0) *used_x0 = std::min(*used_x0, right ? x1 - w : x0);
+      if (used_x1) *used_x1 = std::max(*used_x1, right ? x1 : x0 + w);
       draw_row(r, right ? x1 - w : x0, ry, (two_row && &r == &rows.front() && !l.system) ? px * 0.92f : px, lines[k].a);
       ry += lh;
     }
@@ -618,6 +621,7 @@ struct Block {
   bool two_row = false;        // name over text (the narrow side bar)
   bool always_plate = false;   // the input plate shows when nobody types (the select)
   size_t most = 6;
+  bool panel = false;          // a soft dark panel under the lines (a match, chat_feed_bg 1)
   float rest_drop = 0;          // nobody typing: the lines this much lower (the select: their bottom on the card's)
 };
 
@@ -637,7 +641,21 @@ void draw_block(const chat::View& v, const Block& b, float u, float px, double t
   if (t && t->pad) bottom = pad_keyboard(v, *t, b.x0, b.x1, bottom, u, px) - 8 * u;
   else if (t && t->picker) { picker(b.x0, b.x1, bottom, u, px, t->picker_fighters, t->picker_index); return; }
   else if (t && t->mute_list) { mute_list(v, b.x0, b.x1, bottom, u, px, t->mute_row); return; }
-  feed_up(shown_lines(v, open || b.always_plate, b.most), b.x0, b.x1, bottom, b.top, px, b.right, b.two_row);
+  const auto shown = shown_lines(v, open || b.always_plate, b.most);
+  if (!b.panel || shown.empty()) { feed_up(shown, b.x0, b.x1, bottom, b.top, px, b.right, b.two_row); return; }
+  // The panel goes under the lines: drawn after them on a lower channel, as big as the rows they took, fading with them.
+  float a = 0.0f, ux0 = b.x1, ux1 = b.x0;
+  for (const auto& s : shown) a = std::max(a, s.a);
+  dl()->ChannelsSplit(2);
+  dl()->ChannelsSetCurrent(1);
+  const float top = feed_up(shown, b.x0, b.x1, bottom, b.top, px, b.right, b.two_row, &ux0, &ux1);
+  dl()->ChannelsSetCurrent(0);
+  if (ux1 > ux0) {
+    const float m = px * 0.45f;
+    dl()->AddRectFilled(ImVec2(ux0 - m, top + px * 0.12f - m * 0.6f), ImVec2(ux1 + m, bottom + m * 0.6f),
+                        alpha(IM_COL32(6, 9, 26, 165), a), px * 0.35f);
+  }
+  dl()->ChannelsMerge();
 }
 
 // ---------------------------------------------------------------- bubbles over the fighters
@@ -774,6 +792,7 @@ void frame(const Frame& f) {
       break;
     }
   }
+  b.panel = !f.css && v.settings.feed_bg == 1;
   draw_block(v, b, u, px, f.time);
   bubbles(v, f, u, px);
 }

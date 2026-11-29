@@ -35,6 +35,11 @@ static void lobby_label(int index, u8 row)
 {
     int half;
     lobby_art_ok[index] = 0;
+    if (row != 0xFF && lobby_style() == 0) {   /* R1: the plate bare, its name drawn as text (r1_frame), lined up */
+        memset(lobby_art[index], 0, MU_LABEL_BYTES);
+        lobby_art_ok[index] = 1;
+        return;
+    }
     for (half = 0; half < 2; ++half) {
         u8 ask[4] = { 0x61, row, (u8) half, 0 };
         unsigned int got = 0;
@@ -516,7 +521,8 @@ static HSD_Text *r1_text, *r1_rtext;
 static int r1_row_shown = -2, r1_dirty = 1;
 /* <px per menu unit>, <picture centre x>, <centre y>, <letters' size>, <label margin texels>, <party x px>, <style> */
 /* ..., the mode's right edge in from the plate's right, its top from the row's centre, its letters' size (px) */
-static float r1_k[10] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 96.0f, -14.0f, 0.95f };
+/* ..., the name's top from the row's centre (px), the name's and the seats' left from the plate's left (px) */
+static float r1_k[12] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 96.0f, -13.0f, 1.0f, -40.0f, 116.0f };
 static int r1_read;
 static float flat_k[5];
 static int flat_read;
@@ -539,7 +545,7 @@ static void r1_read_knobs(void)
 {
     if (r1_read) return;
     r1_read = 1;
-    lp_knobs("MELEE_TEST_LP_R1", r1_k, 10);
+    lp_knobs("MELEE_TEST_LP_R1", r1_k, 12);
     if (!flat_read) { flat_read = 1; lp_knobs("MELEE_TEST_LP_FLAT", flat_k, 5); }
 }
 static int lobby_style(void) { r1_read_knobs(); return (int) r1_k[6]; }
@@ -606,6 +612,8 @@ static void r1_fetch(void)
         }
         r1_friends = i;
     }
+    /* No party and no friends to show: the list in the middle of the panel (unless a test places it) */
+    if (!mu_test_getenv("MELEE_TEST_LP_FLAT")) flat_k[0] = (r1_party > 1 || r1_friends > 0) ? 500.0f : 720.0f;
     r1_dirty = 1;
 }
 
@@ -649,9 +657,9 @@ static void r1_draw(void* object)
     if (text == NULL || !lobby_page) return;
     for (i = 0; i < lobby_n && i < LOBBY_ROWS; ++i) {
         const float cy = r1_row_y(i);
-        r1_icon(r1_row[i].host, left + 58.0f * s, cy - 24.0f * s, 48.0f * s, z);
+        r1_icon(r1_row[i].host, left + 50.0f * s, cy - 26.0f * s, 52.0f * s, z);
         for (j = 0; j < r1_row[i].seats; ++j)
-            if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (122.0f + j * 28.0f) * s, cy + 12.0f * s, 24.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
+            if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (r1_k[11] + j * 28.0f) * s, cy + 10.0f * s, 24.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
     }
     if (r1_party_shown()) {   /* the party: members in their ports' colours, then the open places */
         const float px = r1_k[5], py = flat_k[1] - 46.0f, side = 56.0f, step = 64.0f;
@@ -666,7 +674,7 @@ static void r1_draw(void* object)
         for (i = 0; i < open; ++i) r1_frame_box(px + ((r1_party + i) % 4) * step, py + ((r1_party + i) / 4) * step, side, 2.0f, open_line, z);
     }
     for (i = 0; i < r1_friends; ++i)
-        r1_icon(r1_friend[i].who, r1_k[5] + 2.0f, r1_friends_top() + 76.0f + i * 52.0f, 36.0f, z);
+        r1_icon(r1_friend[i].who, r1_k[5] + 2.0f, r1_friends_top() + 82.0f + i * 52.0f, 36.0f, z);
 }
 
 static void r1_free(void)
@@ -745,11 +753,15 @@ static void r1_frame(int row)
     /* each plate: the open seats' rings under the name, the mode and count on the right */
     for (i = 0; i < lobby_n && i < LOBBY_ROWS; ++i) {
         const float cy = r1_row_y(i);
+        /* the name, left of the seats' icons' column start; the mode and count on the same line at the right */
+        r1_put(r1_text, left + r1_k[11] * s, cy + r1_k[10] * s, 1.3f, lobby_name[i], i == row ? &ink_dark : &gold);
         {
             int k = 0;
             const char* m = r1_row[i].mode;
-            while (*m && k < 24) words[k++] = *m++;
-            words[k++] = ' '; words[k++] = ' ';
+            if (strcmp(r1_row[i].mode, lobby_name[i]) != 0) {   /* a lobby named for its mode says it once */
+                while (*m && k < 24) words[k++] = *m++;
+                words[k++] = ' '; words[k++] = ' ';
+            }
             words[k] = 0;
             r1_count(words + k, "", r1_row[i].have, r1_row[i].size);
         }
@@ -763,7 +775,7 @@ static void r1_frame(int row)
         {
             static const char plus[] = { (char) 0x81, (char) 0x7B, 0 };
             const int open = r1_party < CARD_PARTY ? (CARD_PARTY - r1_party < 2 ? CARD_PARTY - r1_party : 2) : 0;
-            for (j = 0; j < open; ++j) r1_put(r1_text, px + ((r1_party + j) % 4) * 64.0f + 17.0f, py + ((r1_party + j) / 4) * 64.0f + 12.0f, 1.2f, plus, &white);
+            for (j = 0; j < open; ++j) r1_put(r1_text, px + ((r1_party + j) % 4) * 64.0f + 17.0f, py + ((r1_party + j) / 4) * 64.0f + 2.0f, 1.2f, plus, &white);
         }
     }
     /* the friends */

@@ -11078,7 +11078,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         static const char* const stamps[] = {"Off", "h:mm", "h:mm:ss"};
         static const char* const sizes[] = {"Small", "Normal", "Large"};
         static const char* const css_places[] = {"Under your name", "Side bar", "Bottom drawer"};
-        static const char* const match_places[] = {"Automatic", "Bottom right", "Side bar", "Top right", "Bottom drawer"};
+        static const char* const match_places[] = {"Automatic", "Bottom right", "Side bar", "Top right", "Bottom drawer", "Where I dragged it"};
         static const char* const keyboards[] = {"Wheel", "Grid"};
         ImGui::SetNextItemWidth(220.0f);
         chat_changed |= settings_combo("Chat", &cs.mode, who, 3);
@@ -11109,7 +11109,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
                             "players on this PC it goes to the side bar). Side bar: the bar beside the picture on a wide\n"
                             "screen. Bottom drawer: a strip at the very bottom, only while typing.");
         ImGui::SetNextItemWidth(220.0f);
-        chat_changed |= settings_combo("Chat in a match", &cs.feed_position, match_places, 5);
+        chat_changed |= settings_combo("Chat in a match", &cs.feed_position, match_places, 6);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("In a match, drag the chat with the mouse to put it anywhere: it stays there (Where I dragged it).");
         ImGui::SetNextItemWidth(220.0f);
         chat_changed |= settings_combo("Controller keyboard", &cs.pad_layout, keyboards, 2);
         static const char* const bubble_kinds[] = {"Off", "Emoji only", "Short lines and emoji"};

@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include "chat.h"   // chat lines over the room (kChat)
 
 namespace slippi::arena {
 namespace feed = slippi::arena_feed;
@@ -73,7 +74,10 @@ enum Msg : uint8_t { kHello = 1, kWelcome = 2, kRoomState = 3, kAction = 4, kRep
                      kNote = 20,      // host -> a member: one line for that player (a couch player refused); older builds ignore it
                      // Public Lobbies (owner 11-28), on the board (a room everyone looking can see):
                      kListing = 21,   // a public Lobby's host -> the board, every 3 s: what it plays and how many it needs
-                     kMove = 22 };    // host -> its members: this team goes to that Lobby (two teams of one size meet)
+                     kMove = 22,    // host -> its members: this team goes to that Lobby (two teams of one size meet)
+                     // Chat (chat.h), well clear of the room's own kinds: member -> host a chat_wire message; host ->
+                     // every other member the same with the sender's member id first. Older builds drop both.
+                     kChat = 0x40 };
 enum Report : uint8_t { kStarted = 1, kEnded = 2 };
 constexpr uint64_t kRetryMs = 1500;
 
@@ -639,6 +643,42 @@ void take_score(const std::vector<uint8_t>& m) {
   g_score_tag = tag;
 }
 
+// ---- chat (chat.h) ----
+// The host passes a member's line to every other member with the sender's id, and shows it itself; a
+// member shows the host's. Names and keys come from the room, never from the line.
+std::mutex g_chat_mutex;
+std::deque<std::vector<uint8_t>> g_chat_out;   // this game's own lines to send (game thread in, tick out)
+void chat_deliver(uint8_t id, const uint8_t* data, size_t size) {
+  const Member* who = find(g_room, id);
+  if (!who || is_bot(*who)) return;
+  chat::receive_room(who->name, "code:" + who->code, data, size);
+}
+void chat_fan_out(uint8_t from_id, const std::vector<uint8_t>& payload) {
+  std::vector<uint8_t> out = {kChat, from_id};
+  out.insert(out.end(), payload.begin(), payload.end());
+  for (Link& l : g_links)
+    if (l.id != kNone && l.id != from_id) send(l, out);
+}
+void chat_from_member(uint8_t id, const std::vector<uint8_t>& payload) {
+  if (!g_hosting || payload.size() > 1000) return;
+  chat_fan_out(id, payload);
+  chat_deliver(id, payload.data(), payload.size());
+}
+void chat_tick() {
+  chat::set_room(g_active && g_self != kNone, g_name);
+  std::deque<std::vector<uint8_t>> out;
+  { std::lock_guard<std::mutex> lk(g_chat_mutex); out.swap(g_chat_out); }
+  if (!g_active || g_self == kNone) return;
+  for (const auto& payload : out) {
+    if (g_hosting) chat_fan_out(g_self, payload);
+    else if (!g_links.empty()) {
+      std::vector<uint8_t> m = {kChat};
+      m.insert(m.end(), payload.begin(), payload.end());
+      send(g_links[0], m);
+    }
+  }
+}
+
 void host_message(Link& from, const std::vector<uint8_t>& m) {
   if (m.empty()) return;
   switch (m[0]) {
@@ -802,6 +842,9 @@ void host_message(Link& from, const std::vector<uint8_t>& m) {
       if (!in_ring_of(g_relay_ring, g_self)) take_score(m);
       return;
     }
+    case kChat:
+      if (from.id != kNone && m.size() > 1) chat_from_member(from.id, std::vector<uint8_t>(m.begin() + 1, m.end()));
+      return;
     default:
       return;
   }
@@ -1265,6 +1308,9 @@ void member_message(const std::vector<uint8_t>& m) {
       if (get_str(m, at, line) && !line.empty()) { g_notice = line; g_notice_until = now_ms() + 6000; }
       return;
     }
+    case kChat:
+      if (m.size() > 2 && m[1] != g_self) chat_deliver(m[1], m.data() + 2, m.size() - 2);
+      return;
     default:
       return;
   }
@@ -3636,8 +3682,14 @@ void direct_pro_ai_tick() {
   }
 }
 
+void send_chat(const std::vector<uint8_t>& payload) {
+  std::lock_guard<std::mutex> lk(g_chat_mutex);
+  if (g_chat_out.size() < 16) g_chat_out.push_back(payload);
+}
+
 void tick() {
   if (!rooms_enabled()) return;   // tests only: rooms off
+  chat_tick();
   if (!launcher_room.empty() && !launcher_opened && yougame::identity().ok &&
       online::in_online_menus() && g_css_mode.load() == (int)Matchmaking::DIRECT && yg_identity()) {
     // yg_identity: this player's YouGame id stands for them in the room, as on every other YouGame route.
@@ -4093,6 +4145,7 @@ void set_css_mode(int mode) {
   // Logged on a change only: which select the panel follows (the Friends lobby's is kCssFriendsLobby).
   if (g_css_mode.exchange(mode) != mode) host::log("arena: the select's mode is %d%s", mode, mode == kCssFriendsLobby ? " (the Friends lobby)" : "");
 }
+int css_mode() { return g_css_mode.load(); }
 bool css_friends_lobby() { return g_css_mode.load() == kCssFriendsLobby; }
 bool css_ranked_or_unranked() {
   const int mode = g_css_mode.load();

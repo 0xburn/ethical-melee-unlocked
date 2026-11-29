@@ -98,6 +98,10 @@ struct Plan {
   // The match has 20XX CPUs (an Arena room's 20XX bots, owner 11-24): every machine plays its CPU ports with
   // the 20XX AI on, so they stay in step (the game asks once a match, CMD_PROAI_SEAT).
   bool cpu_20xx = false;
+  // A Friends lobby's items and damage: the host's (lobby::Session::rules_x, MU_LOBBY_OP_RULES_X), as it was when
+  // the match froze. Played only when every peer's build plays them (MU_BUILD_CAPS4_LOBBY_RULES).
+  bool rules_x_on = false;
+  std::array<uint8_t, 11> rules_x{};
 };
 
 inline Plan refuse(const char* why) { Plan p; p.why = why; return p; }

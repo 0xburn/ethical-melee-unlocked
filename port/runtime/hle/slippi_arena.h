@@ -41,6 +41,8 @@ void set_friends_exit(std::function<void()> go);
 
 // ---- simulation thread ----
 void tick();                                                   // once a frame, any scene
+// Chat (chat.h): one of this game's chat_wire lines for everyone in the room (the host passes it on).
+void send_chat(const std::vector<uint8_t>& payload);
 void recording_event(const uint8_t* data, uint32_t size);     // the local recording, command byte first
 // A match of five or six online is not recorded: its start (the match's own tag, the rng offset) and its Game End
 // record alone (method, LRA-Start port, six placements) come from the match (slippi_online, source_host).
@@ -136,6 +138,7 @@ void set_css_hand(int16_t x10, int16_t y10);
 bool css_hand(float* x, float* y);   // false before the first report
 // The online select's mode with the hand (Matchmaking::OnlinePlayMode; -1 a game library that doesn't say).
 void set_css_mode(int mode);
+int css_mode();   // that mode, -1 not known (chat: Ranked's select has its rank block under the name)
 // Ranked or Unranked: no rooms there (they are a Direct feature; under YouGame, a YouGame Friends one), so no
 // ARENA tab or box (pc_settings.cpp).
 bool css_ranked_or_unranked();

@@ -61695,7 +61695,7 @@ index 619113b0a..4c6798b64 100644
          ftCo_800A0C8C(fp);
          return;
 diff --git a/src/melee/ft/ftdata.c b/src/melee/ft/ftdata.c
-index c3135ae97..8796de016 100644
+index c3135ae97..1c639ee77 100644
 --- a/src/melee/ft/ftdata.c
 +++ b/src/melee/ft/ftdata.c
 @@ -1,4 +1,7 @@
@@ -62202,7 +62202,7 @@ index c3135ae97..8796de016 100644
      }
  }
  
-@@ -1600,7 +1661,7 @@ void ftData_80085820(FighterKind kind, int costume_id)
+@@ -1600,16 +1661,22 @@ void ftData_80085820(FighterKind kind, int costume_id)
                  &temp_r5->x14_archive,
                  ftData_803C2360[kind][costume_id].dat_filename, temp_r5,
                  ftData_803C2360[kind][costume_id].joint_name, &temp_r5->x4,
@@ -62211,7 +62211,10 @@ index c3135ae97..8796de016 100644
          } else {
              lbArchive_80017040(
                  &temp_r5->x14_archive,
-@@ -1610,6 +1671,12 @@ void ftData_80085820(FighterKind kind, int costume_id)
+                 ftData_803C2360[kind][costume_id].dat_filename, temp_r5,
+-                ftData_803C2360[kind][costume_id].joint_name, 0,
++                ftData_803C2360[kind][costume_id].joint_name, NULL,
+                 ftData_803C2360[kind][costume_id].matanim_joint_name);
              CostumeListsForeachCharacter[kind].costume_list[costume_id].x4 =
                  NULL;
          }
@@ -62224,7 +62227,7 @@ index c3135ae97..8796de016 100644
      }
  }
  
-@@ -1623,7 +1690,7 @@ void ftData_800858E4(FighterKind kind, int costume_id)
+@@ -1623,16 +1690,22 @@ void ftData_800858E4(FighterKind kind, int costume_id)
                  &temp_r5->x14_archive,
                  ftData_803C2360[kind][costume_id].dat_filename, temp_r5,
                  ftData_803C2360[kind][costume_id].joint_name, &temp_r5->x4,
@@ -62233,7 +62236,10 @@ index c3135ae97..8796de016 100644
          } else {
              lbArchive_80017040(
                  &temp_r5->x14_archive,
-@@ -1633,6 +1700,12 @@ void ftData_800858E4(FighterKind kind, int costume_id)
+                 ftData_803C2360[kind][costume_id].dat_filename, temp_r5,
+-                ftData_803C2360[kind][costume_id].joint_name, 0,
++                ftData_803C2360[kind][costume_id].joint_name, NULL,
+                 ftData_803C2360[kind][costume_id].matanim_joint_name);
              CostumeListsForeachCharacter[kind].costume_list[costume_id].x4 =
                  NULL;
          }
@@ -129275,7 +129281,7 @@ index 3a6ba6541..930de58ce 100644
  
  bool grInishie1_801FCBB8(Vec3* arg, int arg0, HSD_JObj* jobj)
 diff --git a/src/melee/gr/grinishie2.c b/src/melee/gr/grinishie2.c
-index e53d9b953..99fe779f8 100644
+index e53d9b953..cd1a43217 100644
 --- a/src/melee/gr/grinishie2.c
 +++ b/src/melee/gr/grinishie2.c
 @@ -1,5 +1,9 @@
@@ -129394,16 +129400,27 @@ index e53d9b953..99fe779f8 100644
              }
          }
      }
-@@ -485,7 +496,7 @@ void grInishie2_801FD448(HSD_GObj* gobj)
+@@ -485,7 +496,18 @@ void grInishie2_801FD448(HSD_GObj* gobj)
      Ground* gp_2;
  
      gp = GET_GROUND(gobj);
 -    gp_2 = GET_GROUND(gp->u.inishie22.xC8);
++#ifdef MU_NATIVE
++    /* Birdo can go before her part has its spawner (xC8 is set after the part's init, in
++     * grInishie2_801FD3CC). The console then reads and writes near address 0, which does
++     * nothing; here it was a crash (1.0.42 reports). The random draw still happens, as on
++     * the console, so the frames that follow stay the same. */
++    if (GR_PTR(HSD_GObj*, gp->u.inishie22.xC8) == NULL) {
++        test_random(yakumono_param->unkA);
++        Ground_801C4A08(gobj);
++        return;
++    }
++#endif
 +    gp_2 = GET_GROUND(GR_PTR(HSD_GObj*, gp->u.inishie22.xC8));
  
      gp_2->u.inishie2.xC4_flags.b3 = 1; // Set bit 4 (0x10)
  
-@@ -529,8 +540,8 @@ void grInishie2_801FD4F0(Ground_GObj* gobj)
+@@ -529,8 +551,8 @@ void grInishie2_801FD4F0(Ground_GObj* gobj)
      vec.y = yakumono_param->unk14[spawn_side].y;
      vec.z = yakumono_param->unk14[spawn_side].z;
      HSD_JObjSetTranslate(temp_r29, &vec);
@@ -129414,7 +129431,7 @@ index e53d9b953..99fe779f8 100644
  }
  
  bool grInishie2_801FD64C(Ground_GObj* gobj)
-@@ -548,11 +559,11 @@ void grInishie2_801FD654(Ground_GObj* gobj)
+@@ -548,11 +570,11 @@ void grInishie2_801FD654(Ground_GObj* gobj)
      jobj = GET_JOBJ(gobj);
      gp = GET_GROUND(gobj);
      if (gp->u.inishie22.xC4 != 0) {
@@ -129428,7 +129445,7 @@ index e53d9b953..99fe779f8 100644
  }
  
  void grInishie2_801FD740(Ground_GObj* gobj) {}
-@@ -584,7 +595,7 @@ void grInishie2_801FD7A8(HSD_GObj* gobj)
+@@ -584,7 +606,7 @@ void grInishie2_801FD7A8(HSD_GObj* gobj)
              gp->u.inishie2.xC4_flags.b4 = 0;
  
              if (gobj_2 != NULL) {
@@ -129437,7 +129454,7 @@ index e53d9b953..99fe779f8 100644
              }
          }
      }
-@@ -723,7 +734,7 @@ void grInishie2_801FDE8C(Ground_GObj* gobj)
+@@ -723,7 +745,7 @@ void grInishie2_801FDE8C(Ground_GObj* gobj)
      Ground* gp = GET_GROUND(gobj);
      HSD_JObj* jobj = GET_JOBJ(gobj);
      grInishie2_801FD824(gobj);
@@ -129446,7 +129463,7 @@ index e53d9b953..99fe779f8 100644
  }
  
  bool grInishie2_801FDED0(Ground_GObj* gobj)
-@@ -750,7 +761,7 @@ static inline void grInishie2_801FDED8_inline(HSD_GObj* gobj)
+@@ -750,7 +772,7 @@ static inline void grInishie2_801FDED8_inline(HSD_GObj* gobj)
      lb_8000B1CC(Ground_801C3FA4(gobj, 0), NULL, &pos);
  
      if ((checkBlastZone(&pos) != 0) && gp->u.inishie23.xC8_flags.b0) {
@@ -129455,7 +129472,7 @@ index e53d9b953..99fe779f8 100644
          Ground* gp_2 = GET_GROUND(gobj_2);
          gp_2->u.inishie2.xC4_flags.b4 = 1;
          gp_2->u.inishie2.xCC =
-@@ -762,7 +773,7 @@ static inline void grInishie2_801FDED8_inline(HSD_GObj* gobj)
+@@ -762,7 +784,7 @@ static inline void grInishie2_801FDED8_inline(HSD_GObj* gobj)
  
  void grInishie2_801FDED8(Ground_GObj* gobj)
  {
@@ -129464,7 +129481,7 @@ index e53d9b953..99fe779f8 100644
      grInishie2_801FD9EC(gobj);
  
      grInishie2_801FDED8_inline(gobj);
-@@ -780,7 +791,7 @@ void grInishie2_801FDFE4(Ground_GObj* gobj) {}
+@@ -780,7 +802,7 @@ void grInishie2_801FDFE4(Ground_GObj* gobj) {}
  
  DynamicsDesc* grInishie2_801FDFE8(enum_t arg)
  {
@@ -142120,7 +142137,7 @@ index eda24277d..854bc6b68 100644
  }
  
 diff --git a/src/melee/if/if_2F72.c b/src/melee/if/if_2F72.c
-index 857aaf900..d56e7d411 100644
+index 857aaf900..5ecc7e345 100644
 --- a/src/melee/if/if_2F72.c
 +++ b/src/melee/if/if_2F72.c
 @@ -10,6 +10,7 @@
@@ -142565,7 +142582,7 @@ index 857aaf900..d56e7d411 100644
 +    memzero(&scinfstc_models, sizeof(scinfstc_models));
 +    lbArchive_LoadSections(*ifAll_GetArchive(),
 +                           (void**) &scinfstc_models.scene_models,
-+                           lbl_803F9780, 0);
++                           lbl_803F9780, NULL);
  }
  
  void if_802F7E7C(void)
@@ -145412,7 +145429,7 @@ index cb116eaba..c64f6100e 100644
  /* 2FD708 */ void un_802FD708(DynamicModelDesc*, int);
  /* 2FD8A0 */ void un_802FD8A0(DynamicModelDesc*);
 diff --git a/src/melee/if/ifmagnify.c b/src/melee/if/ifmagnify.c
-index 1190b925c..9c53b63b6 100644
+index 1190b925c..6c9f3e8df 100644
 --- a/src/melee/if/ifmagnify.c
 +++ b/src/melee/if/ifmagnify.c
 @@ -9,7 +9,6 @@
@@ -145791,9 +145808,10 @@ index 1190b925c..9c53b63b6 100644
      ifMagnify_802FC7C0(&ifMagnify_804A1DE0);
      archive = ifAll_GetArchive();
      lbArchive_LoadSections(*archive, (void**) &ifMagnify_804A1DE0,
-                            ifMagnify_804D57E8, 0);
+-                           ifMagnify_804D57E8, 0);
 -    i = 0;
 -    do {
++                           ifMagnify_804D57E8, NULL);
 +    for (i = 0; i < 6; i++) {
          ifMagnify_802FC3C0(i);
 -        i++;
@@ -199004,7 +199022,7 @@ index d2a9360e1..86ca75e12 100644
  typedef struct TyLightSymbolEntry TyLightSymbolEntry;
  typedef struct TyListArg TyListArg;
 diff --git a/src/melee/ty/toy.c b/src/melee/ty/toy.c
-index e4e03af90..db0904b1c 100644
+index e4e03af90..122c7bc36 100644
 --- a/src/melee/ty/toy.c
 +++ b/src/melee/ty/toy.c
 @@ -1,10 +1,12 @@
@@ -200251,7 +200269,7 @@ index e4e03af90..db0904b1c 100644
 -        *(HSD_Archive**) (arg0 + 0x14) = lbArchive_LoadSymbols(
 -            *(char**) (arg0 + 0x8), &sym, *(char**) (arg0 + 0xC), 0);
 +        arg0->archive = lbArchive_LoadSymbols(arg0->archive_name, &sym,
-+                                              arg0->symbol_name, 0);
++                                              arg0->symbol_name, NULL);
      }
  }
  

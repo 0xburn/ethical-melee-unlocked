@@ -50,6 +50,7 @@
 #include "coming_soon_overlay.h"
 #include "cosmetic_mods.h"
 #include "controls.h"   // tap jump off and tilt stick: the exchange, the setup hash fold, the frozen word
+#include "chat.h"       // chat: the session it talks to and its lines over the match connection
 #include "controls_policy.h"
 #if MU_SQUAD
 // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
@@ -2625,10 +2626,31 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
     g_game_facts.characters[0] = block[0x60];
     g_game_facts.characters[1] = block[0x60 + 0x24];
   }
+  // A Friends lobby plays its host's items and damage (the host's Item Switch and Rules screens), when every
+  // peer's build does (MU_BUILD_CAPS4_LOBBY_RULES): they are in the block, so the setup hash checks them.
+  // Only once both sides are ready: the peers' builds are known then (before it, the connection is still being made).
+  bool lobby_rules = setup_built && g_netplay && lobby_plan && lobby_plan->rules_x_on && !lobby_plan->doubles && !lobby_plan->code_match;
+  for (int i = 0; lobby_rules && i < bounded_remote_machine_count(); ++i) {
+    const auto rb = g_netplay->GetRemoteBuild(i);
+    if (!rb.received || !rb.lobby_rules) lobby_rules = false;
+  }
+  if (lobby_rules) {
+    const auto& x = lobby_plan->rules_x;
+    block[0xB] = x[0];   // item frequency, 0xFF none
+    for (int i = 0; i < 8; ++i) block[0x20 + i] = x[1 + i];   // the item mask (StartMeleeRules x20)
+    const float ratio = 0.1f * (float)x[9];
+    uint32_t bits = 0;
+    std::memcpy(&bits, &ratio, 4);
+    for (int i = 0; i < 4; ++i) block[0x30 + i] = (uint8_t)(bits >> (24 - 8 * i));   // damage ratio (x30)
+    static uint64_t logged = 0;
+    const uint64_t sig = (uint64_t)x[0] << 56 ^ (uint64_t)x[9] << 48 ^ (uint64_t)x[8];
+    if (logged != sig + 1) { logged = sig + 1; host::log("slippi: Friends lobby rules: items %s (frequency %d), damage ratio %.1f", x[0] == 0xFF ? "off" : "on", x[0] == 0xFF ? -1 : (int)x[0], ratio); }
+  } else {
   block[0xB] = 0xFF;
   uint64_t items = 0xF80000000F000000ull;
   if (g_recent_mm_result.items != 0) { items |= (uint64_t)g_recent_mm_result.items << 28; block[0xB] = 3; }
   for (int i = 0; i < 8; ++i) block[0x23 + i] = (uint8_t)(items >> (56 - 8 * i));
+  }
   // The block is final here. Both sides ready: hold "opponent ready" until every peer that sends a
   // setup hash has sent the same one; a different one refuses the match, before any frame runs.
   if (setup_built) {
@@ -2770,7 +2792,11 @@ void prepare_online_status(std::vector<uint8_t>& q) {
   const std::string yg_name = yougame::session() && yougame::launcher() ? yougame::identity().name : std::string();
   std::string name = convert_string_for_game(yg_name.empty() ? me.display_name : yg_name, 15);
   q.insert(q.end(), name.begin(), name.end());
-  std::string code = convert_connect_code_for_game(me.connect_code);
+  // And the YouGame code under it: a YouGame Friends search finds people by that code, and the select showed the
+  // Slippi account's code there, so players shared the wrong one (reports 11-29: "codes mismatched").
+  const auto yg = yougame::session() ? yougame::identity() : yougame::Identity{};
+  const std::string shown = yg.ok && !yg.code.empty() ? yg.code : me.connect_code;
+  std::string code = convert_connect_code_for_game(shown);
   q.insert(q.end(), code.begin(), code.end());
 }
 
@@ -3026,6 +3052,102 @@ void controls_pump() {
   while (g_netplay->PopControls(message)) controls::receive(message.data(), message.size());
   controls::tick();
   for (const auto& out : controls::take_outgoing()) g_netplay->SendControls(out);
+}
+
+// Chat (chat.h), every frame in any scene: the session it may talk to (who is in the match connection,
+// their names from this side's own connection, the teams), the lines that came in, and the ones to send.
+// A connection whose peers never said they take chat gives chat nobody to talk to.
+void chat_pump() {
+  static const NetplayClient* seen = nullptr;
+  static uint32_t serial = 0;
+  static int refresh = 0;
+  const bool up = g_netplay && g_netplay->GetSlippiConnectStatus() == NetplayClient::ConnectStatus::CONNECTED;
+  if (!up) {
+    if (seen) { chat::end_session(); seen = nullptr; }
+  } else {
+    const bool fresh = seen != g_netplay.get();
+    if (fresh) { seen = g_netplay.get(); ++serial; refresh = 0; }
+    if (refresh-- <= 0) {
+      refresh = 30;   // names and teams can come after the connection: twice a second
+      chat::Session cs;
+      cs.serial = serial;
+      cs.match = true;
+      const auto mode = g_last_search.mode;
+      cs.friendly = mode == Matchmaking::DIRECT || mode == Matchmaking::TEAMS || g_last_search.friends_lobby ||
+                    !g_last_search.friend_room.empty() || slippi::arena::in_room();
+      cs.teams = mode == Matchmaking::TEAMS || !g_last_search.friend_room.empty() || g_last_search.friends_lobby;
+      cs.local_port = g_netplay->LocalPlayerPort();
+      cs.main_socket = std::clamp(native_practice::snapshot().controller_port, 0, 3);
+      const MatchInfo mi = g_netplay->GetMatchInfo();
+      if (cs.teams && mi.local.is_character_selected) cs.local_team = mi.local.team_id;
+      if (mi.local.is_character_selected) cs.local_character = mi.local.character_id;
+      const auto code_key = [](std::string c) {
+        std::string k;
+        for (char ch : c) if (ch != ' ' && ch != '-') k += (char)std::toupper((unsigned char)ch);
+        return k;
+      };
+      const auto info = g_matchmaking ? g_matchmaking->GetPlayerInfo() : std::vector<UserInfo>{};
+      int partner = -1;
+      {
+        const auto lobby = yougame::friends_lobby();
+        const auto* plan = lobby.open && lobby.plan && lobby.plan->ok ? lobby.plan.get() : nullptr;
+        if (plan && plan->second_local_port >= 0 && plan->second_local_port < plan->ports && plan->port[plan->second_local_port].pro < 0)
+          partner = plan->second_local_port;
+      }
+      for (const auto& u : info) {
+        const int port = u.port - 1;
+        if (port < 0 || port >= 6) continue;
+        if (port == cs.local_port) { cs.local_name = u.display_name.empty() ? u.connect_code : u.display_name; continue; }
+        chat::Player p;
+        p.port = (uint8_t)port;
+        p.name = !u.display_name.empty() ? u.display_name : g_matchmaking->GetPlayerName((uint8_t)port);
+        if (p.name.empty()) p.name = u.connect_code;
+        p.key = !u.uid.empty() ? "id:" + u.uid : !u.connect_code.empty() ? "code:" + u.connect_code : std::string();
+        p.local = port == partner;
+        for (int i = 0; i < REMOTE_PLAYER_MAX; ++i)
+          if (mi.remote[i].player_idx == port && mi.remote[i].is_character_selected) {
+            if (cs.teams) p.team = mi.remote[i].team_id;
+            p.character = mi.remote[i].character_id;   // the fighter picked now: each line keeps the one it was sent with
+          }
+        // On the Blocklist (a Friends lobby can still seat them): their lines read "Blocked player".
+        if (!u.connect_code.empty())
+          for (const auto& b : config().blocked_codes)
+            if (!b.empty() && code_key(b) == code_key(u.connect_code)) p.blocked = true;
+        if (p.local && cs.teams) p.team = cs.local_team;
+        if (p.local) p.blocked = false;
+        cs.players.push_back(std::move(p));
+      }
+      if (cs.local_name.empty()) local_identity(nullptr, &cs.local_name);
+      const int machines = bounded_remote_machine_count();
+      for (int i = 0; i < machines; ++i) {
+        const auto rb = g_netplay->GetRemoteBuild(i);
+        for (auto& p : cs.players)
+          if (p.port == rb.port) p.takes_chat = rb.received && rb.chat;
+      }
+      chat::set_session(cs);
+    }
+    std::vector<uint8_t> message;
+    int machine = -1;
+    for (int n = 0; n < 16 && g_netplay->PopChat(message, &machine); ++n) chat::receive_match(machine, message.data(), message.size());
+  }
+  {
+    const auto scene = native_practice::snapshot();
+    chat::set_scene(scene.scene_major == 0x08 && scene.scene_minor == 0x02);   // an online match is on
+  }
+  // A Friends lobby or Doubles home with no match link: its room carries chat (the select, waiting, searching).
+  bool lobby_chat = false;
+  {
+    std::string my_name;
+    lobby_chat = !up && !slippi::arena::in_room() && yougame::lobby_chat_room(&my_name);
+    chat::set_lobby_room(lobby_chat, my_name);
+    for (const auto& l : yougame::lobby_chat_take())
+      if (lobby_chat) chat::receive_room(l.name, "yg:" + l.id, l.bytes.data(), l.bytes.size());
+  }
+  chat::test_tick();
+  for (auto& [via, bytes] : chat::take_outgoing()) {
+    if (via == chat::Via::Room) { if (lobby_chat) yougame::lobby_chat_send(bytes); else slippi::arena::send_chat(bytes); }
+    else if (up) g_netplay->SendChat(bytes);
+  }
 }
 
 void gecko_pump() {
@@ -3882,6 +4004,12 @@ static bool lobby_command(const uint8_t* p, uint32_t n, std::vector<uint8_t>& q)
         r.teams = p[1] != 0; r.friendly_fire = p[2] != 0; r.time = p[3] != 0;
         r.stocks = p[4]; r.minutes = p[5]; r.pause = p[6] != 0;
         post([r](lb::Session& s) mutable { r.squad = s.state().rules.squad; s.set_rules(r); });
+        break;
+      }
+      case MU_LOBBY_OP_RULES_X: {
+        std::array<uint8_t, MU_LOBBY_RULES_X_SIZE> x{};
+        std::memcpy(x.data(), p + 1, x.size());
+        post([x](lb::Session& s) { s.set_rules_x(x); });
         break;
       }
       case MU_LOBBY_OP_SEAT: {

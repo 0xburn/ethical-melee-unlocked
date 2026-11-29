@@ -5957,6 +5957,7 @@ Match find_match(const Search& search, const std::function<bool()>& cancel_reque
           if (links_mode || d.count("token")) {
             cands[from] = links_mode ? transport::candidate(true, d.value("compat", ""), d.value("code", ""), d.value("match", ""), "", "", "") : d;
             if (links_mode && relay_flag(d)) cands[from]["relay"] = true;   // that seat relays: so does the match
+            if (links_mode && d.count("slippi") && d["slippi"].is_string()) cands[from]["slippi"] = d["slippi"];
           }
         }
       }
@@ -6165,6 +6166,7 @@ Match find_match(const Search& search, const std::function<bool()>& cancel_reque
           return fail(doubles_room ? lobby::kDoublesUnusable : lobby::kSetupUnusable);
         }
         if (built->machines < 2) return fail(lobby::kCpuOnly);
+        if (!doubles_room) built->rules_x_on = lobby_session->rules_x(&built->rules_x);
         if (built->match_id.empty()) return fail(doubles_room ? lobby::kDoublesUnusable : lobby::kSetupUnusable);
         host::log("%s (%d players, %d CPUs, stage %d)", doubles_room ? "doubles: the match room froze the setup" : "friends lobby: the host started the match",
                   built->humans, built->ports - built->humans, built->stage);
@@ -6236,6 +6238,7 @@ Match find_match(const Search& search, const std::function<bool()>& cancel_reque
         json cand = transport::candidate(links_mode, compat, me.code, my_match_id, lan_addr, external,
                                          links_mode ? "" : hex64(tokens[conn]));
         if (links_mode && relay_self) cand["relay"] = true;
+        if (!search.slippi_code.empty()) cand["slippi"] = search.slippi_code.substr(0, 16);   // the other side's Blocklist
         if (!links_hello) cand["links"] = false;   // no YouGame links here: every seat of this match takes own UDP
         room->socket->send({{"t", "msg"}, {"to", conn}, {"d", std::move(cand)}});
         sent_at[conn] = now_ms();
@@ -6528,6 +6531,11 @@ Match find_match(const Search& search, const std::function<bool()>& cancel_reque
     // In Direct the room admits only the account behind the code we typed: that code is the
     // opponent's. Elsewhere the code is what the opponent sent, shown as theirs.
     player.code = player.local ? me.code : direct && !friends_mode ? search.direct_code : cands[conn].value("code", "");
+    {
+      const auto& c = cands[conn];
+      player.slippi_code = player.local ? search.slippi_code
+                                        : c.is_object() && c.count("slippi") && c["slippi"].is_string() ? c["slippi"].get<std::string>().substr(0, 16) : "";
+    }
     for (auto& peer : peers) if (peer.port == player.port) player.address = addr_string(peer.chosen);
     out.players.push_back(player);
   }
@@ -7078,6 +7086,28 @@ FriendsLobby friends_lobby() {
   if (!g_room || !g_room->lobby) return out;
   out.open = true;
   out.plan = g_room->lobby;
+  return out;
+}
+
+bool lobby_chat_room(std::string* my_name) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (!g_room || !g_room->lobby_session || g_room->lobby_session->my_seat() < 0) return false;
+  if (my_name) {
+    my_name->clear();
+    const int me = g_room->lobby_session->my_seat();
+    for (const auto& s : g_room->lobby_session->state().seats) if (s.seat == me) *my_name = s.name;
+  }
+  return true;
+}
+void lobby_chat_send(const std::vector<uint8_t>& bytes) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (g_room && g_room->lobby_session) g_room->lobby_session->send_chat(bytes);
+}
+std::vector<LobbyChatLine> lobby_chat_take() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  std::vector<LobbyChatLine> out;
+  if (!g_room || !g_room->lobby_session) return out;
+  for (auto& l : g_room->lobby_session->take_chat_lines()) out.push_back({std::move(l.id), std::move(l.name), std::move(l.bytes)});
   return out;
 }
 

@@ -34,9 +34,10 @@ struct Config {
   // and the other gets their second choice. Only between players who both have it (MU_BUILD port colours).
   int port_colour[2] = {-1, -1};
   std::string ranked_rules_path; // optional package rules; parsed once after the startup build is set
-  // Up to three connect codes never to play in Unranked: a match with one is turned down and the
-  // search goes on. Not in Ranked, Direct, Teams or Party.
-  std::string blocked_codes[3];
+  // The Blocklist: connect codes (Slippi or YouGame) never to play in Unranked, on Slippi and on YouGame: a match with
+  // one is turned down and the search goes on. Not in Ranked, Direct, Teams or Party. No limit (owner and players
+  // 11-28: "a limit by design ruins the feature"; 3 slots before 1.0.44). Empty entries are allowed (a cleared box).
+  std::vector<std::string> blocked_codes;
 };
 Config& config();
 // This online 1v1's port colours as bits 28-31 of the display options (MU_DISPLAY_OPTION_PORT_COLOURS), 0 none.
@@ -112,6 +113,8 @@ void squad_console_reset();
 #endif
 // Gecko codes agreed for the match (gecko_session.h): call every character select frame.
 void gecko_pump();
+// Chat (chat.h): the match connection's session and lines, once a frame in any scene (game thread).
+void chat_pump();
 // The in-game slot the local player occupies in the running online match (0-3).
 int local_player_slot();
 // The shield colour the opponent on in-game `slot` sent after connecting (0x1000000 | RGB), 0 none.

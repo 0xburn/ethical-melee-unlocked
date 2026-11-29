@@ -1899,6 +1899,7 @@ static void report_game_state() {
 }
 
 void tick() {
+  slippi::online::chat_pump();   // chat (chat.h): every frame, any scene
   report_game_state();
   if (g_bridge && yougame::tournament_active()) g_bridge(MU_TOURNEY_TICK_OP, nullptr, 0);
 #ifdef MELEE_DOUBLES
@@ -2000,8 +2001,22 @@ void tick() {
     doubles_pending = true;
     doubles_pressed_at = std::chrono::steady_clock::now();
   }
-  if (doubles_pending && (current_major() != 1 || std::chrono::steady_clock::now() - doubles_pressed_at > std::chrono::seconds(3)))
+  // 10 s while the menu settles (sign-in, a notice). A press nothing could take says why instead of doing nothing
+  // (player reports 11-28: "Online > Doubles, nothing opens").
+  if (doubles_pending && (current_major() != 1 || std::chrono::steady_clock::now() - doubles_pressed_at > std::chrono::seconds(10))) {
     doubles_pending = false;
+    if (current_major() == 1) {
+      const bool linked = yougame::active() || (yougame::launcher() && g_bridge);
+      const auto id = yougame::identity();
+      const char* why = !linked ? "YouGame Doubles needs YouGame: start Melee Unlocked from the launcher"
+                       : !id.ok ? "Signing in to YouGame... press Doubles again in a moment"
+                                : "YouGame Doubles could not open: press it again";
+      host::log("doubles: the press was not taken (%s; launcher %d, app %d, bridge %d, signed in %d)", why,
+                yougame::launcher() ? 1 : 0, yougame::active() ? 1 : 0, g_bridge ? 1 : 0, id.ok ? 1 : 0);
+      yougame::friends::events.notice(why, (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+                                               std::chrono::steady_clock::now().time_since_epoch()).count());
+    }
+  }
   bool& doubles_press = doubles_pending;
   if (yougame::console::console_active()) { doubles_pending = false; return; }
   if (friends_lobby.held()) { doubles_pending = false; return; } // local CSS remains interactive; the room worker owns preparation

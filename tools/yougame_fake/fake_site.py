@@ -331,6 +331,8 @@ class Handler(socketserver.BaseRequestHandler):
                         c.send({'t': 'msg', 'from': conn.id, 'd': m.get('d')})
                     if (m.get('d') or {}).get('kind') == 'mu-cand':
                         s.log(route='room-cand', room=code, conn=conn.id, compat=m['d'].get('compat'))
+                    if (m.get('d') or {}).get('kind') == 'mu-rules-x':
+                        s.log(route='room-rules-x', room=code, conn=conn.id, x=m['d'].get('x'), to=len(targets))
                 elif t != 'ping':
                     s.log(route='room-msg', room=code, conn=conn.id, t=t)
         except (ConnectionError, OSError, ValueError):

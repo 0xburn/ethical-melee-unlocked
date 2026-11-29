@@ -272,12 +272,14 @@ int mu_menu_camera_neutral_eye(float out[3])
     return out[0] != 0.0f || out[1] != 0.0f || out[2] != 0.0f;
 }
 
+HSD_CObj* mu_menu_cobj;   /* the menu's camera this frame (the Lobbies page places its rows facing it) */
 void mu_menu_camera(HSD_CObj* cobj, int tilted)
 {
     Vec3 v;
     if (cobj == NULL) {
         return;
     }
+    mu_menu_cobj = cobj;
     if (!tilted) {
         HSD_CObjGetEyePosition(cobj, &v);
         mu_menu_cam.cam[0] = v.x;

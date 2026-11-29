@@ -362,13 +362,20 @@ static int mu_slippi_title_image(MuSlippiTitlePanel* state)
         original->format != GX_TF_I4) return 0;
     state->original = original;
     state->image = *original;
-    DISC_SET(state->image.image_ptr, (void*) (state->title_id == 2 ? mu_heading_slippi : mu_heading_yougame));
+    {
+        extern const unsigned char* mu_lobby_heading(void);
+        const unsigned char* words = state->title_id == 3 ? mu_lobby_heading() : NULL;   /* the Lobbies page's, from the host */
+        if (words == NULL) words = state->title_id == 2 ? mu_heading_slippi : mu_heading_yougame;
+        DISC_SET(state->image.image_ptr, (void*) words);
+    }
     OSReport("online menu: heading %s\n", state->title_id == 2 ? "Slippi" : "YouGame");
     return 1;
 }
 
+HSD_GObj* mu_menu_panel;   /* the menu's panel (frame, heading, glass card): the Lobbies page hides parts of it */
 void mu_slippi_title_panel_update(HSD_GObj* panel, int canvas)
 {
+    mu_menu_panel = panel;
     MuSlippiTitlePanel* state;
     MuTitleBounds bounds;
     HSD_JObj* heading = NULL;

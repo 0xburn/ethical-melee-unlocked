@@ -73,7 +73,7 @@ float advance(char c) {
 }
 }  // namespace
 
-std::vector<uint8_t> make(const std::string& text) {
+std::vector<uint8_t> make(const std::string& text, int left_margin) {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!g_font.tried) load();
   if (!g_font.ok) return {};
@@ -81,12 +81,14 @@ std::vector<uint8_t> make(const std::string& text) {
   float width = 0.0f;
   for (char c : text) width += advance(c);
   const float margin = 10.0f;
-  float k = 0.8f;
-  if (width * k > kWidth - 2 * margin) k = (kWidth - 2 * margin) / std::max(1.0f, width);
+  // A lobby's name (set in from the left) is smaller, over its seats, as the owner's R1 mockup has it.
+  float k = left_margin > 0 ? 0.52f : 0.8f;
+  const float room = left_margin > 0 ? (float)kWidth - (float)left_margin - margin : (float)kWidth - 2 * margin;
+  if (width * k > room) k = room / std::max(1.0f, width);
   const float cell = 32.0f * k;
   std::vector<float> fill((size_t)kWidth * 32, 0.0f);
-  float pen = (kWidth - width * k) / 2.0f;
-  const float top = (kHeight - cell) / 2.0f + 1.0f;
+  float pen = left_margin > 0 ? (float)left_margin : (kWidth - width * k) / 2.0f;
+  const float top = (kHeight - cell) / 2.0f + 1.0f - (left_margin > 0 ? 5.0f : 0.0f);
   for (char c : text) {
     const Glyph& g = g_font.glyph[(unsigned char)c & 127];
     if (c != ' ' && g.index >= 0) {
@@ -133,4 +135,55 @@ std::vector<uint8_t> make(const std::string& text) {
     }
   return out;
 }
+std::vector<uint8_t> make_heading(const std::string& text) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (!g_font.tried) load();
+  if (!g_font.ok) return {};
+  constexpr int W = 168, H = 28, BH = 32;
+  constexpr float slant = 0.30f;   // the headings' lean (texels right a texel up)
+  float width = 0.0f;
+  for (char c : text) width += advance(c);
+  float k = 0.82f;
+  const float room = (float)W - 4.0f - slant * H;
+  if (width * k > room) k = room / std::max(1.0f, width);
+  const float cell = 32.0f * k;
+  std::vector<float> fill((size_t)W * H, 0.0f);
+  float pen = 1.0f;
+  const float top = ((float)H - cell) / 2.0f + 1.0f;   // centred: room for the descenders (y, p)
+  for (char c : text) {
+    const Glyph& g = g_font.glyph[(unsigned char)c & 127];
+    if (c != ' ' && g.index >= 0) {
+      const float gx0 = pen - (float)(g.left - 1) * k;
+      for (int y = 0; y < H; ++y) {
+        const float lean = slant * (float)(H - y);
+        for (int x = 0; x < W; ++x) {
+          float a = 0.0f;
+          for (int sy = 0; sy < 2; ++sy)
+            for (int sx = 0; sx < 2; ++sx) {
+              const float u = ((float)x + 0.25f + 0.5f * sx - lean - gx0) / k, v = ((float)y + 0.25f + 0.5f * sy - top) / k;
+              if (u < -1 || u > 33) continue;
+              // heavier: the coverage of a little neighbourhood
+              float m = glyph_at(g.index, u, v);
+              m = std::max(m, glyph_at(g.index, u - 0.7f, v));
+              m = std::max(m, glyph_at(g.index, u, v - 0.5f));
+              a += m;
+            }
+          float& f = fill[(size_t)y * W + x];
+          f = std::max(f, std::min(1.0f, a / 4.0f * 1.15f));
+        }
+      }
+    }
+    pen += advance(c) * k;
+  }
+  std::vector<uint8_t> out((size_t)W * BH / 2, 0);
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const int v = (int)std::lround(std::min(1.0f, fill[(size_t)y * W + x]) * 15.0f);
+      const int tile = (y / 8) * (W / 8) + x / 8, in = (y % 8) * 8 + x % 8;
+      uint8_t& b = out[(size_t)tile * 32 + in / 2];
+      b = (in % 2 == 0) ? (uint8_t)((b & 0x0F) | (v << 4)) : (uint8_t)((b & 0xF0) | v);
+    }
+  return out;
+}
 }  // namespace menu_label_art
+

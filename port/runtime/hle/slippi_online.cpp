@@ -4478,7 +4478,10 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
       //   (n, then per seat: character 0-25 or 0xFF an open seat, 16 bytes name), then the party (n, then per member:
       //   character or 0xFF, 16 bytes name). 0x65 character costume: that character's stock icon from the disc's HUD file
       //   (24x24, GX RGBA8 tiles: 2304 bytes), empty when the disc has none.
-      if (payload_len >= 1 && payload[0] >= 0x60 && payload[0] <= 0x65) {
+      // 0x61 row half margin (4 bytes): the label with its word set `margin` texels in from the left (the page's
+      //   style with the host's icon on the plate). 0x66: the friends beside the list: n, then per friend: character or
+      //   0xFF, 16 bytes name, 16 bytes status (Online, In a match, In a lobby, Searching).
+      if (payload_len >= 1 && payload[0] >= 0x60 && payload[0] <= 0x67) {
         struct Row { std::string code, name, line, mode, rules; uint8_t have = 0, size = 0, kind = 1;
                      std::vector<std::pair<uint8_t, std::string>> seats; };
         static const char* const kCharacters[26] = {"Captain Falcon", "Donkey Kong", "Fox", "Mr. Game & Watch", "Kirby", "Bowser",
@@ -4549,7 +4552,7 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
         if (payload[0] == 0x61 && payload_len >= 3) {
           const uint8_t row = payload[1], half = payload[2] ? 1 : 0;
           const std::string text = row == 0xFF ? std::string("Create a lobby") : row < rows.size() ? rows[row].name : std::string();
-          const std::vector<uint8_t> art = menu_label_art::make(text);
+          const std::vector<uint8_t> art = menu_label_art::make(text, payload_len >= 4 ? payload[3] : 0);
           q.clear();
           if (art.size() == (size_t)menu_label_art::kBytes) q.assign(art.begin() + half * (menu_label_art::kBytes / 2), art.begin() + (half + 1) * (menu_label_art::kBytes / 2));
           return true;
@@ -4565,10 +4568,17 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
           return true;
         }
         if (payload[0] == 0x63) { slippi::arena::browse_stop(); q.clear(); return true; }
+        // 0x67: the page's heading word (168x28 I4, menu_label_art::make_heading). Tests: MELEE_TEST_LP_HEADING.
+        if (payload[0] == 0x67) {
+          const char* w = host::test_env::getenv("MELEE_TEST_LP_HEADING");
+          q = menu_label_art::make_heading(w && *w ? std::string(w) : std::string("Play with friends"));
+          return true;
+        }
         if (payload[0] == 0x64 && payload_len >= 2) {
           q.clear();
-          if (payload[1] >= rows.size()) return true;
-          const Row& r = rows[payload[1]];
+          static const Row none;   // 0xFF (no lobby): only the party (the page's party column)
+          if (payload[1] >= rows.size() && payload[1] != 0xFF) return true;
+          const Row& r = payload[1] < rows.size() ? rows[payload[1]] : none;
           const auto put = [&](const std::string& s, size_t n) { std::string v = s.substr(0, n - 1); v.resize(n, '\0'); q.insert(q.end(), v.begin(), v.end()); };
           put(r.name, 24);
           put(r.mode.empty() ? r.line : r.mode, 32);
@@ -4582,6 +4592,29 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
           else party.push_back({0xFF, yougame::identity().name.empty() ? std::string("You") : yougame::identity().name});
           q.push_back((uint8_t)std::min<size_t>(party.size(), 8));   // a party of up to 8 (owner 11-29), as an Arena room
           for (size_t i = 0; i < party.size() && i < 8; ++i) { q.push_back(party[i].first); put(party[i].second, 16); }
+          return true;
+        }
+        if (payload[0] == 0x66) {
+          q.clear();
+          std::vector<std::pair<uint8_t, std::string>> friends;
+          std::vector<std::string> status;
+          // Tests: MELEE_TEST_FRIENDS="Fox=Aizen=Online,Marth=ItsCrazy=In a match,..."
+          if (const char* t = host::test_env::getenv("MELEE_TEST_FRIENDS"); t && *t) {
+            std::string all = t;
+            for (size_t a = 0; a < all.size() && friends.size() < 8;) {
+              const size_t b = std::min(all.find(',', a), all.size());
+              const std::string one = all.substr(a, b - a);
+              const size_t e1 = one.find('='), e2 = e1 == std::string::npos ? e1 : one.find('=', e1 + 1);
+              if (e1 != std::string::npos) {
+                friends.push_back({character_of(one.substr(0, e1)), one.substr(e1 + 1, e2 == std::string::npos ? std::string::npos : e2 - e1 - 1)});
+                status.push_back(e2 == std::string::npos ? std::string("Online") : one.substr(e2 + 1));
+              }
+              a = b + 1;
+            }
+          }
+          const auto put = [&](const std::string& s, size_t n) { std::string v = s.substr(0, n - 1); v.resize(n, '\0'); q.insert(q.end(), v.begin(), v.end()); };
+          q.push_back((uint8_t)friends.size());
+          for (size_t i = 0; i < friends.size(); ++i) { q.push_back(friends[i].first); put(friends[i].second, 16); put(status[i], 16); }
           return true;
         }
         if (payload[0] == 0x65 && payload_len >= 3) {

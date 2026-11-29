@@ -489,6 +489,7 @@ int mu_slippi_yougame_menu(void) { return ranked_supported; }
 int mu_slippi_title_active(void)
 {
     if (!mu_slippi_menus_enabled() || !pages()) return 0;
+    if (lobby_page) { extern const unsigned char* mu_lobby_heading(void); if (mu_lobby_heading() != NULL) return 3; }   /* Play with friends */
     return mu_online_pages_heading() ? 2 : 1;
 }
 void mu_slippi_log_online_rows(void)
@@ -517,14 +518,14 @@ void mu_slippi_log_online_rows(void)
 }
 int mu_slippi_menu_count(void)
 {
-    if (lobby_page) return (lobby_n > 0 ? lobby_n : 0) + 1;
+    if (lobby_page) return lobby_n > 0 ? lobby_n : 1;   /* the lobbies; Create (X) only when there are none */
     return mu_online_menu_count(pages(), slippi_submenu);
 }
 int mu_slippi_menu_option(int row)
 {
     if (lobby_page) {
         const int n = lobby_n > 0 ? lobby_n : 0;
-        return row >= 0 && row < n ? MU_SLP_OPT_LOBBY0 + row : row == n ? MU_SLP_OPT_FRIENDS : -1;
+        return row >= 0 && row < n ? MU_SLP_OPT_LOBBY0 + row : n == 0 && row == 0 ? MU_SLP_OPT_FRIENDS : -1;
     }
     return mu_online_menu_option(pages(), slippi_submenu, row);
 }

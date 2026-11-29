@@ -1703,7 +1703,11 @@ void pick_language() {
   for (size_t i = 0; i < list.size(); ++i)
     AppendMenuW(menu, MF_STRING | (list[i].code == launcher::lang::current() ? MF_CHECKED : 0), 1 + i, list[i].native);
   RECT r{}; GetWindowRect(g_lang_btn, &r);
-  const int pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, r.left, r.bottom, 0, g_main, nullptr);
+  UINT align = 0; POINT at{r.left, r.bottom};
+  // The skin's status bar asks from its own "English" at the bottom right (owner 11-29: the list opened far away,
+  // at the classic layout's hidden button): open it just above where it was clicked, its right edge there.
+  if (launcher::skin::shown()) { GetCursorPos(&at); at.y -= S(10); align = TPM_BOTTOMALIGN | TPM_RIGHTALIGN; }
+  const int pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | align, at.x, at.y, 0, g_main, nullptr);
   DestroyMenu(menu);
   if (pick <= 0 || (size_t)pick > list.size() || list[pick - 1].code == launcher::lang::current()) return;
   g_language = list[pick - 1].code;

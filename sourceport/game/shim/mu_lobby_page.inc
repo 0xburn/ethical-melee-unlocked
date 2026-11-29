@@ -522,7 +522,7 @@ static int r1_row_shown = -2, r1_dirty = 1;
 /* <px per menu unit>, <picture centre x>, <centre y>, <letters' size>, <label margin texels>, <party x px>, <style> */
 /* ..., the mode's right edge in from the plate's right, its top from the row's centre, its letters' size (px) */
 /* ..., the name's top from the row's centre (px), the name's and the seats' left from the plate's left (px) */
-static float r1_k[14] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 84.0f, -34.0f, 1.0f, -45.0f, 124.0f, 0.0f, 12.0f };
+static float r1_k[15] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 84.0f, -34.0f, 1.0f, -45.0f, 124.0f, -4.0f, -1.0f, 41.8f };   /* the last: px per unit up and down (measured: 39.7 drifted 11 px over 3 rows) */
 static int r1_read;
 static float flat_k[5];
 static int flat_read;
@@ -545,14 +545,14 @@ static void r1_read_knobs(void)
 {
     if (r1_read) return;
     r1_read = 1;
-    lp_knobs("MELEE_TEST_LP_R1", r1_k, 14);
+    lp_knobs("MELEE_TEST_LP_R1", r1_k, 15);
     if (!flat_read) { flat_read = 1; lp_knobs("MELEE_TEST_LP_FLAT", flat_k, 5); }
 }
 static int lobby_style(void) { r1_read_knobs(); return (int) r1_k[6]; }
 
 /* px in the picture to the text's units (y down) */
 static float r1_x(float px) { return (px - r1_k[1]) / r1_k[0]; }
-static float r1_y(float py) { return (py - r1_k[2]) / r1_k[0]; }
+static float r1_y(float py) { return (py - r1_k[2]) / r1_k[14]; }
 static int r1_friend_rows(void)
 {
     int i, f = 0;

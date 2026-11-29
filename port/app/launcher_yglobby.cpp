@@ -1420,7 +1420,9 @@ int tier_of_rating(int rating) { return tier_of(rating); }
 bool is_dev(const Player& p) {
   std::string u;
   if (p.you) { std::lock_guard<std::mutex> lock(g_mains_mx); u = g_my_username; }
-  else u = narrow_ascii(p.code);
+  // Your own row signed in through the YouGame app has no saved username (owner 11-29: no DEV on his own row): its
+  // name then. Only your own row, which only your own launcher shows; everyone else's is matched by username.
+  if (u.empty() && p.you) u = narrow_ascii(p.name);
   for (auto& c : u) c = (char)std::tolower((unsigned char)c);
   return u == "hero88go";
 }

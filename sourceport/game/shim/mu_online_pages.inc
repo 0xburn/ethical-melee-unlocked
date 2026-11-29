@@ -474,9 +474,12 @@ static void pages_arrows_show(MainMenuData* data, int show)
         row = mu_online_menu_row(pages(), slippi_submenu, MU_SLP_MODE_UNRANKED);
         /* Hang from joint 1 (the plate group), appended after its own children so the cursor's
          * depth-first part indices (labels, highlight) stay what the menu expects. */
-        plate = pages_row_group(data, row);
+        /* Only on the highlighted row, where Left/Right works (player report 11-29: an arrow at the end of rows
+         * that were not even selected read as a stray line Slippi's menu does not have). */
+        const int hovered = mn_804A04F0.hovered_selection;
+        if (row == hovered) plate = pages_row_group(data, row);
         doubles_row = pages_ranked_row();
-        if (doubles_row >= 0) doubles_plate = pages_row_group(data, doubles_row);
+        if (doubles_row >= 0 && doubles_row == hovered) doubles_plate = pages_row_group(data, doubles_row);
     }
     for (i = 0; i < 10; ++i) {   /* every row slot of this object (its own page's rows) */
         HSD_JObj *slot = data->tree[4 + i], *group = NULL;

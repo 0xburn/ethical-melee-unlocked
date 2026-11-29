@@ -522,7 +522,7 @@ static int r1_row_shown = -2, r1_dirty = 1;
 /* <px per menu unit>, <picture centre x>, <centre y>, <letters' size>, <label margin texels>, <party x px>, <style> */
 /* ..., the mode's right edge in from the plate's right, its top from the row's centre, its letters' size (px) */
 /* ..., the name's top from the row's centre (px), the name's and the seats' left from the plate's left (px) */
-static float r1_k[12] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 84.0f, -34.0f, 0.95f, -51.0f, 116.0f };
+static float r1_k[13] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 84.0f, -34.0f, 0.95f, -51.0f, 116.0f, 11.0f };
 static int r1_read;
 static float flat_k[5];
 static int flat_read;
@@ -545,7 +545,7 @@ static void r1_read_knobs(void)
 {
     if (r1_read) return;
     r1_read = 1;
-    lp_knobs("MELEE_TEST_LP_R1", r1_k, 12);
+    lp_knobs("MELEE_TEST_LP_R1", r1_k, 13);
     if (!flat_read) { flat_read = 1; lp_knobs("MELEE_TEST_LP_FLAT", flat_k, 5); }
 }
 static int lobby_style(void) { r1_read_knobs(); return (int) r1_k[6]; }
@@ -566,7 +566,11 @@ static float r1_row_y(int i)
     return flat_k[1] + (float) i * flat_k[2] + (f > 0 && i >= f ? flat_k[4] : 0.0f);
 }
 /* the friends' column top: under the party's rows of four (the members and two open places) */
-static int r1_party_shown(void) { return r1_party > 1; }
+static int r1_party_shown(void) { return 1; }   /* owner 11-29: the party and friends always shown */
+/* A row's content centre: the hovered plate grows downward as the menu selects it, so its content goes down with
+ * it, the same margins on every plate (owner 11-29). MELEE_TEST_LP_R1's 13th value moves it. */
+static int r1_sel = -1;
+static float r1_cy(int i) { return r1_row_y(i) + (i == r1_sel ? r1_k[12] : 0.0f); }
 static float r1_friends_top(void)
 {
     if (!r1_party_shown()) return flat_k[1] - 64.0f;   /* the friends at the top of the column */
@@ -613,7 +617,7 @@ static void r1_fetch(void)
         r1_friends = i;
     }
     /* No party and no friends to show: the list in the middle of the panel (unless a test places it) */
-    if (!mu_test_getenv("MELEE_TEST_LP_FLAT")) flat_k[0] = (r1_party > 1 || r1_friends > 0) ? 500.0f : 720.0f;
+    if (!mu_test_getenv("MELEE_TEST_LP_FLAT")) flat_k[0] = 500.0f;   /* the party and friends beside the list */
     r1_dirty = 1;
 }
 
@@ -656,7 +660,7 @@ static void r1_draw(void* object)
     int i, j;
     if (text == NULL || !lobby_page) return;
     for (i = 0; i < lobby_n && i < LOBBY_ROWS; ++i) {
-        const float cy = r1_row_y(i);
+        const float cy = r1_cy(i);
         r1_icon(r1_row[i].host, left + 54.0f * s, cy - 24.0f * s, 48.0f * s, z);
         for (j = 0; j < r1_row[i].seats; ++j)
             if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (r1_k[11] + j * 26.0f) * s, cy + 1.0f * s, 22.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
@@ -734,6 +738,7 @@ static void r1_frame(int row)
     if (!r1_dirty && row == r1_row_shown && r1_text != NULL) return;
     r1_free();
     r1_dirty = 0;
+    r1_sel = row;
     r1_text = r1_new_text(0);
     r1_rtext = r1_new_text(2);
     if (r1_text == NULL) return;
@@ -752,7 +757,7 @@ static void r1_frame(int row)
     if (lobby_n > f) r1_put(r1_text, left + 8.0f, r1_row_y(f) - 48.0f * s - 40.0f, 1.5f, "PUBLIC LOBBIES", &gold);
     /* each plate: the open seats' rings under the name, the mode and count on the right */
     for (i = 0; i < lobby_n && i < LOBBY_ROWS; ++i) {
-        const float cy = r1_row_y(i);
+        const float cy = r1_cy(i);
         /* the name, left of the seats' icons' column start; the mode and count on the same line at the right */
         {   /* at most 16 letters: a long name never reaches the mode beside it */
             char name[24];
@@ -779,6 +784,8 @@ static void r1_frame(int row)
         const float px = r1_k[5], py = flat_k[1] - 46.0f;
         r1_count(words, "PARTY ", r1_party, CARD_PARTY);
         r1_put(r1_text, px, py - 52.0f, 1.5f, words, &gold);
+        for (j = 0; j < r1_party; ++j)   /* a member with no fighter known yet (this player, before a game): their box says so */
+            if (r1_party_char[j] == 0xFF) r1_put(r1_text, px + (j % 4) * 64.0f + 12.0f, py + (j / 4) * 64.0f - 7.0f, 0.6f, "YOU", &white);
         {
             static const char plus[] = { (char) 0x81, (char) 0x7B, 0 };
             const int open = r1_party < CARD_PARTY ? (CARD_PARTY - r1_party < 2 ? CARD_PARTY - r1_party : 2) : 0;
@@ -786,8 +793,10 @@ static void r1_frame(int row)
         }
     }
     /* the friends */
-    if (r1_friends > 0) {
+    {
+        static const GXColor dim = { 168, 175, 192, 255 };
         r1_put(r1_text, r1_k[5], r1_friends_top() + 32.0f, 1.5f, "FRIENDS", &gold);
+        if (r1_friends == 0) r1_put(r1_text, r1_k[5], r1_friends_top() + 70.0f, 0.85f, "No friends online", &dim);
         for (i = 0; i < r1_friends; ++i) {
             const float y = r1_friends_top() + 76.0f + i * 52.0f;
             const int online = r1_friend[i].status[0] == 'O';

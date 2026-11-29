@@ -4474,13 +4474,38 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
       // 0x61 row half: half (0 or 1) of row `row`'s label (menu_label_art: IA4 176x32, 2816 bytes a half); row 0xFF is
       //   "Create a lobby". 0x62 row: that lobby is picked: the main menu opens the YouGame Friends select and its
       //   Lobby goes there. 0x63: the page closed (the board closes).
-      if (payload_len >= 1 && payload[0] >= 0x60 && payload[0] <= 0x63) {
-        struct Row { std::string code, name, line; uint8_t have = 0, size = 0, kind = 1; };
+      // 0x64 row: the card beside the list (owner's pick R8): 24 bytes name, 32 mode line, 32 rules line, the seats
+      //   (n, then per seat: character 0-25 or 0xFF an open seat, 16 bytes name), then the party (n, then per member:
+      //   character or 0xFF, 16 bytes name). 0x65 character costume: that character's stock icon from the disc's HUD file
+      //   (24x24, GX RGBA8 tiles: 2304 bytes), empty when the disc has none.
+      if (payload_len >= 1 && payload[0] >= 0x60 && payload[0] <= 0x65) {
+        struct Row { std::string code, name, line, mode, rules; uint8_t have = 0, size = 0, kind = 1;
+                     std::vector<std::pair<uint8_t, std::string>> seats; };
+        static const char* const kCharacters[26] = {"Captain Falcon", "Donkey Kong", "Fox", "Mr. Game & Watch", "Kirby", "Bowser",
+            "Link", "Luigi", "Mario", "Marth", "Mewtwo", "Ness", "Peach", "Pikachu", "Ice Climbers", "Jigglypuff", "Samus", "Yoshi",
+            "Zelda", "Sheik", "Falco", "Young Link", "Dr. Mario", "Roy", "Pichu", "Ganondorf"};
+        const auto character_of = [](const std::string& name) -> uint8_t {
+          for (int i = 0; i < 26; ++i) if (name == kCharacters[i]) return (uint8_t)i;
+          return 0xFF;
+        };
+        // "Character=Name,Character=Name" (an empty character or "-": an open seat)
+        const auto people = [&](const std::string& list) {
+          std::vector<std::pair<uint8_t, std::string>> out;
+          for (size_t a = 0; a < list.size() && out.size() < 8;) {
+            const size_t b = std::min(list.find(',', a), list.size());
+            const std::string one = list.substr(a, b - a);
+            const size_t eq = one.find('=');
+            out.push_back({character_of(eq == std::string::npos ? std::string() : one.substr(0, eq)),
+                           eq == std::string::npos ? one : one.substr(eq + 1)});
+            a = b + 1;
+          }
+          return out;
+        };
         static std::vector<Row> rows;
         if (payload[0] == 0x60) {
           rows.clear();
           if (const char* t = host::test_env::getenv("MELEE_TEST_LOBBY_LIST"); t && *t) {
-            // Tests: "name|line|have/size|kind|code;..." (kind f a friend's, p public)
+            // Tests: "name|line|have/size|kind|code[|mode|seats|rules];..." (kind f a friend's, p public; seats as people())
             std::string all = t;
             for (size_t at = 0; at < all.size() && rows.size() < 4;) {
               const size_t end = std::min(all.find(';', at), all.size());
@@ -4492,6 +4517,9 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
               Row r; r.name = f[0]; r.line = f[1];
               r.have = (uint8_t)std::atoi(f[2].c_str()); r.size = (uint8_t)std::atoi(f[2].substr(f[2].find('/') + 1).c_str());
               r.kind = f[3] == "f" ? 0 : 1; r.code = f[4];
+              if (f.size() > 5) r.mode = f[5];
+              if (f.size() > 6) r.seats = people(f[6]);
+              if (f.size() > 7) r.rules = f[7];
               rows.push_back(r);
             }
           } else {
@@ -4537,6 +4565,44 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
           return true;
         }
         if (payload[0] == 0x63) { slippi::arena::browse_stop(); q.clear(); return true; }
+        if (payload[0] == 0x64 && payload_len >= 2) {
+          q.clear();
+          if (payload[1] >= rows.size()) return true;
+          const Row& r = rows[payload[1]];
+          const auto put = [&](const std::string& s, size_t n) { std::string v = s.substr(0, n - 1); v.resize(n, '\0'); q.insert(q.end(), v.begin(), v.end()); };
+          put(r.name, 24);
+          put(r.mode.empty() ? r.line : r.mode, 32);
+          put(r.rules, 32);
+          std::vector<std::pair<uint8_t, std::string>> seats = r.seats;
+          while (seats.size() < r.size && seats.size() < 8) seats.push_back({0xFF, std::string()});
+          q.push_back((uint8_t)seats.size());
+          for (const auto& s : seats) { q.push_back(s.first); put(s.first == 0xFF && s.second.empty() ? std::string("Open seat") : s.second, 16); }
+          std::vector<std::pair<uint8_t, std::string>> party;
+          if (const char* t = host::test_env::getenv("MELEE_TEST_PARTY"); t && *t) party = people(t);
+          else party.push_back({0xFF, yougame::identity().name.empty() ? std::string("You") : yougame::identity().name});
+          q.push_back((uint8_t)std::min<size_t>(party.size(), 8));   // a party of up to 8 (owner 11-29), as an Arena room
+          for (size_t i = 0; i < party.size() && i < 8; ++i) { q.push_back(party[i].first); put(party[i].second, 16); }
+          return true;
+        }
+        if (payload[0] == 0x65 && payload_len >= 3) {
+          q.clear();
+          std::vector<uint8_t> rgba;
+          int w = 0, h = 0;
+          if (!host::cosmetics::standard_stock_icon(payload[1], payload[2], &rgba, &w, &h) || w != 24 || h != 24 ||
+              rgba.size() < 24u * 24u * 4u)
+            return true;
+          // GX RGBA8: 4x4 texel tiles, 64 bytes each: AR AR .. (16 texels) then GB GB ..
+          q.assign(24 * 24 * 4, 0);
+          for (int y = 0; y < 24; ++y)
+            for (int x = 0; x < 24; ++x) {
+              const uint8_t* px = &rgba[((size_t)y * 24 + x) * 4];
+              const size_t tile = (size_t)(y / 4) * 6 + x / 4, at = (size_t)(y % 4) * 4 + x % 4;
+              uint8_t* o = &q[tile * 64];
+              o[at * 2] = px[3]; o[at * 2 + 1] = px[0];
+              o[32 + at * 2] = px[1]; o[32 + at * 2 + 1] = px[2];
+            }
+          return true;
+        }
       }
       // 0x4B: the player's YouGame connect code in the game's encoding (10 bytes, as the status's Slippi code), for
       // a YouGame character select's "Connect Code" line; empty outside a YouGame session (the Slippi code shows).

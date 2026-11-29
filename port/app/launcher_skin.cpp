@@ -426,7 +426,7 @@ constexpr double kStatusFont = 16;   // the status line's one size (style A)
 void status_line_bar(HDC dc, double bottom) {
   if (!g_cb.status) return;
   const auto s = g_cb.status();
-  const double y = bottom - 38, h = 24;
+  const double y = bottom - 31, h = 24;   // centred on the side bar's tool icons (bottom - 19), owner 11-29
   const std::wstring extension = launcher::lang::txw(L"Launch with YouGame extension");
   const double language_width = (g_status_style == 0 ? mw(dc, s.language, kStatusFont) : text_w(dc, g_f12, s.language)) * 96.0 / dpi();
   const double language_x = 960 - language_width;

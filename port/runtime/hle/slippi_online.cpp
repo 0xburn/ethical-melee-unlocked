@@ -3410,6 +3410,7 @@ std::atomic<bool> g_doubles_lobby_request{false};
 std::atomic<bool> g_doubles_lobby_ranked{false};   // the queue of the last Doubles row press (its slider)
 bool take_doubles_lobby_request() { return g_doubles_lobby_request.exchange(false); }
 bool doubles_lobby_ranked() { return g_doubles_lobby_ranked.load(); }
+void set_doubles_lobby_ranked(bool ranked) { g_doubles_lobby_ranked = ranked; }
 
 void arm_friends_lobby(const std::string& room) { arm_friends_lobby(room, yougame::lobby::Profile::Friends4); }
 void arm_friends_lobby(const std::string& room, yougame::lobby::Profile profile, bool ranked) {

@@ -2129,6 +2129,37 @@ void tick() {
     // Tests only (MELEE_TEST_YG_SELECT=1): the YouGame Friends select by connect code (the Direct select on a YouGame
     // row with no app), as the online menu's YouGame Friends row opens it under the launcher: the Lobby's home.
     // MELEE_TEST_YG_SELECT=doubles: the Doubles home instead, as the Doubles row's press (menu value 16) asks.
+    // --open-mode (Walter's Play buttons, meleeunlocked://play/<mode>): once, at the main menu with YouGame up, the
+    // mode's select opens as its online menu row opens it. Ranked and Unranked go to their select; Doubles and Ranked
+    // Doubles to the Doubles home (the row's press); Friends to the YouGame Friends select.
+    static bool open_mode_done = false;
+    if (!open_mode_done && !host::options.open_mode.empty() && major == 1 && g_bridge && g_friend_menu_ticks >= 120 &&
+        yougame::identity().ok) {
+      open_mode_done = true;
+      const std::string mode = host::options.open_mode;
+      host::log("open mode: %s, as its online menu row opens it", mode.c_str());
+      yougame::set_menu_service(1);
+      yougame::set_launcher_session(true);
+      if (mode == "doubles" || mode == "ranked-doubles") {
+        slippi::online::set_doubles_lobby_ranked(mode == "ranked-doubles");
+        doubles_pending = true;
+        doubles_pressed_at = std::chrono::steady_clock::now();
+        return;
+      }
+      yougame::friends::events.online_menu(false);
+      slippi::online::native_cleanup_match();
+      g_lifecycle = Lifecycle{};
+      clear_search_metadata();
+      set_online_mode(mode == "ranked" ? 0 : mode == "unranked" ? 1 : 2);
+      g_practice = {};
+      g_practice.valid = true;
+      g_practice.players[0].active = true;
+      g_practice.players[0].character = 0;
+      write_event_backup();
+      if (g_content_bridge) g_content_bridge(2, true);
+      request_major(kOnlineMajor);
+      return;
+    }
     static bool test_yg_select_done = false;
     if (!test_yg_select_done && major == 1 && g_bridge && g_friend_menu_ticks >= 120 && yougame::identity().ok &&
         host::test_env::getenv("MELEE_TEST_YG_SELECT")) {

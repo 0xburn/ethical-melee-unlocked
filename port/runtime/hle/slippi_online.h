@@ -210,6 +210,7 @@ void native_cleanup_match();
 // and starts its search. room empty: the Friends row, which holds a new room (this player hosts); else an
 // accepted invite's room (a guest). The select then drives it through MU_LOBBY_COMMAND until B leaves it.
 void arm_friends_lobby(const std::string& room);
+void set_doubles_lobby_ranked(bool ranked);   // --open-mode ranked-doubles: the Doubles home searches Ranked
 // The same lobby on a profile: Doubles (G2) is the 2-seat home (me and a partner); its Start searches for
 // opponents through Rooms, and the 4-player match runs in its own room while the home stays parked.
 void arm_friends_lobby(const std::string& room, yougame::lobby::Profile profile, bool ranked = false);

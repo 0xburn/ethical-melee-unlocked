@@ -134,18 +134,10 @@ static int lobby_think(HSD_GObj* gp, u32 buttons)
             return 1;
         }
         if (option == MU_SLP_OPT_FRIENDS) {
-            /* Create a lobby: YouGame's page is put back (the cursor on Friends) and the Friends row is confirmed there
-             * by the menu's own one-shot confirm (auto_slot), so its path runs on its own page's rows as it always did. */
-            const int friends = mu_online_menu_row(pages(), 0, MU_SLP_OPT_FRIENDS);
+            /* Create a lobby: the Friends row's own path below, on YouGame's page as it always ran */
             lobbies_page_close();
-            mu_mnmain_install_online_menu();
-            mn_804D6BC8.cooldown = 5;
-            sfxForward();
-            mn_80229894(MENU_KIND_8, friends, 1);
-            slp.force_clear = 1;
-            auto_slot = friends;
-            OSReport("online menu: Lobbies page: Create a lobby (the Friends row on YouGame's page)\n");
-            return 1;
+            mn_804A04F0.hovered_selection = (u8) mu_online_menu_row(pages(), 0, MU_SLP_OPT_FRIENDS);
+            OSReport("online menu: Lobbies page: Create a lobby (the Friends row)\n");
         }
         return 0;
     }

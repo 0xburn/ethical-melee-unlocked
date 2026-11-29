@@ -4481,7 +4481,7 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
       // 0x61 row half margin (4 bytes): the label with its word set `margin` texels in from the left (the page's
       //   style with the host's icon on the plate). 0x66: the friends beside the list: n, then per friend: character or
       //   0xFF, 16 bytes name, 16 bytes status (Online, In a match, In a lobby, Searching).
-      if (payload_len >= 1 && payload[0] >= 0x60 && payload[0] <= 0x67) {
+      if (payload_len >= 1 && payload[0] >= 0x60 && payload[0] <= 0x68) {
         struct Row { std::string code, name, line, mode, rules; uint8_t have = 0, size = 0, kind = 1;
                      std::vector<std::pair<uint8_t, std::string>> seats; };
         static const char* const kCharacters[26] = {"Captain Falcon", "Donkey Kong", "Fox", "Mr. Game & Watch", "Kirby", "Bowser",
@@ -4568,6 +4568,27 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
           return true;
         }
         if (payload[0] == 0x63) { slippi::arena::browse_stop(); q.clear(); return true; }
+        // 0x68: the room this player is in, for the select's own status block (owner's pick L1, 11-29): its header
+        // ("Grizzly's Lobby", 32 bytes), who fights now ("Grizzly vs Dillon", 48) and the room's own line for this
+        // player (what it is doing: watching, next, waiting; 64). Nothing out of a room.
+        if (payload[0] == 0x68) {
+          q.clear();
+          const slippi::arena::View v = slippi::arena::view();
+          if (!v.active || v.room.members.empty()) return true;
+          const auto put = [&](const std::string& s, size_t n) { std::string w = s.substr(0, n - 1); w.resize(n, '\0'); q.insert(q.end(), w.begin(), w.end()); };
+          const slippi::arena::Member& host_member = v.room.members.front();   // the first in is the host
+          put((host_member.name.empty() ? std::string("A") : host_member.name) + "'s Lobby", 32);
+          std::string fight;
+          int fighters = 0;
+          for (int i = 0; i < slippi::arena::kRingMax; ++i) {
+            const slippi::arena::Member* m = slippi::arena::find(v.room, v.room.ring[i]);
+            if (!m) continue;
+            fight += (fighters++ ? (slippi::arena::ffa(v.room) ? ", " : " vs ") : "") + (m->name.empty() ? std::string("Player") : m->name);
+          }
+          put(fighters >= 2 ? fight : std::string(), 48);
+          put(v.status, 64);
+          return true;
+        }
         // 0x67: the page's heading word (168x28 I4, menu_label_art::make_heading). Tests: MELEE_TEST_LP_HEADING.
         if (payload[0] == 0x67) {
           const char* w = host::test_env::getenv("MELEE_TEST_LP_HEADING");

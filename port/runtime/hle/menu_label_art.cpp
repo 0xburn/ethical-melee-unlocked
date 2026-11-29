@@ -82,13 +82,13 @@ std::vector<uint8_t> make(const std::string& text, int left_margin) {
   for (char c : text) width += advance(c);
   const float margin = 10.0f;
   // A lobby's name (set in from the left) is smaller, over its seats, as the owner's R1 mockup has it.
-  float k = left_margin > 0 ? 0.52f : 0.8f;
+  float k = left_margin > 0 ? 0.48f : 0.8f;
   const float room = left_margin > 0 ? (float)kWidth - (float)left_margin - margin : (float)kWidth - 2 * margin;
   if (width * k > room) k = room / std::max(1.0f, width);
   const float cell = 32.0f * k;
   std::vector<float> fill((size_t)kWidth * 32, 0.0f);
   float pen = left_margin > 0 ? (float)left_margin : (kWidth - width * k) / 2.0f;
-  const float top = (kHeight - cell) / 2.0f + 1.0f - (left_margin > 0 ? 5.0f : 0.0f);
+  const float top = (kHeight - cell) / 2.0f + 1.0f - (left_margin > 0 ? 6.0f : 0.0f);
   for (char c : text) {
     const Glyph& g = g_font.glyph[(unsigned char)c & 127];
     if (c != ' ' && g.index >= 0) {

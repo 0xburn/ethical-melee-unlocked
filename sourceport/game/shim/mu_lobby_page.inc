@@ -516,7 +516,7 @@ static HSD_Text *r1_text, *r1_rtext;
 static int r1_row_shown = -2, r1_dirty = 1;
 /* <px per menu unit>, <picture centre x>, <centre y>, <letters' size>, <label margin texels>, <party x px>, <style> */
 /* ..., the mode's right edge in from the plate's right, its top from the row's centre, its letters' size (px) */
-static float r1_k[10] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 96.0f, -12.0f, 0.9f };
+static float r1_k[10] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 96.0f, -14.0f, 0.95f };
 static int r1_read;
 static float flat_k[5];
 static int flat_read;
@@ -649,8 +649,7 @@ static void r1_draw(void* object)
         const float cy = r1_row_y(i);
         r1_icon(r1_row[i].host, left + 58.0f * s, cy - 24.0f * s, 48.0f * s, z);
         for (j = 0; j < r1_row[i].seats; ++j)
-            if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (122.0f + j * 26.0f) * s, cy + 16.0f * s, 22.0f * s, z);
-            else r1_frame_box(left + (124.0f + j * 26.0f) * s, cy + 18.0f * s, 18.0f * s, 2.0f, open_line, z);   /* an open seat */
+            if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (122.0f + j * 28.0f) * s, cy + 12.0f * s, 24.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
     }
     {   /* the party: members in their ports' colours, then the open places */
         const float px = r1_k[5], py = flat_k[1] - 46.0f, side = 56.0f, step = 64.0f;
@@ -837,7 +836,7 @@ static void lobby_rows_place(MainMenuData* data)
 #include <dolphin/mtx.h>
 #include <math.h>
 extern HSD_CObj* mu_menu_cobj;
-static float flat_k[5] = { 500.0f, 298.0f, 106.0f, 1.0f, 44.0f };   /* R1: plates x 197..803 */
+static float flat_k[5] = { 500.0f, 304.0f, 114.0f, 1.0f, 60.0f };   /* R1: plates x 197..803 */
 static int flat_have;   /* reset with the page: the rows are made again */
 static float flat_depth, flat_scale;   /* row 0's own depth and size in camera space, when the page opened */
 static void flat_rows(MainMenuData* data, int friends)

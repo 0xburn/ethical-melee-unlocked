@@ -2160,6 +2160,28 @@ void tick() {
       request_major(kOnlineMajor);
       return;
     }
+    // The couch pair's Doubles fallback: the home closed (yougame::take_doubles_fallback); the YouGame Friends select
+    // by code opens, as its row does, and its Lobby takes the pair (or this player alone) to a public 2v2.
+    if (major == 1 && g_bridge && yougame::identity().ok)
+      if (const int fallback = yougame::take_doubles_fallback()) {
+        host::log("doubles: to a public 2v2 Lobby (%s)", fallback == 1 ? "with Player 2" : "alone");
+        yougame::set_menu_service(1);
+        yougame::set_launcher_session(true);
+        yougame::friends::events.online_menu(false);
+        slippi::online::native_cleanup_match();
+        g_lifecycle = Lifecycle{};
+        clear_search_metadata();
+        set_online_mode(2);
+        g_practice = {};
+        g_practice.valid = true;
+        g_practice.players[0].active = true;
+        g_practice.players[0].character = 0;
+        write_event_backup();
+        if (g_content_bridge) g_content_bridge(2, true);
+        slippi::arena::public_2v2_fallback(fallback == 1);
+        request_major(kOnlineMajor);
+        return;
+      }
     static bool test_yg_select_done = false;
     if (!test_yg_select_done && major == 1 && g_bridge && g_friend_menu_ticks >= 120 && yougame::identity().ok &&
         host::test_env::getenv("MELEE_TEST_YG_SELECT")) {

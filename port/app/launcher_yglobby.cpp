@@ -974,7 +974,7 @@ void online_list(HDC dc, const Data& d, RECT p) {
     int nx = x0 + S(38), ny = y + (lines == 3 ? S(4) : S(4));
     if (q.friend_) { text(dc, kFriend, rc(nx, ny, S(16), S(18)), g_f.icon_small, C_FRIEND); nx += S(18); }
     const std::wstring shown = q.you ? q.name + L" (you)" : q.name;
-    const bool dev = is_dev(q.name);
+    const bool dev = is_dev(q);
     const int devW = dev ? S(30) : 0;
     text(dc, shown, RECT{nx, ny, nameR - devW, ny + S(18)}, g_f.name, C_TEXT);
     if (dev) {   // a small DEV pill right after the name
@@ -1415,9 +1415,14 @@ void draw_stock(HDC dc, int main, int x, int y, int px) {
   if (HICON i = stock_icon(main, px)) DrawIconEx(dc, x, y, i, px, px, 0, nullptr, DI_NORMAL);
 }
 int tier_of_rating(int rating) { return tier_of(rating); }
-bool is_dev(const std::wstring& name) {   // owner 11-29: "add dev tag to my name"
-  std::wstring n = name; for (auto& c : n) c = (wchar_t)towlower(c);
-  return n == L"hero88go";
+// Owner 11-29: "add dev tag to my name", "only for me, nobody can spoof my username": YouGame's own username for
+// the row (unique, from YouGame's server), never the display name a player chooses.
+bool is_dev(const Player& p) {
+  std::string u;
+  if (p.you) { std::lock_guard<std::mutex> lock(g_mains_mx); u = g_my_username; }
+  else u = narrow_ascii(p.code);
+  for (auto& c : u) c = (char)std::tolower((unsigned char)c);
+  return u == "hero88go";
 }
 int my_tier(const Data& d) { return my_tier_of(d); }
 void draw_tier_badge(HDC dc, int tier, int x, int y, int px) { g_exact_px = true; badge(dc, tier, x, y, px); g_exact_px = false; }

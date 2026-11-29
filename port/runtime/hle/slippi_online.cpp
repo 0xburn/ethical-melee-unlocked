@@ -3184,6 +3184,14 @@ std::array<std::string, 4> player_names_for_overlay() {
     names[g_local_player_index] = g_user->GetUserInfo().display_name;
   return names;
 }
+// Each port's connect code from the matchmaking server's ticket (Slippi or YouGame), empty where none: what a
+// badge may trust. A direct peer session (no server ticket) names none.
+std::array<std::string, 4> player_codes_from_server() {
+  std::array<std::string, 4> codes{};
+  if (p2p_session_up() || !g_in_online_match || !g_matchmaking) return codes;
+  for (int i = 0; i < 4; ++i) codes[i] = g_matchmaking->GetPlayerCode((uint8_t)i);
+  return codes;
+}
 std::vector<int> remote_pings_ms() {
   std::vector<int> out;
   if (p2p_session_up() || !g_netplay) return out;
@@ -3649,6 +3657,7 @@ void init() {
   std::error_code ec;
   std::filesystem::create_directories(g_config.user_dir, ec);
   g_direct_codes = std::make_unique<DirectCodes>(g_config.user_dir + "/direct-codes.json");
+  yougame::set_doubles_fallback_file(g_config.user_dir + "/doubles-fallback-off");
   g_teams_codes = std::make_unique<DirectCodes>(g_config.user_dir + "/teams-codes.json");
   g_local_selections.Reset();
   Savestate::force_init = true;
@@ -3918,6 +3927,13 @@ static bool lobby_command(const uint8_t* p, uint32_t n, std::vector<uint8_t>& q)
       if (!yougame::lobby_parked() || !start_lobby_search()) lobby.closed = true;
       host::log("friends lobby: a connection dropped before the match%s%s", lobby.closed ? "; the lobby closed" : "; back to the select",
                 lobby.note.empty() ? "" : (" (" + lobby.note + ")").c_str());
+    }
+    if (op == MU_LOBBY_OP_READ && lobby.profile == lb::Profile::Doubles && !lobby.closed && yougame::take_doubles_fallback_close()) {
+      // The couch pair's fallback (yougame::take_doubles_fallback): the home closes; the main menu opens the Lobby.
+      ++lobby.note_seq;
+      lobby.note = "Finding a 2v2 in a public Lobby";
+      lobby.closed = true;
+      host::log("doubles: the home closes for the public 2v2 Lobby");
     }
     bool failed = lobby.armed && g_matchmaking && g_matchmaking->GetMatchmakeState() == Matchmaking::ERROR_ENCOUNTERED;
     if (op == MU_LOBBY_OP_READ && failed && lobby.profile == lb::Profile::Doubles && !lobby.closed && yougame::lobby_parked()) {

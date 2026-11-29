@@ -605,7 +605,7 @@ void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
     if (pl.friend_) { icon(dc, I_FRIEND, nx, ty + 0.6, 12, P.accent); nx += 18; }
     {
       const std::wstring shown = pl.you ? pl.name + L" (you)" : pl.name;
-      const bool dev = launcher::yglobby::is_dev(pl.name);
+      const bool dev = launcher::yglobby::is_dev(pl);
       const double room = x0 + 177 - nx - (dev ? 32 : 0);
       mt(dc, shown, nx, ty, 17, RGB(240, 240, 240), room);
       if (dev) {   // the DEV pill after the name (owner 11-29)

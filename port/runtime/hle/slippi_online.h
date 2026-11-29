@@ -121,6 +121,7 @@ int local_player_slot();
 uint32_t remote_shield_color(int slot);
 // Simulation-thread snapshot for local display; names never enter the synchronized game state.
 std::array<std::string, 4> player_names_for_overlay();
+std::array<std::string, 4> player_codes_from_server();   // per port, from the server's ticket only
 // Most recent measured round trip to the opponent, in milliseconds; 0 when not connected.
 int ping_ms();
 // Every other player's ping in a Slippi match (Teams: up to three), empty when there is none.

@@ -196,4 +196,8 @@ WarmupInfo warmup_info();
 // The member's last few log-worthy events, for hidden runs (also in the log as "arena: ...").
 std::vector<std::string> recent_events();
 
+// The couch pair's Doubles fallback (yougame::take_doubles_fallback): once this player's own Lobby is open on the
+// select, pair: Player 2's controller joins it and it lists itself Looking for 2v2; alone: the first public 2v2 with
+// room is joined, else after 15 s this Lobby lists itself.
+void public_2v2_fallback(bool pair);
 }  // namespace slippi::arena

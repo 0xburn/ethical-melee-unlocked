@@ -8,7 +8,6 @@
 #include "slippi_agent_lock.h"
 #include "phillip_ai.h"
 #include "test_env.h"
-#include "menu_label_art.h"
 #include "slippi_online.h"
 #include "slippi_stage_pool.h"
 #include "gecko_session.h"
@@ -4468,76 +4467,6 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
       // 0x4A: only asks whether a Squad Strike search the player chose to keep is running (the online
       // menu then keeps the select's lineup for the way back; native_practice.cpp).
       if (payload_len == 1 && payload[0] == 0x4A) { q.assign(1, slippi::native_practice::keep_search_squad() ? 1 : 0); return true; }
-      // The Lobbies page (owner 11-29: lobbies first, on the menu's own plates; sourceport/game/shim/mu_lobby_page.inc).
-      // 0x60: the list. Reply: n (0-4), the party's have and size, then per lobby: seats have, seats size, kind
-      //   (0 a friend's, 1 public), 24 bytes of its name and 48 of its description line (ASCII, NUL padded).
-      // 0x61 row half: half (0 or 1) of row `row`'s label (menu_label_art: IA4 176x32, 2816 bytes a half); row 0xFF is
-      //   "Create a lobby". 0x62 row: that lobby is picked: the main menu opens the YouGame Friends select and its
-      //   Lobby goes there. 0x63: the page closed (the board closes).
-      if (payload_len >= 1 && payload[0] >= 0x60 && payload[0] <= 0x63) {
-        struct Row { std::string code, name, line; uint8_t have = 0, size = 0, kind = 1; };
-        static std::vector<Row> rows;
-        if (payload[0] == 0x60) {
-          rows.clear();
-          if (const char* t = host::test_env::getenv("MELEE_TEST_LOBBY_LIST"); t && *t) {
-            // Tests: "name|line|have/size|kind|code;..." (kind f a friend's, p public)
-            std::string all = t;
-            for (size_t at = 0; at < all.size() && rows.size() < 4;) {
-              const size_t end = std::min(all.find(';', at), all.size());
-              const std::string one = all.substr(at, end - at);
-              at = end + 1;
-              std::vector<std::string> f;
-              for (size_t a = 0; a <= one.size();) { const size_t b = std::min(one.find('|', a), one.size()); f.push_back(one.substr(a, b - a)); a = b + 1; }
-              if (f.size() < 5) continue;
-              Row r; r.name = f[0]; r.line = f[1];
-              r.have = (uint8_t)std::atoi(f[2].c_str()); r.size = (uint8_t)std::atoi(f[2].substr(f[2].find('/') + 1).c_str());
-              r.kind = f[3] == "f" ? 0 : 1; r.code = f[4];
-              rows.push_back(r);
-            }
-          } else {
-            for (const auto& l : slippi::arena::browse_public()) {
-              if (rows.size() >= 4) break;
-              Row r; r.code = l.code; r.name = l.name + "'s lobby"; r.have = l.players; r.size = l.size; r.kind = 1;
-              const int need = (int)l.size - (int)l.players;
-              // No "/" (the menu's text has no slash): "2v2, needs 1" or "3v3, a team looking for a team".
-              r.line = std::string(l.want == 1 ? "2v2" : l.want == 2 ? "3v3" : "Free-for-all") +
-                       (need > 0 ? ", needs " + std::to_string(need) : ", a team looking for a team");
-              rows.push_back(r);
-            }
-          }
-          std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.kind < b.kind; });   // friends' first
-          q.clear();
-          q.push_back((uint8_t)rows.size());
-          q.push_back(1); q.push_back(4);   // the party: this player alone until the party is in (D)
-          for (const Row& r : rows) {
-            q.push_back(r.have); q.push_back(r.size); q.push_back(r.kind);
-            std::string n = r.name.substr(0, 23), l = r.line.substr(0, 47);
-            n.resize(24, '\0'); l.resize(48, '\0');
-            q.insert(q.end(), n.begin(), n.end());
-            q.insert(q.end(), l.begin(), l.end());
-          }
-          return true;
-        }
-        if (payload[0] == 0x61 && payload_len >= 3) {
-          const uint8_t row = payload[1], half = payload[2] ? 1 : 0;
-          const std::string text = row == 0xFF ? std::string("Create a lobby") : row < rows.size() ? rows[row].name : std::string();
-          const std::vector<uint8_t> art = menu_label_art::make(text);
-          q.clear();
-          if (art.size() == (size_t)menu_label_art::kBytes) q.assign(art.begin() + half * (menu_label_art::kBytes / 2), art.begin() + (half + 1) * (menu_label_art::kBytes / 2));
-          return true;
-        }
-        if (payload[0] == 0x62 && payload_len >= 2) {
-          q.clear();
-          if (payload[1] < rows.size() && !rows[payload[1]].code.empty()) {
-            host::log("online menu: Lobbies page: %s picked", rows[payload[1]].name.c_str());
-            slippi::arena::join_when_open(rows[payload[1]].code);
-            slippi::native_practice::open_friends_select();
-            q.assign(1, 1);
-          }
-          return true;
-        }
-        if (payload[0] == 0x63) { slippi::arena::browse_stop(); q.clear(); return true; }
-      }
       // 0x4B: the player's YouGame connect code in the game's encoding (10 bytes, as the status's Slippi code), for
       // a YouGame character select's "Connect Code" line; empty outside a YouGame session (the Slippi code shows).
       if (payload_len == 1 && payload[0] == 0x4B) {

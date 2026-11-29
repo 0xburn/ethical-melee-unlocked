@@ -431,10 +431,8 @@ void mu_squad_lobby_label_draw(void* object)
  * Slippi-matched setter in E:/mu-yg/labels): "YouGame Ranked" .. "Slippi Party", "Both Unranked".
  * Squad Strike's is wider than the others (below). Under the launcher the host rewrites the archive's
  * online labels (online_rows.cpp), so no row uses the archive's own image. */
-const unsigned char* mu_lobby_page_art(int index);   /* mu_lobby_page.inc: a row's label made at run time */
 static const unsigned char* pages_art(int id)
 {
-    if (id >= MP_L_LOBBY0 && id <= MP_L_LOBBY_CREATE) return mu_lobby_page_art(id - MP_L_LOBBY0);
     /* UI audit previews (mu_test_ui.h). B1: one text height per page (YouGame's 65%, Slippi's 83%; YouGame
      * Unranked cannot be set larger than 65%). B2: Unranked's three slider values at one height. */
     if (mu_ui_fix("B1")) {

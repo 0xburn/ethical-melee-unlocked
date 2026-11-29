@@ -522,7 +522,7 @@ static int r1_row_shown = -2, r1_dirty = 1;
 /* <px per menu unit>, <picture centre x>, <centre y>, <letters' size>, <label margin texels>, <party x px>, <style> */
 /* ..., the mode's right edge in from the plate's right, its top from the row's centre, its letters' size (px) */
 /* ..., the name's top from the row's centre (px), the name's and the seats' left from the plate's left (px) */
-static float r1_k[13] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 84.0f, -34.0f, 0.95f, -51.0f, 116.0f, 11.0f };
+static float r1_k[14] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 84.0f, -34.0f, 1.0f, -45.0f, 124.0f, 0.0f, 12.0f };
 static int r1_read;
 static float flat_k[5];
 static int flat_read;
@@ -545,7 +545,7 @@ static void r1_read_knobs(void)
 {
     if (r1_read) return;
     r1_read = 1;
-    lp_knobs("MELEE_TEST_LP_R1", r1_k, 13);
+    lp_knobs("MELEE_TEST_LP_R1", r1_k, 14);
     if (!flat_read) { flat_read = 1; lp_knobs("MELEE_TEST_LP_FLAT", flat_k, 5); }
 }
 static int lobby_style(void) { r1_read_knobs(); return (int) r1_k[6]; }
@@ -570,7 +570,7 @@ static int r1_party_shown(void) { return 1; }   /* owner 11-29: the party and fr
 /* A row's content centre: the hovered plate grows downward as the menu selects it, so its content goes down with
  * it, the same margins on every plate (owner 11-29). MELEE_TEST_LP_R1's 13th value moves it. */
 static int r1_sel = -1;
-static float r1_cy(int i) { return r1_row_y(i) + (i == r1_sel ? r1_k[12] : 0.0f); }
+static float r1_cy(int i) { return r1_row_y(i) + r1_k[13] + (i == r1_sel ? r1_k[12] : 0.0f); }   /* the plate's body sits below its joint */
 static float r1_friends_top(void)
 {
     if (!r1_party_shown()) return flat_k[1] - 64.0f;   /* the friends at the top of the column */
@@ -661,9 +661,9 @@ static void r1_draw(void* object)
     if (text == NULL || !lobby_page) return;
     for (i = 0; i < lobby_n && i < LOBBY_ROWS; ++i) {
         const float cy = r1_cy(i);
-        r1_icon(r1_row[i].host, left + 54.0f * s, cy - 24.0f * s, 48.0f * s, z);
+        r1_icon(r1_row[i].host, left + 56.0f * s, cy - 29.0f * s, 58.0f * s, z);
         for (j = 0; j < r1_row[i].seats; ++j)
-            if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (r1_k[11] + j * 26.0f) * s, cy + 1.0f * s, 22.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
+            if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (r1_k[11] + j * 31.0f) * s, cy + 3.0f * s, 26.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
     }
     if (r1_party_shown()) {   /* the party: members in their ports' colours, then the open places */
         const float px = r1_k[5], py = flat_k[1] - 46.0f, side = 56.0f, step = 64.0f;
@@ -759,13 +759,15 @@ static void r1_frame(int row)
     for (i = 0; i < lobby_n && i < LOBBY_ROWS; ++i) {
         const float cy = r1_cy(i);
         /* the name, left of the seats' icons' column start; the mode and count on the same line at the right */
-        {   /* at most 16 letters: a long name never reaches the mode beside it */
+        {   /* at most 13 letters: a long name never reaches the mode beside it */
             char name[24];
             int k;
             for (k = 0; k < 23 && lobby_name[i][k]; ++k) name[k] = lobby_name[i][k];
             name[k] = 0;
-            if (k > 16) { name[14] = '.'; name[15] = '.'; name[16] = 0; }
-            r1_put(r1_text, left + r1_k[11] * s, cy + r1_k[10] * s, 1.0f, name, i == row ? &ink_dark : &gold);
+            /* "Blast's lobby" under the LOBBIES title says Blast: the host's name alone (a named lobby keeps its name) */
+            if (k > 8 && strcmp(name + k - 8, "'s lobby") == 0) { k -= 8; name[k] = 0; }
+            if (k > 13) { name[11] = '.'; name[12] = '.'; name[13] = 0; }
+            r1_put(r1_text, left + r1_k[11] * s, cy + r1_k[10] * s, 1.1f, name, i == row ? &ink_dark : &gold);
         }
         {
             int k = 0;

@@ -3559,7 +3559,15 @@ void Matchmaking::blendMatchmaking() {
         // cancel a Slippi match that already won; a live refusal stops both sides before any claim.
         std::lock_guard<std::mutex> lk(mutex);
         match.update_required = coord.live(Side::YouGame);
-        if (match.update_required) {
+        // Owner 11-28: a new release never stops anyone playing. YouGame's site refuses a build it no longer
+        // lists (update_required), but Slippi plays every release: while Slippi's side runs or can still start,
+        // only YouGame's side ends and the search goes on there (the Update offer stays on the status line).
+        // With no Slippi side left the refusal ends the search as before.
+        if (match.update_required && !coord.yougame_only()) {
+          match.update_required = false;
+          match.error = "YouGame wants the new version; searching Slippi";
+          host::log("yougame: unranked blend: YouGame refused this version, Slippi's search goes on");
+        } else if (match.update_required) {
           coord.stop();
           yg.update_required = true;
         }

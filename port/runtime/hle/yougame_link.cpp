@@ -926,7 +926,9 @@ json bridge(const json& body, int timeout_ms = 15000, const std::function<bool()
                                                                             : update::not_listed_text(build_version());
       if ((cancelled && cancelled()) || search_stopped()) throw std::runtime_error("Cancelled");
       if (!search_stopped()) {
-        g_update_notice.refuse();
+        // Owner 11-28: "Update ready" only when YouGame names a newer release; a build YouGame has not listed yet
+        // (it lists releases hours after GitHub) keeps saying exactly that (not_listed_text), never "a new version".
+        if (update::listed_newer(refused, build_version())) g_update_notice.refuse();
         host::log("yougame: update required (current %s)", update::current(refused).c_str());
       }
       throw update::Required();
@@ -2086,6 +2088,12 @@ thread_local bool g_lobby_search = false;
 // The Doubles match room this thread's Teams search joins (find_match), empty otherwise. Its transient
 // failures search the room again kMaxTries times in all, then stop on the cap's line.
 thread_local std::string g_doubles_search_room;
+// An update_required answer seen on a room or queue socket: the Update offer only for a newer listed release,
+// otherwise the words for a build YouGame has not listed yet (what fail() then shows).
+void note_update_refusal(const json& refused) {
+  if (update::listed_newer(refused, build_version())) g_update_notice.refuse();
+  else g_bridge_update_text = update::not_listed_text(build_version());
+}
 Match fail(const std::string& reason, bool retry = false, bool update_required = false) {
   Match m;
   std::string why = reason;
@@ -2106,7 +2114,11 @@ Match fail(const std::string& reason, bool retry = false, bool update_required =
   if (search_stopped()) return m;
   if (update_required) {
     m.retry = false;
-    set_status(update::kMessage);
+    // "Updating to the latest version" (the CSS's Update ready) only when there is a newer release to get.
+    if (why == update::kMessage && !g_update_notice.available())
+      why = g_bridge_update_text.empty() ? update::not_listed_text(build_version()) : g_bridge_update_text;
+    m.error = why;
+    set_status(why);
     return m;
   }
   if (g_friend_search) {
@@ -5362,7 +5374,7 @@ Match find_match(const Search& search, const std::function<bool()>& cancel_reque
       }
       const auto& refused = update::refusal(m);
       if (update::required(refused)) {
-        g_update_notice.refuse();
+        note_update_refusal(refused);
         host::log("yougame: update required (current %s)", update::current(refused).c_str());
         return fail(update::kMessage, false, true);
       }
@@ -5781,7 +5793,7 @@ Match find_match(const Search& search, const std::function<bool()>& cancel_reque
     if (received) {
       const auto& refused = update::refusal(m);
       if (update::required(refused)) {
-        g_update_notice.refuse();
+        note_update_refusal(refused);
         host::log("yougame: update required (current %s)", update::current(refused).c_str());
         return fail(update::kMessage, false, true);
       }
@@ -6076,7 +6088,7 @@ Match find_match(const Search& search, const std::function<bool()>& cancel_reque
           if (!queue_socket->next(qm, 0)) break;
           const auto& refused = update::refusal(qm);
           if (update::required(refused)) {
-            g_update_notice.refuse();
+            note_update_refusal(refused);
             return fail(update::kMessage, false, true);
           }
           const lobby::QueueMessage news = lobby::queue_message(qm);

@@ -5845,7 +5845,12 @@ static void game_mods_panel(const RenderOptions& options) {
       bool on = d.enabled;
       ImGui::BeginDisabled(!engine_ok || view.scanning || view.importing);
       static std::string toggled;   // the pack switched in this session, which the restart applies
-      if (settings_toggle(on ? "On" : "Off", &on)) { mods::choose(d.key, on); toggled = d.key; }
+      if (settings_toggle(on ? "On" : "Off", &on)) {
+        mods::choose(d.key, on); toggled = d.key;
+        // A disc the launcher played (--mod-iso, a save --mod-gci) outranks the saved choice: the restart
+        // leaves it out once it is switched Off here (report 1177: Off, Restart now, the mod still loaded).
+        host::restart_without(d.card ? "--mod-gci" : "--mod-iso", d.path, !on);
+      }
 #ifdef MELEE_NO_SLIPPI   // one engine in this build: there is no other one to send the player to
       ImGui::EndDisabled();
       if (!engine_ok) ImGui::TextDisabled("This build cannot play it.");

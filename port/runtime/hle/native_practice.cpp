@@ -489,6 +489,8 @@ void clear_search_metadata() {
   g_search_ticks = 0;
 }
 
+std::atomic<bool> g_open_friends_select{false};
+
 void start_search(MatchMode mode, const std::string& connect_code) {
   if (g_lifecycle.phase() != Phase::Idle) return;
   if (slippi::playback::enabled()) { fail("Matchmaking is unavailable during replay playback", false); return; }
@@ -1798,6 +1800,7 @@ void kept_select_pads(host::PadState* pads, bool new_frame) {
 }
 
 }  // namespace
+void open_friends_select() { g_open_friends_select = true; }
 
 
 Snapshot snapshot() {
@@ -2163,8 +2166,9 @@ void tick() {
     // The couch pair's Doubles fallback: the home closed (yougame::take_doubles_fallback); the YouGame Friends select
     // by code opens, as its row does, and its Lobby takes the pair (or this player alone) to a public 2v2.
     if (major == 1 && g_bridge && yougame::identity().ok)
-      if (const int fallback = yougame::take_doubles_fallback()) {
-        host::log("doubles: to a public 2v2 Lobby (%s)", fallback == 1 ? "with Player 2" : "alone");
+      if (const int fallback = g_open_friends_select.exchange(false) ? 3 : yougame::take_doubles_fallback()) {
+        if (fallback == 3) host::log("online menu: the Lobbies page's pick: the YouGame Friends select by code opens");
+        else host::log("doubles: to a public 2v2 Lobby (%s)", fallback == 1 ? "with Player 2" : "alone");
         yougame::set_menu_service(1);
         yougame::set_launcher_session(true);
         yougame::friends::events.online_menu(false);
@@ -2178,7 +2182,7 @@ void tick() {
         g_practice.players[0].character = 0;
         write_event_backup();
         if (g_content_bridge) g_content_bridge(2, true);
-        slippi::arena::public_2v2_fallback(fallback == 1);
+        if (fallback != 3) slippi::arena::public_2v2_fallback(fallback == 1);
         request_major(kOnlineMajor);
         return;
       }

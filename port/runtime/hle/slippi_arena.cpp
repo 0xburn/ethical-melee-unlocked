@@ -2116,6 +2116,7 @@ void lobby_tick() {
   public_tick();
   test_public_hooks();
   fallback_tick();
+  join_on_open_tick();
   // A Lobby that wanted a format and now has it: the host sets it (two teams met, or the last player came in).
   if (g_hosting && g_lobby && g_want && !g_room.in_game && players(g_room) >= team_size(g_want)) {
     const Ring kind = g_want == 1 ? Ring::Doubles : g_want == 2 ? Ring::Teams : Ring::Ffa;
@@ -4090,6 +4091,61 @@ void note_direct_code(const std::string& code) {
   }
   act(Act::GoCode, 0, code);
 }
+// ---- the online menu's Lobbies page
+std::mutex g_browse_mutex;
+std::vector<Listing> g_browse;
+uint64_t g_browse_asked = 0;
+std::string g_join_on_open;
+std::vector<BoardLobby> browse_public() {
+  namespace ar = yougame::arena_room;
+  const uint64_t now = now_ms();
+  std::lock_guard<std::mutex> lk(g_browse_mutex);
+  g_browse_asked = now;
+  std::vector<BoardLobby> out;
+  if (!kPublicLobbies || g_active || !yougame::session()) return out;   // in a Lobby, its own board work runs
+  const std::string board = arena_by_code_room(kBoardCode);
+  const int st = ar::side_state(2);
+  if (ar::side_code(2) != board || st == 0 || st == -1) {
+    static uint64_t retry = 0;
+    if (now >= retry) { retry = now + 5000; ar::side_open(2, board); event("the Lobbies page opens the board of public lobbies"); }
+    return out;
+  }
+  std::string from;
+  std::vector<uint8_t> m;
+  for (int n = 0; n < 64 && ar::side_pop(2, &from, &m); ++n) {
+    if (m.size() < 3 || m[0] != kListing) continue;
+    Listing l;
+    l.want = m[1]; l.players = m[2];
+    size_t at = 3;
+    if (!get_str(m, at, l.code) || !get_str(m, at, l.name) || !get_str(m, at, l.room)) continue;
+    l.code = upper(l.code);
+    if (l.code == my_yg_code() || !team_size(l.want)) continue;
+    l.seen = now;
+    bool known = false;
+    for (Listing& k : g_browse) if (k.code == l.code) { k = l; known = true; }
+    if (!known) g_browse.push_back(l);
+  }
+  g_browse.erase(std::remove_if(g_browse.begin(), g_browse.end(), [now](const Listing& l) { return now - l.seen > 10000; }), g_browse.end());
+  for (const Listing& l : g_browse) out.push_back({l.code, l.name, l.want, l.players, (uint8_t)team_size(l.want)});
+  return out;
+}
+void browse_stop() {
+  std::lock_guard<std::mutex> lk(g_browse_mutex);
+  if (!g_active && yougame::arena_room::side_state(2) != 0) yougame::arena_room::side_close(2);
+  g_browse.clear();
+}
+void join_when_open(const std::string& code) { std::lock_guard<std::mutex> lk(g_browse_mutex); g_join_on_open = upper(code); }
+void join_on_open_tick() {
+  std::string code;
+  { std::lock_guard<std::mutex> lk(g_browse_mutex); code = g_join_on_open; }
+  if (code.empty()) return;
+  const bool on_select = online::in_online_menus() && !online::arena_match_status().in_match;
+  if (!g_active || !g_hosting || !g_lobby || !on_select) return;
+  { std::lock_guard<std::mutex> lk(g_browse_mutex); g_join_on_open.clear(); }
+  event("the Lobbies page's pick: going to %s's lobby", code.c_str());
+  act(Act::GoCode, 0, code);
+}
+
 void public_2v2_fallback(bool pair) {
   g_fallback_since = 0;
   g_couch_request = -1;

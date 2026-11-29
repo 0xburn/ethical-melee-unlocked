@@ -109,7 +109,7 @@ static const char* lobby_row_words(int option)
 {
     if (!lobby_page) return NULL;
     if (option >= MU_SLP_OPT_LOBBY0 && option < MU_SLP_OPT_LOBBY0 + lobby_n)
-        return lobby_style() == 0 ? "A: Join with your party   X: Create a lobby   Y: Party chat" : lobby_line[option - MU_SLP_OPT_LOBBY0];
+        return lobby_style() == 0 ? "A: Join with your party     X: Create a lobby" : lobby_line[option - MU_SLP_OPT_LOBBY0];
     if (option == MU_SLP_OPT_FRIENDS) return lobby_n ? "Make your own lobby." : "No lobbies yet. Make your own.";
     return NULL;
 }
@@ -560,8 +560,10 @@ static float r1_row_y(int i)
     return flat_k[1] + (float) i * flat_k[2] + (f > 0 && i >= f ? flat_k[4] : 0.0f);
 }
 /* the friends' column top: under the party's rows of four (the members and two open places) */
+static int r1_party_shown(void) { return r1_party > 1; }
 static float r1_friends_top(void)
 {
+    if (!r1_party_shown()) return flat_k[1] - 64.0f;   /* the friends at the top of the column */
     const int open = r1_party < CARD_PARTY ? (CARD_PARTY - r1_party < 2 ? CARD_PARTY - r1_party : 2) : 0;
     return flat_k[1] + (float) ((r1_party + open - 1) / 4) * 64.0f;
 }
@@ -651,7 +653,7 @@ static void r1_draw(void* object)
         for (j = 0; j < r1_row[i].seats; ++j)
             if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (122.0f + j * 28.0f) * s, cy + 12.0f * s, 24.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
     }
-    {   /* the party: members in their ports' colours, then the open places */
+    if (r1_party_shown()) {   /* the party: members in their ports' colours, then the open places */
         const float px = r1_k[5], py = flat_k[1] - 46.0f, side = 56.0f, step = 64.0f;
         const int open = r1_party < CARD_PARTY ? (CARD_PARTY - r1_party < 2 ? CARD_PARTY - r1_party : 2) : 0;
         for (i = 0; i < r1_party; ++i) {
@@ -753,8 +755,8 @@ static void r1_frame(int row)
         }
         r1_put(r1_rtext, right - r1_k[7] * s, cy + r1_k[8] * s, r1_k[9], words, i == row ? &ink_dark : &white);
     }
-    /* the party */
-    {
+    /* the party (shown once there is one: more than this player) */
+    if (r1_party_shown()) {
         const float px = r1_k[5], py = flat_k[1] - 46.0f;
         r1_count(words, "PARTY ", r1_party, CARD_PARTY);
         r1_put(r1_text, px, py - 52.0f, 1.5f, words, &gold);

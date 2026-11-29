@@ -610,7 +610,7 @@ void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
       mt(dc, shown, nx, ty, 17, RGB(240, 240, 240), room);
       if (dev) {   // the DEV pill after the name (owner 11-29)
         const double px = nx + std::min(mw(dc, shown, 17) * 96.0 / dpi(), room) + 5;
-        fill_box(dc, px, ty + 1, 28, 14, 4, P.accent);
+        fill_box(dc, px, ty + 1, 28, 14, 4, RGB(0x93, 0x63, 0xD6));   // Kuromi purple (owner 11-29)
         tx(dc, L"DEV", px + 4, ty + 0.5, g_f12, RGB(255, 255, 255));
       }
     }

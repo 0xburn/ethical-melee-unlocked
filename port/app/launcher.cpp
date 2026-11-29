@@ -367,7 +367,7 @@ void load_ini() {
       else if (line.rfind("look=", 0) == 0) launcher::melee_look::set_look(std::atoi(line.c_str() + 5));
       else if (line.rfind("pointer=", 0) == 0) launcher::melee_look::set_pointer(std::atoi(line.c_str() + 8), launcher::melee_look::pointer_left());
       else if (line == "pointer_left=1") launcher::melee_look::set_pointer(launcher::melee_look::pointer(), true);
-      else if (line.rfind("skinsize=", 0) == 0) { int w = 0, h = 0; if (std::sscanf(line.c_str() + 9, "%d,%d", &w, &h) == 2 && w >= 980 && h >= 560 && w <= 8000 && h <= 5000) { g_skin_w = w; g_skin_h = h; } }
+      else if (line.rfind("skinsize=", 0) == 0) { int w = 0, h = 0; if (std::sscanf(line.c_str() + 9, "%d,%d", &w, &h) == 2 && w >= 948 && h >= 420 && w <= 8000 && h <= 5000) { g_skin_w = w; g_skin_h = h; } }
       else if (line.rfind("lobbyiso=", 0) == 0) g_lobby_prefs.custom_iso = line.substr(9);
       else if (line.rfind("lobbyisoname=", 0) == 0) g_lobby_prefs.custom_name = line.substr(13);
       else if (line.rfind("skincolor=#",0)==0 && line.size()==17) { const unsigned v=std::strtoul(line.c_str()+11,nullptr,16); g_skin_color=RGB((v>>16)&255,(v>>8)&255,v&255); }
@@ -2969,6 +2969,13 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GETMINMAXINFO:
       if (g_main && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)) {
         RECT m{0, 0, S(980), S(560)}; AdjustWindowRect(&m, kFixedFrame | WS_THICKFRAME | WS_MAXIMIZEBOX, FALSE);
+        auto* mm = (MINMAXINFO*)lp; mm->ptMinTrackSize = {m.right - m.left, m.bottom - m.top}; return 0;
+      }
+      // The launcher's own look: never smaller than its layout can shrink to (owner 11-29, player report: past about
+      // three quarters of its size its letters stop shrinking, so a smaller window crowded them, cut "Check for
+      // updates" to "Ch..." and garbled the lists). Not the sidebar-only form beside a classic page.
+      if (g_main && launcher::skin::shown() && !launcher::skin::is_compact()) {
+        RECT m{0, 0, S(948), S(420)}; AdjustWindowRect(&m, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), FALSE);
         auto* mm = (MINMAXINFO*)lp; mm->ptMinTrackSize = {m.right - m.left, m.bottom - m.top}; return 0;
       }
       break;   // the skin covers the whole window at any size

@@ -979,7 +979,7 @@ void online_list(HDC dc, const Data& d, RECT p) {
     text(dc, shown, RECT{nx, ny, nameR - devW, ny + S(18)}, g_f.name, C_TEXT);
     if (dev) {   // a small DEV pill right after the name
       const int px = std::min(nx + width_of(dc, g_f.name, shown) + S(5), nameR - S(26));
-      fill(dc, rc(px, ny + S(2), S(26), S(14)), RGB(0x63, 0x75, 0xF0), 4);
+      fill(dc, rc(px, ny + S(2), S(26), S(14)), RGB(0x93, 0x63, 0xD6), 4);   // Kuromi purple (owner 11-29)
       text(dc, L"DEV", rc(px, ny + S(2), S(26), S(14)), g_f.tiny, RGB(0xFF, 0xFF, 0xFF), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
     const int t = tier_of(q.rating);

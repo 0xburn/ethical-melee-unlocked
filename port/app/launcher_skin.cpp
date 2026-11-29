@@ -874,6 +874,7 @@ void hide() {
   g_hidden.clear();
 }
 bool shown() { return g_window && IsWindowVisible(g_window); }
+void repaint() { if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 bool is_compact() { return g_compact; }
 namespace {
 // Draws for another window in its pixels: the skin's units at that window's own DPI while it lasts.

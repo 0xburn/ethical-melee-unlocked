@@ -126,19 +126,29 @@ const int CX = 212, CW = 486;           // content column
 const int NAV_Y = 152, NAV_H = 34, NAV_GAP = 38;
 
 // Palette. Navy and silver come from the project's own MU mark; the amber accent picks up Bailey.
-const COLORREF C_CONTENT_TOP = RGB(0x17, 0x1F, 0x30), C_CONTENT_BOT = RGB(0x11, 0x18, 0x25);
-const COLORREF C_RAIL_TOP = RGB(0x0B, 0x11, 0x1E), C_RAIL_BOT = RGB(0x13, 0x1B, 0x2C);
-const COLORREF C_DIVIDER = RGB(0x27, 0x31, 0x4A), C_SEP = RGB(0x22, 0x2B, 0x42);
-const COLORREF C_TEXT = RGB(0xE7, 0xEC, 0xF5), C_DIM = RGB(0x8D, 0x9B, 0xB5), C_FAINT = RGB(0x66, 0x74, 0x8E);
-const COLORREF C_FIELD = RGB(0x0E, 0x15, 0x22), C_FIELD_BORDER = RGB(0x2B, 0x36, 0x52);
+#define C_CONTENT_TOP launcher::theme::surface(RGB(0x17, 0x1F, 0x30))
+#define C_CONTENT_BOT launcher::theme::surface(RGB(0x11, 0x18, 0x25))
+#define C_RAIL_TOP launcher::theme::surface(RGB(0x0B, 0x11, 0x1E))
+#define C_RAIL_BOT launcher::theme::surface(RGB(0x13, 0x1B, 0x2C))
+#define C_DIVIDER launcher::theme::surface(RGB(0x27, 0x31, 0x4A))
+#define C_SEP launcher::theme::surface(RGB(0x22, 0x2B, 0x42))
+const COLORREF C_TEXT = RGB(0xE7, 0xEC, 0xF5);
+#define C_DIM launcher::theme::surface(RGB(0x8D, 0x9B, 0xB5))
+#define C_FAINT launcher::theme::surface(RGB(0x66, 0x74, 0x8E))
+#define C_FIELD launcher::theme::surface(RGB(0x0E, 0x15, 0x22))
+#define C_FIELD_BORDER launcher::theme::surface(RGB(0x2B, 0x36, 0x52))
 // The accent (selected page bar, focus rings, the Build page's active border) is the same purple as
 // the PLAY button rather than Bailey's amber: two different highlight colours on one page read as
 // two different meanings, and PLAY is the one the eye is meant to land on.
 #define C_ACC_HI launcher::theme::top()
 #define C_ACC_LO launcher::theme::bottom()
-const COLORREF C_BTN = RGB(0x21, 0x2B, 0x42), C_BTN_BORDER = RGB(0x35, 0x41, 0x5F), C_BTN_DOWN = RGB(0x18, 0x21, 0x34);
-const COLORREF C_NAV_ON = RGB(0x1F, 0x2A, 0x40), C_NAV_HOT = RGB(0x18, 0x21, 0x34);
-const COLORREF C_LOG_BG = RGB(0x0A, 0x0F, 0x1A), C_LOG_TEXT = RGB(0x9F, 0xB4, 0xCE);
+#define C_BTN launcher::theme::surface(RGB(0x21, 0x2B, 0x42))
+#define C_BTN_BORDER launcher::theme::surface(RGB(0x35, 0x41, 0x5F))
+#define C_BTN_DOWN launcher::theme::surface(RGB(0x18, 0x21, 0x34))
+#define C_NAV_ON launcher::theme::surface(RGB(0x1F, 0x2A, 0x40))
+#define C_NAV_HOT launcher::theme::surface(RGB(0x18, 0x21, 0x34))
+#define C_LOG_BG launcher::theme::surface(RGB(0x0A, 0x0F, 0x1A))
+#define C_LOG_TEXT launcher::theme::surface(RGB(0x9F, 0xB4, 0xCE))
 #define C_PLAY_TEXT launcher::theme::on_accent()
 // The PLAY button: a saturated purple gradient, as bold as the amber it replaced.
 #define C_PLAY_HI launcher::theme::top()
@@ -155,12 +165,13 @@ HICON g_mark = nullptr;          // IDI_MELEE_MARK, the wordmark drawn at the to
 HBRUSH g_br_field, g_br_log;
 bool brawl_pages(); COLORREF bo(COLORREF c);
 HBRUSH field_brush() {
-  if (!brawl_pages()) return g_br_field;
-  static HBRUSH b = nullptr; static COLORREF c = 0; const COLORREF want = bo(C_FIELD);
+  // Kept in step with the colour (the Melee look's Background choice changes C_FIELD while the launcher runs).
+  static HBRUSH b = nullptr; static COLORREF c = 0; const COLORREF want = brawl_pages() ? bo(C_FIELD) : C_FIELD;
   if (!b || c != want) { if (b) DeleteObject(b); b = CreateSolidBrush(want); c = want; }
   return b;
 }
 HBITMAP g_dog = nullptr;         // Bailey cut out of her white plate, 32bpp premultiplied
+HBITMAP g_dog_fit = nullptr, g_dog_fit_of = nullptr; int g_dog_fit_w = 0, g_dog_fit_h = 0;   // the rail copy at its drawn size
 int g_dog_w = 0, g_dog_h = 0;
 RECT g_dog_rect{};              // where she was last drawn: clicking her changes the picture
 bool g_dog_hot = false;
@@ -371,6 +382,7 @@ void load_ini() {
       else if (line.rfind("lobbyiso=", 0) == 0) g_lobby_prefs.custom_iso = line.substr(9);
       else if (line.rfind("lobbyisoname=", 0) == 0) g_lobby_prefs.custom_name = line.substr(13);
       else if (line.rfind("skincolor=#",0)==0 && line.size()==17) { const unsigned v=std::strtoul(line.c_str()+11,nullptr,16); g_skin_color=RGB((v>>16)&255,(v>>8)&255,v&255); }
+      else if (line == "tintall=0" || line == "tintall=2") launcher::theme::tint_all = line.back() - '0';
       else if (line.rfind("accent=#",0)==0 && line.size()==14) {
         unsigned value=0; if(std::sscanf(line.c_str()+8,"%6x",&value)==1)
           launcher::theme::accent=RGB((value>>16)&255,(value>>8)&255,value&255);
@@ -428,6 +440,7 @@ void save_ini() {
     { char sc[24]; std::snprintf(sc,sizeof sc,"skincolor=#%02X%02X%02X",GetRValue(g_skin_color),GetGValue(g_skin_color),GetBValue(g_skin_color)); f << sc << "\n"; }
     char color[16]; std::snprintf(color,sizeof color,"accent=#%02X%02X%02X",GetRValue(launcher::theme::accent),GetGValue(launcher::theme::accent),GetBValue(launcher::theme::accent));
     f << color << "\n";
+    if (launcher::theme::tint_all != launcher::theme::kMyColor) f << "tintall=" << launcher::theme::tint_all << "\n";
   }
   const std::string shared = shared_ini_path();
   if (!shared.empty()) { std::ofstream f(shared); f << "iso=" << g_iso << "\n"; }
@@ -1075,8 +1088,8 @@ std::string rail_image_path() {
 void load_rail_art() {
   // One box for Bailey and for a player's picture: it fits under the page list in the shortest
   // window, so no picture can ever reach the nav text.
-  const int box_w = S(RAIL_W - 46), box_h = S(480 - (NAV_Y + 5 * NAV_GAP + NAV_H + 10) - 12);
-  if (g_dog) { DeleteObject(g_dog); g_dog = nullptr; }
+  const int box_w = S(RAIL_W - 24), box_h = S(480 - (NAV_Y + 5 * NAV_GAP + NAV_H + 10) - 12);
+  if (g_dog) { DeleteObject(g_dog); g_dog = nullptr; } g_dog_fit_of = nullptr;
   const std::string custom = rail_image_path();
   // A player's picture loads at the size the roomiest place shows it (the newer look's space between the pages
   // and the card, about 175x300 at 100%, twice that for sharp high-DPI screens); each look scales it down to fit.
@@ -1096,19 +1109,33 @@ void paint_rail(HDC dc) {
   vgrad(dc, r, C_RAIL_TOP, C_RAIL_BOT);
   if (g_dog && g_dog_w > 0 && g_dog_h > 0) {
     // Fit the rail's box under the page list, at the picture's own aspect (Bailey loads at that size already).
-    const int box_w = S(RAIL_W - 46), box_h = std::max(S(40), (int)client.bottom - S(NAV_Y + 5 * NAV_GAP + NAV_H + 10) - S(12));
+    const int box_w = S(RAIL_W - 24), box_h = std::max(S(40), (int)client.bottom - S(NAV_Y + 5 * NAV_GAP + NAV_H + 10) - S(12));
     const double k = std::min({1.0, (double)box_w / g_dog_w, (double)box_h / g_dog_h});
     const int dw = std::max(1, (int)(g_dog_w * k)), dh = std::max(1, (int)(g_dog_h * k));
     // Centred in what is left of the rail under the nav, so the gap above her matches the gap below.
     // Bottom-anchored left a dead band between the page list and her head.
     const int top = S(NAV_Y + 5 * NAV_GAP + NAV_H + 10);
     const int dx = (S(RAIL_W) - dw) / 2, dy = top + (client.bottom - top - dh) / 2;
+    // Drawn from a copy averaged down to exactly the drawn size: AlphaBlend shrinking the picture (loaded at the
+    // newer look's bigger size) skipped pixels, so on this rail it looked soft and grainy next to the newer look.
+    HBITMAP& fit = g_dog_fit; HBITMAP& fit_of = g_dog_fit_of; int& fit_w = g_dog_fit_w; int& fit_h = g_dog_fit_h;
+    HBITMAP shown = g_dog; int sw = g_dog_w, sh = g_dog_h;
+    if (dw != g_dog_w || dh != g_dog_h) {
+      if (fit_of != g_dog || fit_w != dw || fit_h != dh) {
+        if (fit) { DeleteObject(fit); fit = nullptr; }
+        DIBSECTION ds{};
+        if (GetObjectW(g_dog, sizeof ds, &ds) == sizeof ds && ds.dsBm.bmBits && ds.dsBm.bmBitsPixel == 32 && ds.dsBmih.biHeight < 0)
+          fit = resample((const uint8_t*)ds.dsBm.bmBits, g_dog_w, g_dog_h, dw, dh);
+        fit_of = g_dog; fit_w = dw; fit_h = dh;
+      }
+      if (fit) { shown = fit; sw = dw; sh = dh; }
+    }
     HDC md = CreateCompatibleDC(dc);
-    HGDIOBJ old = SelectObject(md, g_dog);
+    HGDIOBJ old = SelectObject(md, shown);
     BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     SetStretchBltMode(dc, HALFTONE);
     SetBrushOrgEx(dc, 0, 0, nullptr);
-    AlphaBlend(dc, dx, dy, dw, dh, md, 0, 0, g_dog_w, g_dog_h, bf);
+    AlphaBlend(dc, dx, dy, dw, dh, md, 0, 0, sw, sh, bf);
     g_dog_rect = RECT{dx, dy, dx + dw, dy + dh};
     SelectObject(md, old);
     DeleteDC(md);
@@ -1295,7 +1322,7 @@ void paint_play(HDC dc) {
       const RECT r = build_seg_rect(i);
       COLORREF top = C_BTN, bot = C_BTN, border = C_BTN_BORDER, text = C_DIM;
       if (i == on) { top = C_ACC_HI; bot = C_ACC_LO; border = NO_FILL; text = C_PLAY_TEXT; }
-      else if ((i != 1 && !installed) || (i == 1 && !recomp) || (i == 2 && !vanilla_supported())) { top = bot = RGB(0x1A, 0x21, 0x32); border = RGB(0x28, 0x31, 0x47); text = RGB(0x5C, 0x68, 0x7E); }
+      else if ((i != 1 && !installed) || (i == 1 && !recomp) || (i == 2 && !vanilla_supported())) { top = bot = launcher::theme::surface(RGB(0x1A, 0x21, 0x32)); border = launcher::theme::surface(RGB(0x28, 0x31, 0x47)); text = launcher::theme::surface(RGB(0x5C, 0x68, 0x7E)); }
       // In the Melee looks the choices wear Melee's frame too, as every button on the page does.
       if (brawl_pages()) { RECT g = r; InflateRect(&g, -S(3), 0);   // a gap between the choices
         launcher::skin::button(dc, g_main, g, launcher::lang::txw(names[i]), i == on, false, i != on && text == RGB(0x5C, 0x68, 0x7E)); continue; }
@@ -1373,6 +1400,12 @@ void paint_play(HDC dc) {
   if (g_iso.empty())
     draw_text(dc, launcher::lang::txw(L"No Melee disc chosen yet: press Browse and pick your Melee NTSC 1.02 ISO. A disc in the Mods folder only loads as a mod."),
               LR(CX, rows.note_y, CW, 32), g_font_small, C_WARN, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
+  // The Source Port's program is here but its game library is not (an antivirus that removed it, or a
+  // partial extract): Play falls back to Static Recomp without saying why (11-29 report: no Ranked row there).
+  else if (g_active_version.empty() && !source_available() && file_exists(active_dir() + "\\melee_source.exe") &&
+           !file_exists(active_dir() + "\\melee_game.dll"))
+    draw_text(dc, launcher::lang::txw(L"melee_game.dll is missing from the game folder, so the Source Port cannot start and Play uses Static Recomp. Extract the download again, and allow the file in your antivirus if it removed it."),
+              LR(CX, rows.note_y, CW, 32), g_font_small, C_WARN, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
   else
     draw_text(dc, HINT_TEXT, LR(CX, rows.note_y, CW, 32), g_font_small, C_FAINT, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
   std::string version_status = g_active_version.empty() ? "" : launcher::lang::fill(launcher::lang::tx("Playing {version}"), launcher::lang::Args{{"version", g_active_version}});
@@ -1400,7 +1433,7 @@ void paint_play(HDC dc) {
 
 
 void paint_build(HDC dc) {
-  round_rect(dc, LR(CX, 36, CW, 84), 10, RGB(0x14, 0x1C, 0x2C), RGB(0x14, 0x1C, 0x2C),
+  round_rect(dc, LR(CX, 36, CW, 84), 10, launcher::theme::surface(RGB(0x14, 0x1C, 0x2C)), launcher::theme::surface(RGB(0x14, 0x1C, 0x2C)),
              g_building ? C_ACC_LO : RGB(0x33, 0x40, 0x60));
   draw_text(dc, L"Drop your Melee NTSC 1.02 ISO here", LR(CX, 54, CW, 30), g_font_big, C_TEXT,
             DT_CENTER | DT_SINGLELINE | DT_VCENTER);
@@ -1409,7 +1442,7 @@ void paint_build(HDC dc) {
 
   draw_text(dc, L"Verifies the disc and precompiles shaders for your GPU. The ISO is never copied. Its location is remembered for later launches.",
             LR(CX, 132, CW, 44), g_font_small, C_DIM, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
-  round_rect(dc, LR(CX, 226, CW, 106), 8, C_LOG_BG, C_LOG_BG, RGB(0x24, 0x2E, 0x46));
+  round_rect(dc, LR(CX, 226, CW, 106), 8, C_LOG_BG, C_LOG_BG, launcher::theme::surface(RGB(0x24, 0x2E, 0x46)));
 }
 
 namespace crash_report { void note_launch(); }   // launcher_crash.inl, below: the replay viewer counts as a launch too
@@ -1801,7 +1834,7 @@ void draw_button(DRAWITEMSTRUCT* di) {
     if (disabled) { top = RGB(0x36, 0x33, 0x40); bot = RGB(0x30, 0x2D, 0x3A); text = RGB(0x78, 0x74, 0x84); }
   } else {
     top = bot = down ? C_BTN_DOWN : C_BTN; border = C_BTN_BORDER; text = C_TEXT;
-    if (disabled) { top = bot = RGB(0x1A, 0x21, 0x32); border = RGB(0x28, 0x31, 0x47); text = RGB(0x5C, 0x68, 0x7E); }
+    if (disabled) { top = bot = launcher::theme::surface(RGB(0x1A, 0x21, 0x32)); border = launcher::theme::surface(RGB(0x28, 0x31, 0x47)); text = launcher::theme::surface(RGB(0x5C, 0x68, 0x7E)); }
   }
   if (!launcher::melee_look::button(di->hDC, r, top, bot, primary ? launcher::theme::glow() : (disabled ? RGB(0x33, 0x3D, 0x55) : RGB(0x4D, 0x5B, 0x80))))
     round_rect(di->hDC, r, primary ? 10 : 7, top, bot, border);
@@ -2005,7 +2038,7 @@ void choose_rail_image() {
     CopyFileW(file, (widen(g_dir + "\\rail-image") + ext).c_str(), FALSE);
   } else return;
   launcher::skin::set_rail_art(nullptr, 0, 0);
-  if (g_dog) { DeleteObject(g_dog); g_dog = nullptr; }
+  if (g_dog) { DeleteObject(g_dog); g_dog = nullptr; } g_dog_fit_of = nullptr;
   g_dog_rect = RECT{};
   load_rail_art();
   InvalidateRect(g_main, nullptr, FALSE);
@@ -2681,13 +2714,17 @@ void choose_version() {
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)group, title.c_str());
   }
   RECT r{}; GetWindowRect(g_versions_btn, &r);
-  const UINT picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, r.left, r.top, 0, g_main, nullptr);
+  // The Brawl Online look asks from its status line, where that button is not: the menu opened at the hidden
+  // button's place, far above (11-29 report). There it opens at the mouse, above the line.
+  POINT at{r.left, r.top};
+  if (launcher::skin::shown()) GetCursorPos(&at);
+  const UINT picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, at.x, at.y, 0, g_main, nullptr);
   DestroyMenu(menu);
   SetTimer(g_main, ID_TIMER_STANDBY, 800, nullptr);
   if (picked == 1901) { g_auto_update = !g_auto_update; save_ini(); g_update_prompted = false; return; }
-  if (picked == 1900) { g_active_version.clear(); save_ini(); InvalidateRect(g_main, nullptr, FALSE); return; }
+  if (picked == 1900) { g_active_version.clear(); save_ini(); InvalidateRect(g_main, nullptr, FALSE); launcher::skin::repaint(); return; }
   if (picked >= 3000 && picked - 3000 < installed.size()) {
-    g_active_version = installed[picked - 3000]; save_ini(); InvalidateRect(g_main, nullptr, FALSE); return;
+    g_active_version = installed[picked - 3000]; save_ini(); InvalidateRect(g_main, nullptr, FALSE); launcher::skin::repaint(); return;
   }
   if (picked < 2000 || picked - 2000 >= catalog.size()) return;
   const std::string version = catalog[picked - 2000].version;
@@ -3543,7 +3580,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_CTLCOLORSTATIC:
     case WM_CTLCOLOREDIT: {
       HDC dc = (HDC)wp;
-      if ((HWND)lp == g_log) { SetTextColor(dc, bo(C_LOG_TEXT)); SetBkColor(dc, bo(C_LOG_BG)); return brawl_pages() ? (LRESULT)field_brush() : (LRESULT)g_br_log; }
+      if ((HWND)lp == g_log) { SetTextColor(dc, bo(C_LOG_TEXT)); SetBkColor(dc, bo(C_LOG_BG)); if (brawl_pages()) return (LRESULT)field_brush();
+        static HBRUSH lb = nullptr; static COLORREF lc = 0; const COLORREF want = C_LOG_BG;
+        if (!lb || lc != want) { if (lb) DeleteObject(lb); lb = CreateSolidBrush(want); lc = want; }
+        return (LRESULT)lb; }
       SetTextColor(dc, bo(C_TEXT)); SetBkColor(dc, bo(C_FIELD)); return (LRESULT)field_brush();
     }
     case WM_DESTROY:
@@ -3611,6 +3651,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   // scaling a mismatched one.
   g_mark = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_MELEE_MARK), IMAGE_ICON, S(84), S(84), LR_DEFAULTCOLOR);
   g_font_mono = CreateFontW(-S(11), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, L"Consolas");
+  launcher::theme::skin_shown = [] { return launcher::skin::shown(); };   // the Brawl Online look keeps its own palette
   g_br_field = CreateSolidBrush(C_FIELD);
   g_br_log = CreateSolidBrush(C_LOG_BG);
   WNDCLASSW wc{}; wc.lpfnWndProc = wnd_proc; wc.hInstance = inst; wc.lpszClassName = L"MeleeUnlockedLauncher";
@@ -3655,7 +3696,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
                                 s.yougame = a.signed_in ? widen(a.code.empty() ? a.name : a.code) : launcher::lang::txw(L"Connect");
                                 const std::string m = mod_manager::summary(); s.mods_on = m != launcher::lang::tx("Mods: none active");
                                 s.mods = s.mods_on ? widen(m.rfind("Mods: ", 0) == 0 ? m.substr(6) : m) : launcher::lang::txw(L"none");
-                                s.version = widen(MELEE_PORT_VERSION);
+                                // The version Play starts: an older one picked in Choose version shows here (11-29 report: picking one
+                                // seemed to do nothing, the line kept this launcher's version).
+                                s.version = widen(g_active_version.empty() ? std::string(MELEE_PORT_VERSION) : g_active_version);
                                 s.extension = launcher::yougame::extension();
                                 if (host::updater::state() == host::updater::State::UpdateAvailable) s.update = launcher::lang::txw(L"Update to") + L" " + widen(host::updater::latest_version());
                                 else if (host::updater::state() == host::updater::State::Checking) s.update = launcher::lang::txw(L"Checking for updates...");

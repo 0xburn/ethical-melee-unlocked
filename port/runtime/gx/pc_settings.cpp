@@ -6286,7 +6286,11 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   if (practice_nav && !state.practice_nav_was) state.settings_controller_port = std::clamp(practice.controller_port, 0, 3);
   state.practice_nav_was = practice_nav;
   const int followed = host::settings_nav::follow(nav_pads, state.settings_pad_was_at_rest.data(),
-                                                  state.settings_controller_port, nav_active);
+                                                  state.settings_controller_port,
+                                                  // Watching a replay: its controls (Start, the D-pad, X) follow whichever pad is
+                                                  // pressed, as R's fast forward already did. They stayed on the menus' last pad, so
+                                                  // with a second pad connected only R worked (11-29 report).
+                                                  nav_active || (replay_control::active() && replay_control::takeover_port() < 0));
   state.settings_controller_port = followed;
   int nav_port = followed;
   if (pads[nav_port].err != 0)

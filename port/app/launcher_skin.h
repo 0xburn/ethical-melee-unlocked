@@ -38,6 +38,7 @@ void init(HWND main_window, const Callbacks& callbacks);
 void show();   // over the whole window (the launcher sizes it to 1264x711 first)
 void hide();
 bool shown();
+void repaint();   // the status line changed (a version was picked)
 bool is_compact();   // only the sidebar, beside a launcher page
 void fit();
 void compact(int nav);   // only the sidebar, over the Classic rail, item `nav` selected (2 Game .. 5 Build)     // the launcher window changed size: cover it again

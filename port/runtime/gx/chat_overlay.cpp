@@ -618,12 +618,13 @@ struct Block {
   bool two_row = false;        // name over text (the narrow side bar)
   bool always_plate = false;   // the input plate shows when nobody types (the select)
   size_t most = 6;
+  float rest_drop = 0;          // nobody typing: the lines this much lower (the select: their bottom on the card's)
 };
 
 void draw_block(const chat::View& v, const Block& b, float u, float px, double time) {
   const chat::Typer* t = v.typers.empty() ? nullptr : &v.typers.front();
   const bool open = t != nullptr;
-  float bottom = b.bottom;
+  float bottom = b.bottom + (open || b.always_plate ? 0.0f : b.rest_drop);
   if (open || b.always_plate) {
     input_line(b.x0, b.bottom - b.plate_h, b.x1, b.bottom, u, px, t, time, t && t->pad);
     bottom = b.bottom - b.plate_h - 8 * u;
@@ -735,6 +736,7 @@ void frame(const Frame& f) {
       b.bottom = Y(1008);
       b.plate_h = Y(1008) - Y(961);
       b.most = 8;
+      b.rest_drop = 18.0f * u;   // the last line's letters end on the card's bottom edge (owner 11-29, measured)
       break;
     }
     case 1: {   // the bar left of the picture: the lines straight on the black, the input line under them

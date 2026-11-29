@@ -838,8 +838,10 @@ void* window_create(int w, int h, const wchar_t* title, bool visible, bool flip)
   const bool boxed = yougame::embedded();
   if (yougame::embed_toplevel()) r = {0, 0, w, h};
   // A first size taller or wider than the desktop's work area put the picture's bottom edge (and the
-  // status line drawn on it) under the taskbar; cap it the way apply_client_size does for later sizes.
-  if (!boxed && !yougame::embed_toplevel()) {
+  // status line drawn on it) under the taskbar; cap it the way apply_client_size does for later sizes. A hidden
+  // test window is never capped: its client is the size asked, so the overlays are drawn at the picture's own size
+  // (11-29: capped to 1904x1001 under a 1920x1080 picture, every overlay in a test capture sat ~7% up and left).
+  if (!boxed && !yougame::embed_toplevel() && visible) {
     RECT work{};
     if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0)) {
       if (r.right - r.left > work.right - work.left) r.right = r.left + (work.right - work.left);

@@ -511,6 +511,8 @@ class Matchmaking {
   bool youGameSearch(yougame::Search*) { ++yg_search; return true; }
   void takeYouGameMatch(const yougame::Match&) {}
   void startYouGameMatchmaking(const char* status = nullptr);
+  // The YouGame page's Friends code search (slippi_net.cpp): none in these routes, which keep their old answers.
+  bool youGameDirect() const { return false; }
   void startMatchmaking();
 };
 json local_peer_ticket(UserInfo, Matchmaking::OnlinePlayMode) { return {}; }

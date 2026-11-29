@@ -4506,6 +4506,10 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
         };
         static std::vector<Row> rows;
         if (payload[0] == 0x60) {
+          // The page is YouGame's (its Friends row opened it): YouGame is the service picked, as a YouGame row's pick
+          // says, so the board of public lobbies can open (browse_public needs the YouGame session; v45-page test:
+          // without this the page never listed a real lobby).
+          if (!yougame::session()) yougame::set_launcher_session(true);
           rows.clear();
           if (const char* t = host::test_env::getenv("MELEE_TEST_LOBBY_LIST"); t && *t) {
             // Tests: "name|line|have/size|kind|code[|mode|seats|rules];..." (kind f a friend's, p public; seats as people())

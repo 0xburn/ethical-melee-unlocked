@@ -309,6 +309,7 @@ std::string g_pair_code;                  // the opponent this game last searche
 uint32_t g_pair_games = 0;                // the room's finished games when that pairing was counted
 std::array<int, kMaxMembers> g_ping{};
 std::string g_status;
+std::atomic<uint64_t> g_browse_asked{0};   // the Lobbies page's last read of the board (browse_public)
 bool g_live = false;
 
 // UI thread hand-off.
@@ -1964,6 +1965,8 @@ void public_tick() {
   const bool seeking = now < g_seek_until;
   const bool want_board = g_active && g_lobby && on_select && (listing_now(nullptr) || (alone && !g_want && seeking));
   const std::string board = arena_by_code_room(kBoardCode);
+  // Out of a Lobby, the online menu's Lobbies page reads the board (browse_public): left open while it reads.
+  if (!want_board && !g_active && now - g_browse_asked.load() < 5000) return;
   if (!want_board) {
     if (ar::side_state(2) != 0) ar::side_close(2);
     g_listings.clear();
@@ -4094,7 +4097,6 @@ void note_direct_code(const std::string& code) {
 // ---- the online menu's Lobbies page
 std::mutex g_browse_mutex;
 std::vector<Listing> g_browse;
-uint64_t g_browse_asked = 0;
 std::string g_join_on_open;
 std::vector<BoardLobby> browse_public() {
   namespace ar = yougame::arena_room;
@@ -4131,6 +4133,7 @@ std::vector<BoardLobby> browse_public() {
 }
 void browse_stop() {
   std::lock_guard<std::mutex> lk(g_browse_mutex);
+  g_browse_asked = 0;
   if (!g_active && yougame::arena_room::side_state(2) != 0) yougame::arena_room::side_close(2);
   g_browse.clear();
 }

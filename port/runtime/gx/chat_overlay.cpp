@@ -10,6 +10,7 @@
 #include "user_texture.h"
 #include "../host/cosmetic_mods.h"
 #include "../host/host.h"
+#include "yougame_link.h"
 
 #include "imgui.h"
 
@@ -689,9 +690,14 @@ void frame(const Frame& f) {
     // The online select with nobody connected yet (searching alone): the input line's place stays, saying when
     // it opens (owner 11-29: "why don't I see chat?"). Nothing to type into until a match or a room.
     if (!f.css || f.many_doors) return;
+    // Only a YouGame search (owner 11-29): Slippi's and Both Unranked can pair with Slippi Dolphin, which has no
+    // chat, so no promise of one there.
+    if (yougame::menu_service() != 1) return;
     practice_menu::font_ensure();
     const float u = gh / 1080.0f;
-    const auto X = [&](float x) { return f.game_x0 + (x - 63.0f) * gw / 1314.0f; };
+    // True 16:9 widens the select around its middle, its pieces where they were from the middle at the height's
+    // scale (owner 11-29: Grizzly's wide screen had this line ~100 px left, on the name plate's frame).
+    const auto X = [&](float x) { return f.wide ? f.game_x0 + gw * 0.5f + (x - 720.0f) * u : f.game_x0 + (x - 63.0f) * gw / 1314.0f; };
     const float x0 = X(508), x1 = X(835), y0 = f.game_y0 + 961.0f * u, y1 = f.game_y0 + 1008.0f * u;
     const float px = 19.0f * u;
     name_plate(x0, y0, x1, y1, u);
@@ -722,8 +728,9 @@ void frame(const Frame& f) {
     if (place == 1 && !bars) place = 4;
   }
   switch (place) {
-    case 0: {   // under "User <name>", the input at the card's foot
-      b.x0 = X(508); b.x1 = X(835);
+    case 0: {   // under "User <name>", the input at the card's foot (True 16:9: from the select's middle, as above)
+      b.x0 = f.wide ? f.game_x0 + gw * 0.5f + (508.0f - 720.0f) * u : X(508);
+      b.x1 = f.wide ? f.game_x0 + gw * 0.5f + (835.0f - 720.0f) * u : X(835);
       b.top = Y(f.ranked ? 852 : 690);
       b.bottom = Y(1008);
       b.plate_h = Y(1008) - Y(961);

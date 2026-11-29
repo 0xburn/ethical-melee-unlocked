@@ -5264,6 +5264,7 @@ static void draw_chat(RenderOptions& options) {
   }
   f.ranked = slippi::arena::css_mode() == 0;   // Matchmaking::RANKED
   f.in_match = g_hud_match;
+  f.wide = true_widescreen_active();
   f.time = ImGui::GetTime();
   for (int i = 0; i < 4; ++i) {
     const HudPlayerSnapshot& p = g_hud_players[(size_t)i];

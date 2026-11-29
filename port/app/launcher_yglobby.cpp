@@ -185,6 +185,7 @@ const char kMainsWorld[] = "player-mains";
 void trace(const char* fmt, int a = 0, int b = 0, int c = 0);
 std::mutex g_mains_mx;
 std::map<std::string, int> g_mains;     // username -> first main
+std::map<std::string, int> g_seen_mains;   // lower-case name or code -> last character in your replays (set_seen_mains)
 std::string g_my_username;              // YouGame's username for you ("friend": "you")
 std::atomic<bool> g_mains_busy{false}, g_mains_dirty{true};
 std::atomic<ULONGLONG> g_mains_next{0};
@@ -256,6 +257,9 @@ bool visit_mains_world(bool staging, const std::string& version) {
         const int ch = e.value()[0].get<int>(); if (ch >= 0 && ch < 26) seen[lower(e.key().substr(5))] = ch;
       }
       std::string me; { std::lock_guard<std::mutex> lock(g_mains_mx); me = lower(g_my_username); }
+      // Signed in through the app, the list's own row may carry no username: the account's code is the same key,
+      // so your last character still reaches everyone's list (it was never written then).
+      if (me.empty()) me = lower(launcher::yougame::account().code);
       const std::vector<int> mine = my_mains();
       if (!me.empty() && !mine.empty()) {
         const std::string key = "main:" + me;
@@ -728,7 +732,15 @@ Data data_raw() {
   Data d; { std::lock_guard<std::mutex> lock(g_live_mx); d = g_live_state.data; }
   const std::vector<int> mine = my_mains(); d.me.main = mine.empty() ? -1 : mine.front();
   std::lock_guard<std::mutex> lock(g_mains_mx);
-  for (auto& p : d.players) if (p.main < 0) { std::string u; for (wchar_t c : p.code) u += (char)std::tolower((int)(c < 128 ? c : '?')); auto it = g_mains.find(u); if (it != g_mains.end()) p.main = it->second; }
+  auto low = [](const std::wstring& w) { std::string u; for (wchar_t c : w) u += (char)std::tolower((int)(c < 128 ? c : '?')); return u; };
+  for (auto& p : d.players) {
+    if (p.main >= 0) continue;
+    auto it = g_mains.find(low(p.code));   // their pick or last character, from their own launcher
+    if (it != g_mains.end()) { p.main = it->second; continue; }
+    // else their last character in your own replays, by code, then by name (owner 11-29)
+    it = g_seen_mains.find(low(p.code)); if (it == g_seen_mains.end()) it = g_seen_mains.find(low(p.name));
+    if (it != g_seen_mains.end()) p.main = it->second;
+  }
   return d;
 }
 // Live games most watched first everywhere: the featured match (LIVE bar, Spectate) is the one most people watch.
@@ -1473,6 +1485,7 @@ void open_yougame_page() { open_yougame(L"/g/" + wide(kSlug)); }
 void set_preview(bool on) { g_preview = on; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 bool preview() { return g_preview; }
 void set_elo(bool on) { g_elo = on; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
+void set_seen_mains(std::map<std::string, int> seen) { std::lock_guard<std::mutex> lock(g_mains_mx); g_seen_mains = std::move(seen); }
 void set_my_main(int character, bool picked) {
   if (picked) { launcher::lobby::save_mains(character >= 0 && character < 26 ? std::vector<int>{character} : std::vector<int>{}); g_mains_dirty = true; }
   else { const int was = g_my_main; g_my_main = character >= 0 && character < 26 ? character : -1; if (was != g_my_main) g_mains_dirty = true; }

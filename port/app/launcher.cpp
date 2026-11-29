@@ -661,8 +661,9 @@ std::string unsaved_replay_dir() {
 std::string replay_folder() { return g_replay_folder.empty() ? g_dir + "\\Replays" : g_replay_folder; }
 // Your main for the lobby card, until you pick one: in your newest 300 replays, the player in the most of them (you)
 // and the character they played most. Needs 5 games under one name or code.
+// Also every other player's last character in those replays, by name and by code: the player list shows it for
+// someone with no icon set (owner 11-29: "their last played one").
 void guess_main_from_replays() {
-  if (launcher::yglobby::main_picked()) return;
   std::thread([folder = replay_folder()] {
     namespace fs = std::filesystem; std::error_code ec;
     std::vector<std::pair<fs::file_time_type, fs::path>> files;
@@ -674,14 +675,21 @@ void guess_main_from_replays() {
     std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     if (files.size() > 300) files.resize(300);
     std::map<std::string, std::map<int, int>> used; std::map<std::string, int> games, latest;   // latest: newest game's character
+    std::map<std::string, int> seen;   // lower-case name or code -> that player's character in their newest game here
+    auto lower = [](std::string s) { for (char& c : s) c = (char)std::tolower((unsigned char)c); return s; };
     for (const auto& f : files) {
       const auto info = launcher::replay::inspect(f.second); if (!info.valid) continue;
       for (const auto& pl : info.players) {
+        if (pl.character >= 0 && pl.character <= 25) {
+          if (!pl.name.empty()) seen.emplace(lower(pl.name), pl.character);
+          if (!pl.code.empty()) seen.emplace(lower(pl.code), pl.character);
+        }
         const std::string id = pl.code;   // a connect code: a real player (local games name ports "Player 1")
         if (id.empty() || pl.character < 0 || pl.character > 25) continue;
         ++games[id]; ++used[id][pl.character]; latest.emplace(id, pl.character);   // files go newest first
       }
     }
+    launcher::yglobby::set_seen_mains(std::move(seen));
     std::string you; int most = 0;
     for (const auto& g : games) if (g.second > most) { most = g.second; you = g.first; }
     if (most < 5) return;

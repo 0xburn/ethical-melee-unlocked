@@ -522,7 +522,7 @@ static int r1_row_shown = -2, r1_dirty = 1;
 /* <px per menu unit>, <picture centre x>, <centre y>, <letters' size>, <label margin texels>, <party x px>, <style> */
 /* ..., the mode's right edge in from the plate's right, its top from the row's centre, its letters' size (px) */
 /* ..., the name's top from the row's centre (px), the name's and the seats' left from the plate's left (px) */
-static float r1_k[12] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 96.0f, -13.0f, 1.0f, -40.0f, 116.0f };
+static float r1_k[12] = { 39.7f, 720.0f, 540.0f, 0.036f, 26.0f, 988.0f, 0.0f, 84.0f, -34.0f, 0.95f, -51.0f, 116.0f };
 static int r1_read;
 static float flat_k[5];
 static int flat_read;
@@ -657,9 +657,9 @@ static void r1_draw(void* object)
     if (text == NULL || !lobby_page) return;
     for (i = 0; i < lobby_n && i < LOBBY_ROWS; ++i) {
         const float cy = r1_row_y(i);
-        r1_icon(r1_row[i].host, left + 50.0f * s, cy - 26.0f * s, 52.0f * s, z);
+        r1_icon(r1_row[i].host, left + 54.0f * s, cy - 24.0f * s, 48.0f * s, z);
         for (j = 0; j < r1_row[i].seats; ++j)
-            if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (r1_k[11] + j * 28.0f) * s, cy + 10.0f * s, 24.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
+            if (r1_row[i].seat_char[j] != 0xFF) r1_icon(r1_row[i].seat_char[j], left + (r1_k[11] + j * 26.0f) * s, cy + 1.0f * s, 22.0f * s, z);   /* the players only (owner 11-29: no empty boxes) */
     }
     if (r1_party_shown()) {   /* the party: members in their ports' colours, then the open places */
         const float px = r1_k[5], py = flat_k[1] - 46.0f, side = 56.0f, step = 64.0f;
@@ -754,13 +754,20 @@ static void r1_frame(int row)
     for (i = 0; i < lobby_n && i < LOBBY_ROWS; ++i) {
         const float cy = r1_row_y(i);
         /* the name, left of the seats' icons' column start; the mode and count on the same line at the right */
-        r1_put(r1_text, left + r1_k[11] * s, cy + r1_k[10] * s, 1.3f, lobby_name[i], i == row ? &ink_dark : &gold);
+        {   /* at most 16 letters: a long name never reaches the mode beside it */
+            char name[24];
+            int k;
+            for (k = 0; k < 23 && lobby_name[i][k]; ++k) name[k] = lobby_name[i][k];
+            name[k] = 0;
+            if (k > 16) { name[14] = '.'; name[15] = '.'; name[16] = 0; }
+            r1_put(r1_text, left + r1_k[11] * s, cy + r1_k[10] * s, 1.0f, name, i == row ? &ink_dark : &gold);
+        }
         {
             int k = 0;
             const char* m = r1_row[i].mode;
             if (strcmp(r1_row[i].mode, lobby_name[i]) != 0) {   /* a lobby named for its mode says it once */
                 while (*m && k < 24) words[k++] = *m++;
-                words[k++] = ' '; words[k++] = ' ';
+                words[k++] = ' ';
             }
             words[k] = 0;
             r1_count(words + k, "", r1_row[i].have, r1_row[i].size);

@@ -1495,8 +1495,9 @@ void paint_play(HDC dc) {
     version_status = host::updater::dlss5_model_message();
     status_bad = host::updater::dlss5_model_state(g_dir) == host::updater::ModelState::Failed;
   }
-  draw_text(dc, widen(version_status), LR(398, rows.buttons_y, 188, 32), g_font_small, status_bad ? C_BAD : C_DIM,
-            DT_RIGHT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+  // Its own line under the buttons (owner 11-30: drawn in the buttons' row it showed through between them).
+  draw_text(dc, widen(version_status), LR(CX, rows.buttons_y + 38, CW, 18), g_font_small, status_bad ? C_BAD : C_DIM,
+            DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
 }
 
 

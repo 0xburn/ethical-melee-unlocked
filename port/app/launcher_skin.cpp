@@ -823,7 +823,16 @@ void act(int a, int arg) {
     case A_CREATE: if (launcher::yglobby::repeat_press()) return; launcher::yglobby::create_room(true); return;
     case A_LEAVE_ROOM: launcher::room::leave(); toast(L"You left the room."); InvalidateRect(g_window, nullptr, FALSE); return;
     case A_JOIN_CODE: { wchar_t b[32] = {}; if (g_code) GetWindowTextW(g_code, b, 31); if (!b[0]) { toast(L"Type a room code first."); return; }
+      // A lobby code (a player's code, NAME#123): the game opens that player's lobby.
+      if (std::wstring typed(b); typed.find(L'#') != std::wstring::npos) {
+        if (launcher::yglobby::repeat_press()) return;
+        launcher::yglobby::join(typed); toast(fill(L"Opening {}'s lobby...", typed)); return;
+      }
       const std::wstring code = launcher::yglobby::room_code(b);
+      // Only a room that is listed (owner 11-30: a made-up code opened a room of its own, flashed and kept rejoining).
+      if (!code.empty() && std::none_of(d.rooms.begin(), d.rooms.end(), [&](const auto& r) { return launcher::yglobby::room_code(r.code) == code; })) {
+        toast(fill(L"No room with code {}. A player's lobby code looks like NAME#123.", code)); return;
+      }
       if (code.empty()) { toast(L"A room code is 6 to 12 letters or numbers."); return; }
       if (launcher::yglobby::repeat_press()) return;
       launcher::yglobby::join(code); toast(fill(L"Opening room {} in YouGame...", code)); return; }

@@ -9009,9 +9009,10 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       if (settings_toggle("Lossless adapter lag test (next launch only)", &options.lossless_lag_test)) changed = true;
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Sets the next launch up the way the Lossless Adapter Manager sets up Slippi for its lag test.\n"
-                          "Turn it on, close the game and start it again with the adapter in its Slippi lag test\n"
-                          "mode: the game boots to character select and rumbles, the adapter plays its inputs into\n"
-                          "a Dream Land match and holds X (white) and A (black) while its sensor times the change.\n"
+                          "Turn it on, close the game, start the lag test in Lossless Adapter Manager, then launch the\n"
+                          "game (switching to Mode 4 without starting a test in the manager leaves the adapter idle).\n"
+                          "The game boots to character select and rumbles, the adapter plays its inputs into a Dream Land\n"
+                          "match and holds X (white) and A (black) while its sensor times the change.\n"
                           "Uses a memory card of its own; your saves are untouched. The launch after it is normal again.");
       if (std::getenv("MELEE_LAG_TEST"))
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f),

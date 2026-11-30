@@ -189,7 +189,8 @@ std::condition_variable g_rumble_wake;
 
 // Finds the adapter and records the VID:PID of everything else, so a log from someone whose adapter
 // is not recognised says what they actually had plugged in.
-libusb_device* find_adapter(libusb_device** list, ssize_t count, std::string* others) {
+libusb_device* find_adapter(libusb_device** list, ssize_t count, std::string* others,
+                            uint16_t* found_vid = nullptr, uint16_t* found_pid = nullptr) {
   libusb_device* adapter = nullptr;
   int listed = 0;
   for (ssize_t i = 0; i < count; ++i) {
@@ -200,6 +201,8 @@ libusb_device* find_adapter(libusb_device** list, ssize_t count, std::string* ot
     // stream (GitHub #76). Its endpoints are read from its descriptors below, as for any adapter.
     if ((desc.idVendor == 0x057E && desc.idProduct == 0x0337) || (desc.idVendor == 0x2E8A && desc.idProduct == 0x102B)) {
       adapter = list[i];
+      if (found_vid) *found_vid = desc.idVendor;
+      if (found_pid) *found_pid = desc.idProduct;
       break;
     }
     if (others && listed < 16) {
@@ -238,10 +241,10 @@ int hid_transfer(bool write, uint8_t* data, DWORD length, DWORD* done, DWORD tim
 
 int adapter_write(const uint8_t* data, int length, int* wrote, unsigned timeout_ms) {
   if (!direct_adapter_allowed()) { *wrote = 0; return LIBUSB_ERROR_NO_DEVICE; }
+  std::lock_guard<std::mutex> lock(g_hid_write_mutex);
   if (g_dev) return libusb_interrupt_transfer(g_dev, g_ep_out, const_cast<uint8_t*>(data), length, wrote, timeout_ms);
   // Windows wants every output report padded to the longest one the device declares. If that is
   // refused, the exact length is tried: a raw passthrough may hand the bytes to the device as they are.
-  std::lock_guard<std::mutex> lock(g_hid_write_mutex);
   uint8_t padded[64] = {};
   std::memcpy(padded, data, (size_t)length);
   const DWORD full = g_hid_out_len > (DWORD)length ? (g_hid_out_len < sizeof padded ? g_hid_out_len : (DWORD)sizeof padded) : (DWORD)length;
@@ -361,6 +364,9 @@ void reader_thread() {
 // between two reads, so every motor change delayed the next read by the length of an output
 // transfer and the adapter saw a gap in its polling.
 void writer_thread() {
+  static const bool lag_test = [] { const char* v = std::getenv("MELEE_LAG_TEST"); return v && *v; }();
+  int lag_rumble_logs = 0;
+  int fail_retries = 0;
   while (g_running.load() && direct_adapter_allowed()) {
     {
       std::unique_lock<std::mutex> lock(g_rumble_mutex);
@@ -369,9 +375,28 @@ void writer_thread() {
     }
     if (!g_running.load() || !direct_adapter_allowed()) break;
     if (g_rumble_dirty.exchange(false)) {
-      uint8_t cmd[5] = {0x11, g_rumble[0], g_rumble[1], g_rumble[2], g_rumble[3]};
+      uint8_t cmd[5] = {0x11, g_rumble[0].load(), g_rumble[1].load(), g_rumble[2].load(), g_rumble[3].load()};
       int wrote = 0;
-      adapter_write(cmd, (int)sizeof cmd, &wrote, 32);
+      int rc = adapter_write(cmd, (int)sizeof cmd, &wrote, 100);
+      if (rc == LIBUSB_ERROR_PIPE && g_dev) {
+        libusb_clear_halt(g_dev, g_ep_out);
+        wrote = 0;
+        rc = adapter_write(cmd, (int)sizeof cmd, &wrote, 100);
+      }
+      if (rc != 0 || wrote != (int)sizeof cmd) {
+        if (fail_retries < 5) {
+          ++fail_retries;
+          g_rumble_dirty.store(true);
+        }
+        log("gc adapter: rumble command %u,%u,%u,%u failed (%s, wrote %d)",
+            cmd[1], cmd[2], cmd[3], cmd[4], libusb_error_name(rc), wrote);
+      } else {
+        fail_retries = 0;
+        if (lag_test && lag_rumble_logs < 20) {
+          ++lag_rumble_logs;
+          log("lag test: rumble command %u,%u,%u,%u sent", cmd[1], cmd[2], cmd[3], cmd[4]);
+        }
+      }
     }
   }
 }
@@ -516,7 +541,8 @@ bool open_libusb() {
   const ssize_t count = libusb_get_device_list(g_ctx, &list);
   if (count < 0) return false;
   std::string others;
-  libusb_device* adapter = find_adapter(list, count, &others);
+  uint16_t adapter_vid = 0, adapter_pid = 0;
+  libusb_device* adapter = find_adapter(list, count, &others, &adapter_vid, &adapter_pid);
   if (!adapter) {
     set_problem("");
     if (!g_logged_missing) {
@@ -645,7 +671,8 @@ bool open_libusb() {
   g_claimed = true;
   set_problem("");
   // Leave a successfully opened pipe alone. The timeout path recovers a genuinely silent pipe.
-  log("gc adapter: opened through libusb (interface %d, endpoints in 0x%02X out 0x%02X)", g_iface, g_ep_in, g_ep_out);
+  log("gc adapter: opened %04x:%04x through libusb (interface %d, endpoints in 0x%02X out 0x%02X)",
+      adapter_vid, adapter_pid, g_iface, g_ep_in, g_ep_out);
   start_threads();
   return true;
 }
@@ -815,7 +842,14 @@ void gcadapter_rumble(int port, bool on) {
   if (g_resetting.load()) on = false;
   uint8_t v = on ? 1 : 0;
 
-  if (g_rumble[port] != v) { g_rumble[port] = v; g_rumble_dirty = true; g_rumble_wake.notify_one(); }
+  if (g_rumble[port] != v) {
+    {
+      std::lock_guard<std::mutex> lock(g_rumble_mutex);
+      g_rumble[port] = v;
+      g_rumble_dirty = true;
+    }
+    g_rumble_wake.notify_one();
+  }
 }
 
 // ---- test runs: a scripted controller on socket 1 ----

@@ -122,6 +122,7 @@ std::string device_path(HANDLE device) {
 bool claimed_elsewhere(const RID_DEVICE_INFO_HID& hid, const std::string& path) {
   if (playstation_pad(hid.dwVendorId, hid.dwProductId)) return true;                                      // DS4, DualSense
   if (hid.dwVendorId == 0x057E) return true;                                                              // Switch Pro family
+  if (hid.dwVendorId == 0x2E8A && hid.dwProductId == 0x102B) return true;                                 // Lossless adapter in lag-test mode
 
   // An XInput device appears as HID as well, and its interface path carries "IG_". XInput already
   // reads those, so taking them here would double up every Xbox pad.

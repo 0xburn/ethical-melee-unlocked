@@ -854,8 +854,6 @@ void work(std::string version) {
       if (!any && retry_s) next_round = std::min(next_round, next_app);
     }
     merge_board(l.data, version);
-    // Higher ranks on top, then the unranked (owner 11-29); the list keeps friends in their own group.
-    std::stable_sort(l.data.players.begin(), l.data.players.end(), [](const Player& x, const Player& y) { return x.rating > y.rating; });
     trace("round: publish lobby %d", l.lobby);
     publish(l);
     maybe_visit_mains(staging, version);
@@ -908,6 +906,8 @@ Data data_raw() {
 // Live games most watched first everywhere: the featured match (LIVE bar, Spectate) is the one most people watch.
 Data data() {
   Data d = data_raw();
+  // Higher ranks on top, then the unranked (owner 11-29); the list keeps friends in their own group.
+  std::stable_sort(d.players.begin(), d.players.end(), [](const Player& x, const Player& y) { return x.rating > y.rating; });
   std::stable_sort(d.live.begin(), d.live.end(), [](const Live& a, const Live& b) { return a.viewers > b.viewers; });
   // You, first in the Online list while signed in, with the launcher open whether or not the game is (YouGame lists
   // players only while their game is open, owner 11-27: "I want to see myself here"). Counted in Online then.

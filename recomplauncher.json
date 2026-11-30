@@ -2,7 +2,7 @@
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
   "name": "Melee Unlocked",
-  "repo": "0xburn/melee-unlocked-slippi-ranked",
+  "repo": "0xburn/ethical-melee-unlocked",
   "inputs": [
     {
       "id": "game",

@@ -1,10 +1,10 @@
-# Melee Unlocked: Slippi Ranked
+# Ethical Melee Unlocked
 
 This fork of [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) removes the YouGame integration and adds Slippi Ranked back.
 
 ## Play
 
-[Download Melee Unlocked for Windows, Mac, or Linux.](https://github.com/0xburn/melee-unlocked-slippi-ranked/releases/latest) You need your own Melee NTSC 1.02 ISO.
+[Download Ethical Melee Unlocked for Windows, Mac, or Linux.](https://github.com/0xburn/ethical-melee-unlocked/releases/latest) You need your own Melee NTSC 1.02 ISO.
 
 - **Windows x64:** Extract the zip, open `MeleeUnlockedLauncher.exe`, click **Browse** to select your ISO, then click **Play**. You can also drag the ISO onto `MeleeUnlocked.bat`.
 - **Mac:** Extract the zip, open Melee Unlocked, and select your ISO. Requires macOS 15 or later and Rosetta on Apple Silicon.

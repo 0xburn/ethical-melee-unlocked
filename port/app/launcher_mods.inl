@@ -306,7 +306,7 @@ std::vector<CatalogMod> default_catalog() {
   return mods;
 }
 constexpr const wchar_t* kCatalogHost = L"raw.githubusercontent.com";
-constexpr const wchar_t* kCatalogPath = L"/0xburn/melee-unlocked-slippi-ranked/main/mods-catalog-2.json";   // -2: ACE 2.0.1, which builds before 0.9.217 cannot play; they keep reading mods-catalog.json
+constexpr const wchar_t* kCatalogPath = L"/0xburn/ethical-melee-unlocked/main/mods-catalog-2.json";   // -2: ACE 2.0.1, which builds before 0.9.217 cannot play; they keep reading mods-catalog.json
 constexpr const char* kVanillaMd5 = "0e63d4223b01d9aba596259dc155a174";
 // Tools shipped beside the launcher (tools\). xdelta3 3.0.11 (GPL) is byte-identical to the one the
 // mods ship; 7zr.exe is the official 7-Zip standalone (LGPL) for .7z downloads, which Windows' tar

@@ -72,16 +72,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         Release.requests.append(self.path)
         base = f'http://127.0.0.1:{self.server.server_port}'
-        if self.path.startswith('/repos/0xburn/melee-unlocked-slippi-ranked/releases'):
+        if self.path.startswith('/repos/0xburn/ethical-melee-unlocked/releases'):
             assets = [{'name': ASSET, 'size': len(Release.archive), 'digest': 'sha256:' + Release.digest,
-                       'browser_download_url': f'{base}/0xburn/melee-unlocked-slippi-ranked/releases/download/v{NEW}/{ASSET}'},
+                       'browser_download_url': f'{base}/0xburn/ethical-melee-unlocked/releases/download/v{NEW}/{ASSET}'},
                       # The Windows zip of the same release: Linux must never pick it.
                       {'name': f'{RELEASE}-win64.zip', 'size': 5, 'digest': 'sha256:' + '0' * 64,
-                       'browser_download_url': f'{base}/0xburn/melee-unlocked-slippi-ranked/releases/download/v{NEW}/{RELEASE}-win64.zip'}]
+                       'browser_download_url': f'{base}/0xburn/ethical-melee-unlocked/releases/download/v{NEW}/{RELEASE}-win64.zip'}]
             body = json.dumps([{'tag_name': 'v' + NEW, 'published_at': '2026-11-28T12:00:00Z', 'draft': False,
                                 'body': '## Fixes\n- A stand-in release.', 'assets': assets}]).encode()
             kind = 'application/json'
-        elif self.path == f'/0xburn/melee-unlocked-slippi-ranked/releases/download/v{NEW}/{ASSET}':
+        elif self.path == f'/0xburn/ethical-melee-unlocked/releases/download/v{NEW}/{ASSET}':
             body, kind = Release.archive, 'application/gzip'
         else:
             self.send_response(404)
@@ -192,7 +192,7 @@ with tempfile.TemporaryDirectory(prefix='mu-launcher-update-') as temporary:
         assert not (install / name).exists(), name
     assert 'copying from update_tmp/' + RELEASE in log and 'restarting application' in log and 'done' in log, log
     assert 'had not closed' not in log, log   # the launcher closed on its own, at once, and was not ended
-    assert all(path.startswith(('/repos/0xburn/melee-unlocked-slippi-ranked/releases', '/0xburn/melee-unlocked-slippi-ranked/releases/download/v' + NEW + '/' + ASSET))
+    assert all(path.startswith(('/repos/0xburn/ethical-melee-unlocked/releases', '/0xburn/ethical-melee-unlocked/releases/download/v' + NEW + '/' + ASSET))
                for path in Release.requests), Release.requests
     assert not any('win64' in path for path in Release.requests), Release.requests
     print('ok   the release is verified, unpacked and copied in; settings, saves, replays and mods are kept')

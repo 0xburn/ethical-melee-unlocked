@@ -36,6 +36,7 @@ namespace {
 HWND g_main = nullptr, g_window = nullptr, g_code = nullptr, g_search = nullptr;
 std::vector<HWND> g_hidden;   // the Classic controls the skin hid, shown again when it goes
 Callbacks g_cb;
+std::vector<std::wstring> g_party_codes;   // this paint's "Ask to join" buttons: each one's party (host code)
 // Test captures only (MELEE_LAUNCHER_TEST + MELEE_LAUNCHER_TEST_BUSY=1): the Play buttons as while a game starts.
 bool launcher_test_busy() { static const bool on = std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_BUSY"); return on; }
 COLORREF g_theme = RGB(0x4C, 0x5F, 0xD5);   // Melee blue
@@ -54,7 +55,7 @@ bool g_tracking = false;
 std::wstring g_toast; ULONGLONG g_toast_until = 0;
 ULONG_PTR g_gdiplus = 0;
 
-enum Act { A_BUILD_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_STATUS, A_RAIL_ART, A_WATCH_PLAYER, A_NAV, A_PLAY_OFFLINE, A_QUEUE, A_JOIN_CODE, A_CREATE, A_ROOM, A_WATCH, A_RAIL_TAB, A_ELO, A_TOOL, A_ME, A_MY_MAIN, A_LEAVE_ROOM, A_PLAY_LISTED };
+enum Act { A_BUILD_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_STATUS, A_RAIL_ART, A_WATCH_PLAYER, A_NAV, A_PLAY_OFFLINE, A_QUEUE, A_JOIN_CODE, A_CREATE, A_ROOM, A_WATCH, A_RAIL_TAB, A_ELO, A_TOOL, A_ME, A_MY_MAIN, A_LEAVE_ROOM, A_PLAY_LISTED, A_JOIN_PARTY };
 std::function<std::wstring(const std::string&)> g_play_listed;   // set_play_listed
 struct Hit { RECT r; int act, arg; };
 std::vector<Hit> g_hits;
@@ -663,10 +664,13 @@ void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
     }
     const int t = launcher::yglobby::tier_of_rating(pl.rating);
     double sx = x0 + 42; const double sy = ty + 16.26;
-    sx += tx(dc, pl.in_match ? L"In match" : L"Online", sx, sy, g_f12, pl.in_match ? kAmber : P.dim) * 96.0 / dpi();
+    sx += tx(dc, !pl.party.empty() ? L"In a party" : pl.in_match ? L"In match" : L"Online", sx, sy, g_f12, !pl.party.empty() ? kOk : pl.in_match ? kAmber : P.dim) * 96.0 / dpi();
     if (!g_elo || t < 0) { sx += tx(dc, kDot, sx, sy, g_f12, P.dim) * 96.0 / dpi(); tx(dc, t >= 0 ? kTierName[t] : L"No rank yet", sx, sy, g_f12, t >= 0 ? kTier[t] : P.dim); }   // no rating: "No rank yet" (owner 11-27: "Unranked" beside "In match" read as the queue), Elo on or off
     if (build) tx(dc, kBuild[pl.build], x0 + 42, sy + 16, g_f12, kBuildCol[pl.build], 135);
-    if (pl.in_match && !pl.you) { icon(dc, I_EYE, x0 + 184, y + (h - 16) / 2, 16, P.accent); hit(R(x0 + 180, y + (h - 24) / 2, 24, 24), A_WATCH_PLAYER); }
+    if (!pl.party.empty() && !pl.you) {   // their party: ask to join (it opens their lobby in the game)
+      const int i = (int)g_party_codes.size(); g_party_codes.push_back(pl.party);
+      outline_button(dc, x0 + 128, y + (h - 22) / 2, 80, 22, L"Ask to join", true, false, A_JOIN_PARTY, i);
+    } else if (pl.in_match && !pl.you) { icon(dc, I_EYE, x0 + 184, y + (h - 16) / 2, 16, P.accent); hit(R(x0 + 180, y + (h - 24) / 2, 24, 24), A_WATCH_PLAYER); }
     const double by = g_elo ? y + 6 + (content - 40) / 2 : y + (h - 22) / 2;
     launcher::yglobby::draw_badge(dc, pl.rating, X(x0 + 213), X(by), X(22));
     if (g_elo) tx(dc, pl.rating >= 0 ? std::to_wstring(pl.rating) : L"\u2013", x0 + 207, by + 23, g_f11b, t >= 0 ? kTier[t] : P.dim, 34, DT_CENTER);
@@ -733,7 +737,7 @@ void paint(HDC target) {
     const double f = g_compact ? 1.0 : std::min({1.0, W / (1264.0 * real / 96), H / (560.0 * real / 96)});
     g_fit_dpi = std::max(48, (int)std::floor(real * f)); }
   HDC dc = CreateCompatibleDC(target); HBITMAP bm = CreateCompatibleBitmap(target, W, H); HGDIOBJ old = SelectObject(dc, bm);
-  fonts(); palette(); g_hits.clear(); g_elo = launcher::yglobby::elo();
+  fonts(); palette(); g_hits.clear(); g_party_codes.clear(); g_elo = launcher::yglobby::elo();
   const auto d = launcher::yglobby::current();
   if (g_compact) {
     sidebar(dc, d, H, W * 96.0 / dpi());
@@ -827,6 +831,9 @@ void act(int a, int arg) {
       if (g_cb.status_click) g_cb.status_click(1);
       break;
     case A_WATCH_PLAYER: toast(L"Watching in the game needs YouGame's match list and watch tickets. Not out yet."); return;   // no match to open: say so, no browser
+    case A_JOIN_PARTY:
+      if (arg >= 0 && arg < (int)g_party_codes.size() && !launcher::yglobby::repeat_press()) { launcher::yglobby::join(g_party_codes[arg]); toast(L"Starting the game: you go into their party."); }
+      return;
     case A_PLAY_LISTED: {
       const launcher::yougame::Allowed listed = launcher::yougame::listed_older();
       if (!listed.version.empty() && g_play_listed) toast(g_play_listed(listed.version));

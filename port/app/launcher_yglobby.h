@@ -20,7 +20,8 @@ namespace launcher::yglobby {
 // main: the character's index (stock icon), -1 when YouGame does not say. rating -1: unranked.
 struct Player { std::wstring name, code; int main = -1; bool in_match = false, friend_ = false; int rating = -1; int build = 0; std::string avatar;
                 int link = 0;      // 0 not friends, 1 friends, 2 you asked them, 3 they asked you
-                bool you = false; };   // this player's own row (owner 11-27: see yourself online, game open or not)
+                bool you = false;
+                std::wstring party; };   // the host code of the public lobby they host (the board), or empty   // this player's own row (owner 11-27: see yourself online, game open or not)
 struct Room { std::wstring name, host, rules; std::vector<int> members; int mode = 0; int players = 1, size = 2; bool in_game = false; int viewers = 0; int build = 0; std::wstring code; };
 struct Side { int main; std::wstring name; };
 struct Live { std::vector<Side> a, b; int kind = 0; std::wstring what, game; int viewers = 0; int build = 0; std::wstring code; };

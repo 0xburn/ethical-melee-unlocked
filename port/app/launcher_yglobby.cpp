@@ -422,6 +422,11 @@ void merge_board(Data& d, const std::string& version) {
   if (g_board.empty()) return;
   d.rooms.erase(std::remove_if(d.rooms.begin(), d.rooms.end(), [](const Room& r) { return r.host.empty() && r.name.rfind(L"Room ", 0) == 0; }), d.rooms.end());
   d.rooms.insert(d.rooms.begin(), g_board.begin(), g_board.end());
+  // Who hosts one (owner 11-29: "show me In a party instead of in a match", with ask to join): their row says it.
+  auto low = [](std::wstring s) { for (auto& c : s) c = (wchar_t)towlower(c); return s; };
+  for (Player& p : d.players)
+    for (const Room& b : g_board)
+      if (!b.host.empty() && (low(b.host) == low(p.name) || low(b.host) == low(p.code))) { p.party = b.code; break; }
 }
 void publish_view();
 // From the worker, every round: a visit when due (first open, every 5 minutes, or your mains changed), never blocking it.
@@ -849,6 +854,8 @@ void work(std::string version) {
       if (!any && retry_s) next_round = std::min(next_round, next_app);
     }
     merge_board(l.data, version);
+    // Higher ranks on top, then the unranked (owner 11-29); the list keeps friends in their own group.
+    std::stable_sort(l.data.players.begin(), l.data.players.end(), [](const Player& x, const Player& y) { return x.rating > y.rating; });
     trace("round: publish lobby %d", l.lobby);
     publish(l);
     maybe_visit_mains(staging, version);
@@ -1156,7 +1163,7 @@ void online_list(HDC dc, const Data& d, RECT p) {
       draw_tag(dc, rc(px, ny + S(2), tagW, S(14)), *tag, g_f.tiny, C_BG_BOT);
     }
     const int t = tier_of(q.rating);
-    runs(dc, {{q.in_match ? L"In match" : L"Online", g_f.sm, q.in_match ? C_AMBER : C_OK}, {L" \u00B7 ", g_f.sm, C_DIM},
+    runs(dc, {{!q.party.empty() ? L"In a party" : q.in_match ? L"In match" : L"Online", g_f.sm, !q.party.empty() ? C_OK : q.in_match ? C_AMBER : C_OK}, {L" \u00B7 ", g_f.sm, C_DIM},
               {t >= 0 ? kTierName[t] : L"No rank yet", g_f.sm, t >= 0 ? kTierColor[t] : RGB(0xAE, 0xB8, 0xC8)}}, x0 + S(38), ny + S(18), S(16), nameR);
     if (q.build) text(dc, kBuildName[q.build], RECT{x0 + S(38), ny + S(34), nameR, ny + S(50)}, g_f.sm, kBuildColor[q.build]);
     if (q.in_match && !q.you) {

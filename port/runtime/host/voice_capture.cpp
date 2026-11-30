@@ -228,6 +228,7 @@ void session_end(const void* owner) {
 bool session_active() { return state().session.load(std::memory_order_relaxed); }
 void set_push_to_talk(bool held) { state().pad_talk.store(held, std::memory_order_relaxed); }
 bool sending() { return state().sending.load(std::memory_order_relaxed); }
+int local_player() { return state().session.load(std::memory_order_relaxed) ? state().local_player.load(std::memory_order_relaxed) : -1; }
 float mic_level() { return state().level.load(std::memory_order_relaxed); }
 void meter_keepalive() {
   state().meter_until.store(now_ms() + 1500, std::memory_order_relaxed);

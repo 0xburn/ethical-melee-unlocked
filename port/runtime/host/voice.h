@@ -63,6 +63,7 @@ void set_muted(int player, bool muted);
 bool muted(int player);
 bool talking(int player);                    // their voice is playing now
 bool sending();                              // this player's microphone is going out now
+int local_player();                          // this game's port in the voice session, -1 with none
 void toggle_mute();                          // the easy mute (F5 by default): flips Settings::muted and saves through the panel
 bool mute_changed_since(unsigned* seen);     // the panel's cue to save after the key flipped it
 

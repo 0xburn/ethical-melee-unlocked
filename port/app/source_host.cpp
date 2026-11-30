@@ -5255,6 +5255,16 @@ bool map() {
 // everyone", "only for me, nobody can spoof my username"). Only the developer's own accounts, by the connect code
 // the matchmaking server's ticket names for that port (Slippi HERO#984, YouGame HERO#461): a display name, or
 // anything a peer says of itself, never counts. Tests: MELEE_TEST_DEV_TAG=<slot 0-3>.
+// Version 38: who is talking in voice chat, for the speaker above their tag (owner 11-29 voice spec, 1b). Tests:
+// MELEE_TEST_VOICE_TALKING=<slots, e.g. 0,2> shows it without a session.
+int32_t h_player_voice(int32_t slot) {
+  if (slot < 0 || slot > 3) return 0;
+  if (const char* t = host::test_env::getenv("MELEE_TEST_VOICE_TALKING"); t && *t)
+    return std::string(t).find(char('0' + slot)) != std::string::npos ? 1 : 0;
+  if (!host::voice::session_active()) return 0;
+  if (slot == host::voice::local_player()) return host::voice::sending() ? 1 : 0;
+  return host::voice::talking(slot) ? 1 : 0;
+}
 int32_t h_player_badge(int32_t slot) {
   if (slot < 0 || slot > 3) return 0;
   if (const char* t = host::test_env::getenv("MELEE_TEST_DEV_TAG"); t && *t) return std::atoi(t) == slot ? 1 : 0;
@@ -5986,6 +5996,7 @@ MuHostApi make_host() {
   h.pad_read_extra = h_pad_read_extra;
   h.costume_visual = h_costume_visual; h.costume_visual_reset = h_costume_visual_reset;   // version 36: skins drawn online
   h.player_badge = h_player_badge;   // version 37: the developer's DEV tag
+  h.player_voice = h_player_voice;   // version 38: the speaker over a talking player's tag
   controls::set_engine_supported(true);   // the Source Port runs them (the Static Recomp never sets this)
   h.grid_color = h_grid_color;
   h.screen_shake_scale = h_screen_shake_scale;

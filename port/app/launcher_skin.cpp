@@ -292,7 +292,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     }
     hit(R(12, my, 191 + o, 50.5), A_SIGN_IN);
   }
-  const int tools[4] = {I_GEAR, I_PALETTE, I_BUG, I_GLOBE}; double tx_[4];
+  const int tools[4] = {I_GEAR, I_PALETTE, I_BUG, I_DISCORD}; double tx_[4];   // the language is in the Look menu (owner 11-30)
   for (int i = 0; i < 4; ++i) tx_[i] = 12 + (i + 0.5) * (191 + o) / 4 - 9;   // spaced around, as the mockup's row
   for (int i = 0; i < 4; ++i) {
     const double ty = my + 60.5;
@@ -846,7 +846,8 @@ void act(int a, int arg) {
       if (arg == 0 && g_cb.settings) g_cb.settings();
       if (arg == 1 && g_cb.look_menu) g_cb.look_menu();
       if (arg == 2 && g_cb.send_logs) g_cb.send_logs();
-      if (arg == 3 && g_cb.language) g_cb.language();
+      // The community Discord (owner 11-30, as the Brawl Online look has it, without its bell).
+      if (arg == 3) ShellExecuteW(nullptr, L"open", L"https://discord.gg/nw9h5uj4K9", nullptr, nullptr, SW_SHOWNORMAL);
       return;
   }
   InvalidateRect(g_window, nullptr, FALSE);

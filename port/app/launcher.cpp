@@ -1559,6 +1559,7 @@ void apply_look(int look) {
   else { launcher::skin::hide(); const int t = g_tab; g_tab = -1; select_tab(t < 0 ? 0 : t); if (t == 2) launcher::yglobby::open(); }
 }
 // The colour wheel's menu: the launcher's look, then its colour.
+void set_language(const std::string& code);
 void show_look_menu() {
   HMENU m = CreatePopupMenu();
   const int now = launcher::melee_look::look();
@@ -1585,11 +1586,18 @@ void show_look_menu() {
   }
   AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(m, MF_STRING, 4, launcher::lang::txw(L"Launcher color").c_str());
+  // The languages (owner 11-30: in the Look menu, where the profile's globe was), each named in itself.
+  HMENU langs = CreatePopupMenu();
+  const auto& list = launcher::lang::languages();
+  for (size_t i = 0; i < list.size(); ++i)
+    AppendMenuW(langs, MF_STRING | (list[i].code == launcher::lang::current() ? MF_CHECKED : 0), 100 + i, list[i].native);
+  AppendMenuW(m, MF_POPUP, (UINT_PTR)langs, launcher::lang::txw(L"Language").c_str());
   RECT b{}; GetWindowRect(GetDlgItem(g_main, ID_THEME), &b);
   UINT align = TPM_BOTTOMALIGN | TPM_RIGHTALIGN; POINT at{b.right, b.top};
   if (launcher::skin::shown()) { GetCursorPos(&at); at.y -= S(14); align = TPM_BOTTOMALIGN | TPM_LEFTALIGN; }   // above the palette tool
   const int pick = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | align, at.x, at.y, 0, g_main, nullptr);
   DestroyMenu(m);
+  if (pick >= 100 && (size_t)(pick - 100) < list.size()) { set_language(list[pick - 100].code); return; }
   if (pick == 4) { open_theme_picker(); return; }
   if (pick >= 5 && pick <= 7) { launcher::melee_look::set_pointer(pick - 5, launcher::melee_look::pointer_left()); save_ini(); return; }
   if (pick == 8) { launcher::melee_look::set_pointer(launcher::melee_look::pointer(), !launcher::melee_look::pointer_left()); save_ini(); return; }
@@ -1826,8 +1834,13 @@ void pick_language() {
   if (launcher::skin::shown()) { GetCursorPos(&at); at.y -= S(10); align = TPM_BOTTOMALIGN | TPM_RIGHTALIGN; }
   const int pick = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | align, at.x, at.y, 0, g_main, nullptr);
   DestroyMenu(menu);
-  if (pick <= 0 || (size_t)pick > list.size() || list[pick - 1].code == launcher::lang::current()) return;
-  g_language = list[pick - 1].code;
+  if (pick <= 0 || (size_t)pick > list.size()) return;
+  set_language(list[pick - 1].code);
+}
+// Saves the language and restarts the launcher, so every page is built again in it.
+void set_language(const std::string& code) {
+  if (code == launcher::lang::current()) return;
+  g_language = code;
   save_ini();
   wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
   ShellExecuteW(nullptr, L"open", exe, nullptr, widen(g_dir).c_str(), SW_SHOWNORMAL);

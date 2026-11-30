@@ -269,12 +269,12 @@ static void pages_flip(int to_start)
     slp.force_clear = 1;
 }
 
-/* Left / right on Unranked: one step along YouGame | Both | Slippi (remembered). */
+/* Left / right on Unranked: one step along YouGame | Both | Slippi (remembered), round from either end so both
+ * arrows always mean something (player report 11-29: the lone arrow read as a stray line). */
 static void pages_unranked_step(int dir)
 {
-    const int v = pages_unranked_value() + dir;
+    const int v = (pages_unranked_value() + (dir > 0 ? 1 : 2)) % 3;
     static const char* const names[] = { "YouGame Unranked", "Both Unranked", "Slippi Unranked" };
-    if (v < 0 || v > 2) return;
     unranked_val = v;
     pages_unranked_stepped = 1;
     pages_save((u8) (0x46 + v));
@@ -310,11 +310,12 @@ static int pages_ranked_doubles(int option)
 {
     return option == MU_SLP_MODE_RANKED && doubles_ranked && !agent_copy && pages() && !slippi_submenu;
 }
-/* Left / right on Ranked: Ranked | Ranked Doubles (owner 11-23). Every session starts on Ranked. */
+/* Left / right on Ranked: Ranked | Ranked Doubles (owner 11-23), either arrow flips it (a pair of arrows like
+ * Unranked's). Every session starts on Ranked. */
 static void pages_doubles_step(int dir)
 {
-    const int want = dir > 0;   /* right: Ranked Doubles */
-    if (want == doubles_ranked) return;
+    const int want = !doubles_ranked;
+    (void) dir;
     doubles_ranked = want;
     OSReport("online menu: Ranked slider: %s\n", want ? "Ranked Doubles" : "Ranked");
     pages_refresh = 1;
@@ -437,7 +438,7 @@ static void pages_arrows_place(HSD_JObj* j, int v, int last)
         HSD_JObjSetTranslateY(part, PAGES_ARROW_Y + ya + ly - PAGES_ARROW_K * sl);
         HSD_JObjSetTranslateZ(part, PAGES_ARROW_Z);
         HSD_JObjSetScaleX(part, sl); HSD_JObjSetScaleY(part, sl);
-        if (v > 0) HSD_JObjClearFlagsAll(part, JOBJ_HIDDEN); else HSD_JObjSetFlagsAll(part, JOBJ_HIDDEN);
+        HSD_JObjClearFlagsAll(part, JOBJ_HIDDEN);   /* both always: the sliders go round (11-29) */
     }
     part = NULL;
     lb_80011E24(j, &part, 14, -1);                 /* points right */
@@ -446,7 +447,8 @@ static void pages_arrows_place(HSD_JObj* j, int v, int last)
         HSD_JObjSetTranslateY(part, PAGES_ARROW_Y + ya + PAGES_ARROW_K * s);
         HSD_JObjSetTranslateZ(part, PAGES_ARROW_Z);
         HSD_JObjSetScaleX(part, s); HSD_JObjSetScaleY(part, s);
-        if (v < last) HSD_JObjClearFlagsAll(part, JOBJ_HIDDEN); else HSD_JObjSetFlagsAll(part, JOBJ_HIDDEN);
+        HSD_JObjClearFlagsAll(part, JOBJ_HIDDEN);
+        (void) v; (void) last;
     }
 }
 /* data: the menu object running now (its tree is alive). show: the arrows on its Unranked row; any

@@ -1,6 +1,7 @@
 // Wii U-mode adapters: original 37-byte reports and four independent rumble motors.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "gc_adapter.h"
+#include "../runtime/host/gc_adapter_report.h"
 #include <libusb.h>
 #include <array>
 #include <atomic>
@@ -204,8 +205,7 @@ unsigned poll(MuPadStatus out[4]) {
   for (int index = 0; index < 4; ++index) {
     const auto* pad = report.data() + 1 + 9 * index;
     auto& origin = origins[index];
-    if (!(pad[0] & 0x30)) { origin.set = false; continue; }
-    if (!origin.set) origin = {true, pad[3], pad[4], pad[5], pad[6], pad[7], pad[8]};
+    if (!gc_report::calibrate(pad, origin)) continue;
     auto& state = out[index]; state = {}; state.err = 0;
     state.button = ((pad[1] & 0x0f) << 8) | ((pad[1] & 0x10) ? 1 : 0) | ((pad[1] & 0x20) ? 2 : 0) |
                    ((pad[1] & 0x40) ? 4 : 0) | ((pad[1] & 0x80) ? 8 : 0) |

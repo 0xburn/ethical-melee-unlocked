@@ -23,6 +23,7 @@
 #include "walter_egg.h"
 #include "replay_control.h"
 #include "input_bindings.h"
+#include "gc_adapter_report.h"
 #include "keyboard_ui_navigation.h"
 #include "test_env.h"
 #include "sim_work.h"
@@ -995,11 +996,11 @@ bool input_poll_capture(CaptureDevice& device, int& value, int& device_index) {
   uint32_t mask = gcadapter_poll(gc);
   for (int idx = 0; idx < 4; ++idx) {
     if (!(mask & (1u << idx)) || !wanted(CaptureDevice::GCAdapter, idx)) continue;
-    uint16_t newly = gc[idx].button & ~g_capture_gc_baseline[idx].button;
-    // A trigger pressed most of the way counts, not only one clicked all the way in.
-    constexpr int kTriggerPress = 140;
-    if (gc[idx].trig_l >= kTriggerPress && g_capture_gc_baseline[idx].trig_l < kTriggerPress) newly |= PAD_L;
-    if (gc[idx].trig_r >= kTriggerPress && g_capture_gc_baseline[idx].trig_r < kTriggerPress) newly |= PAD_R;
+    auto& baseline = g_capture_gc_baseline[idx];
+    if (baseline.err != 0) { baseline = gc[idx]; continue; }
+    uint16_t newly = gc[idx].button & ~baseline.button;
+    if (gc_report::trigger_moved(gc[idx].trig_l, baseline.trig_l)) newly |= PAD_L;
+    if (gc_report::trigger_moved(gc[idx].trig_r, baseline.trig_r)) newly |= PAD_R;
     if (newly) {
       unsigned short lowest = newly & (~(newly - 1));
       g_capturing.store(false); device = CaptureDevice::GCAdapter; value = lowest; device_index = idx; return true;

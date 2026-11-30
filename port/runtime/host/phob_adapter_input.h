@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "phob.h"
+#include "gc_adapter_report.h"
 #include <algorithm>
 namespace host::phob {
 template<class Origin> HardwareInput adapter_input(const uint8_t* c, const Origin& o) {
@@ -17,8 +18,7 @@ template<class Origin> HardwareInput adapter_input(const uint8_t* c, const Origi
 template<class Origin> bool mirror_input(const uint8_t (&report)[37], int port, Origin& origin, HardwareInput& in) {
   if (port < 0 || port > 3 || report[0] != 0x21) return false;
   const uint8_t* c = report + 1 + port * 9;
-  if (!(c[0] & 0x30)) { origin.set = false; return false; }
-  if (!origin.set) origin = {true, c[3], c[4], c[5], c[6], c[7], c[8]};
+  if (!gc_report::calibrate(c, origin)) return false;
   in = adapter_input(c, origin);
   return true;
 }

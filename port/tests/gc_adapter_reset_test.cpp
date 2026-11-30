@@ -55,8 +55,12 @@ int main() {
   check(g_test_scanner_starts == 1 && g_scanner_run, "standalone lazy startup is still enabled");
   ensure_scanner_started();
   check(g_test_scanner_starts == 1, "standalone scanner starts only once");
-  check(!open_adapter() && g_test_libusb_opens == 1 && g_test_hid_opens == 1,
-        "standalone still tries libusb then HID");
+  check(!open_adapter() && g_test_libusb_opens == 1, "standalone tries libusb");
+#ifdef _WIN32
+  check(g_test_hid_opens == 1, "Windows tries HID after libusb");
+#else
+  check(g_test_hid_opens == 0, "this host uses libusb only");
+#endif
   g_scanner_run = false;
   options.no_gc_adapter = true;
   check(!gcadapter_request_reset(), "automated runs do not open adapters");
@@ -67,6 +71,29 @@ int main() {
   g_running = true;
   g_have_report = true;
   g_report[0] = 0x21;
+  // A status-only packet, followed by a plugged controller at rest, then a light press.
+  PadState samples[4]{};
+  auto* socket = g_report + 1;
+  socket[0] = 0x10;
+  check(gcadapter_poll(samples) == 0, "wait for controller data before calibrating");
+  std::fill(socket + 3, socket + 7, 128);
+  socket[7] = 110; socket[8] = 119;
+  check(gcadapter_poll(samples) == 1 && !samples[0].trig_l && !samples[0].trig_r,
+        "both plugged triggers read zero at rest");
+  socket[8] += 35;
+  check(gcadapter_poll(samples) == 1 && !samples[0].trig_l && samples[0].trig_r == 35 &&
+        gc_report::trigger_moved(samples[0].trig_r, 0) && !samples[0].button,
+        "short R analog press is bindable and reaches gameplay without a click");
+  socket[2] = 0x08; socket[8] = 119;
+  check(gcadapter_poll(samples) == 1 && samples[0].button == PAD_L && !samples[0].trig_r,
+        "digital-only L and releasing R remain independent");
+  check(!gc_report::trigger_moved(103, 100) && gc_report::trigger_moved(130, 100),
+        "capture ignores small fluctuations around its starting position");
+  socket[0] = 0;
+  check(gcadapter_poll(samples) == 0, "disconnect clears the socket origin");
+  socket[0] = 0x10; socket[2] = 0; socket[7] = socket[8] = 30;
+  check(gcadapter_poll(samples) == 1 && !samples[0].trig_l && !samples[0].trig_r,
+        "replacement controller gets its own calibration");
   g_poll_rate_hz = 1000.0;
   for (auto& origin : g_origin) origin.set = true;
   check(gcadapter_request_reset(), "active scanner accepts reset");

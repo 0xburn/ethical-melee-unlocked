@@ -740,15 +740,11 @@ uint32_t gcadapter_poll(PadState out[4]) {
   uint32_t mask = 0;
   for (int port = 0; port < 4; ++port) {
     const uint8_t* c = rep + 1 + port * 9;
-    uint8_t status = c[0] & 0x30;
-    if (!status) { g_origin[port].set = false; continue; }
     Origin& o = g_origin[port];
-    if (!o.set) {
-      o.set = true; o.sx = c[3]; o.sy = c[4]; o.cx = c[5]; o.cy = c[6]; o.tl = c[7]; o.tr = c[8];
-      // The neutral point is taken from this first report; a stick held while the controller
-      // connects shifts every later reading, so record it for input reports.
+    const bool was_set = o.set;
+    if (!gc_report::calibrate(c, o)) continue;
+    if (!was_set)
       log("gc adapter: port %d connected, neutral stick %u,%u c-stick %u,%u triggers %u,%u", port + 1, o.sx, o.sy, o.cx, o.cy, o.tl, o.tr);
-    }
     PadState& p = out[port];
     std::memset(&p, 0, sizeof p);
     p.err = 0;

@@ -816,9 +816,9 @@ void act(int a, int arg) {
     case A_ADD_TYPED: { wchar_t b[40] = {}; if (g_search) GetWindowTextW(g_search, b, 39); std::string user; for (wchar_t c : std::wstring(b)) if (c > 32 && c < 127) user += (char)std::tolower(c);
       if (!user.empty()) launcher::yglobby::friend_action(user, false, [](const std::wstring& say) { if (g_window) PostMessageW(g_window, WM_APP + 3, 0, (LPARAM)new std::wstring(say)); });
       return; }
-    case A_SIGN_IN:   // waiting: the link again; otherwise a new code
-      if (launcher::yglobby::code_sign_in(nullptr) == launcher::yglobby::CodeSignIn::kWaiting) launcher::yglobby::open_code_link();
-      else launcher::yglobby::start_code_sign_in();
+    case A_SIGN_IN:   // the launcher's own sign-in window, as the status line's YouGame does (player report 11-29: the
+                      // card's browser code link said it worked in the browser and the launcher never heard of it)
+      if (g_cb.status_click) g_cb.status_click(1);
       break;
     case A_WATCH_PLAYER: toast(L"Watching in the game needs YouGame's match list and watch tickets. Not out yet."); return;   // no match to open: say so, no browser
     case A_PLAY_LISTED: {

@@ -1457,6 +1457,20 @@ static void script_pads(uint32_t frame, bool update_state, PadState out[4]) {
   }
 }
 
+static bool lossless_test_launch() {
+  static const bool enabled = [] { const char* v = std::getenv("MELEE_LAG_TEST"); return v && *v; }();
+  return enabled;
+}
+
+// The tester plays a fixed sequence in response to the game's rumble on the same socket.
+// A saved port assignment, button remap or keyboard fallback can send that sequence to another hand.
+static void read_lag_test_ports(const PadState gc[4], InputDebugSnapshot& snapshot) {
+  for (int port = 0; port < 4; ++port) {
+    snapshot.feeding[port] = {DeviceKind::GCAdapter, port};
+    snapshot.gc_pad[port] = snapshot.ports[port] = gc[port];
+  }
+}
+
 // Every physical source is read, then each in-game port takes whichever device g_port_sources[port]
 // assigns it (keyboard, an Xbox pad and the GC adapter can drive different ports at once).
 // side_effects: the game's own poll, which may re-point a port at a renamed HID slot and records
@@ -1471,6 +1485,14 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
   for (auto& s : gc) { s = {}; s.err = -1; }
   uint32_t gc_mask = gcadapter_poll(gc);
   debug.gc_mask = gc_mask;
+  if (lossless_test_launch()) {
+    read_lag_test_ports(gc, debug);
+    for (int port = 0; port < 4; ++port) {
+      out[port] = debug.ports[port];
+      if (side_effects) g_port_feeding[port] = debug.feeding[port];
+    }
+    return;
+  }
 
   // Whether the game window has focus: without it, input follows the Background input option.
   const bool focused = g_hwnd && GetForegroundWindow() == g_hwnd;
@@ -1916,8 +1938,7 @@ void input_rumble(int game_port, bool on) {
   // rumble on all four ports, which the adapter itself listens for. Dolphin in that setup sends port
   // N's rumble to adapter socket N, so this does too, whatever feeds the port (no report may have
   // arrived yet a few frames into the launch) and whatever the rumble switch says.
-  static const bool lag_test = [] { const char* v = std::getenv("MELEE_LAG_TEST"); return v && *v; }();
-  if (lag_test) {
+  if (lossless_test_launch()) {
     gcadapter_rumble(game_port, on);
     if (on) log_first_rumble(game_port, "GameCube adapter (lag test)");
     return;
@@ -1982,6 +2003,10 @@ void input_debug_snapshot(InputDebugSnapshot& snapshot) {
   for (auto& s : gc) { s = {}; s.err = -1; }
   uint32_t gc_mask = gcadapter_poll(gc);
   snapshot.gc_mask = gc_mask;
+  if (lossless_test_launch()) {
+    read_lag_test_ports(gc, snapshot);
+    return;
+  }
 
   PadState kb{}; kb.err = 0;
   {

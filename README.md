@@ -2,6 +2,15 @@
 
 This fork of [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) removes the YouGame integration and adds Slippi Ranked back.
 
+## Improvements over Slippi Dolphin
+
+- **Native execution (no PowerPC emulation):** Runs Melee's game logic as native compiled x64 code instead of JIT-emulating a GameCube CPU, reducing per-frame CPU overhead and eliminating JIT stutter.
+- **Lower input and display latency:** Reads GameCube adapters on a dedicated high-priority 1000 Hz polling thread, samples inputs closer to simulation, and presents through a waitable low-latency swap chain (D3D12 on Windows, with optional NVIDIA Reflex).
+- **Prewarmed shaders:** Pre-compiles shader pipelines at startup so matches don't hitch on first-seen effects.
+- **High-refresh presentation:** Keeps Melee's exact 60 Hz simulation while rendering at your monitor's refresh rate (or uncapped) with optional sub-frame animation between 60 Hz ticks.
+- **Fewer online rollbacks (Early inputs):** Sends meaningful controller state changes between frames so opponents predict more accurately while staying 100% compatible with stock Slippi Dolphin and match checksums.
+- **Lower audio latency:** Timer-driven WASAPI audio with tight buffering and immediate audio DMA forwarding.
+
 ## Play
 
 [Download Ethical Melee Unlocked for Windows, Mac, or Linux.](https://github.com/0xburn/ethical-melee-unlocked/releases/latest) You need your own Melee NTSC 1.02 ISO.

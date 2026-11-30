@@ -6358,7 +6358,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   if (have_pad && nav_active && state.practice_pad_armed && phob_native_open()) {
     auto& io = ImGui::GetIO();
     for (ImGuiKey k : {ImGuiKey_GamepadStart, ImGuiKey_GamepadBack, ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceRight,
-                       ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight})
+                       ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight,
+                       ImGuiKey_GamepadL1, ImGuiKey_GamepadR1})
       io.AddKeyEvent(k, false);
   } else if (have_pad && nav_active && state.practice_pad_armed) {
     auto& io = ImGui::GetIO();

@@ -589,6 +589,16 @@ std::string source_exe_dir() {
   return launcher::source_exe_dir(in);
 }
 bool source_available() { return !source_exe_dir().empty(); }
+// The current install's Source Port file that is gone (an antivirus that moved it, an update that could not replace
+// it: 11-29 report "source port isn't installed anymore"), or "" when it is there or an older copy is picked.
+std::string source_missing_file() {
+  if (!g_active_version.empty() || source_available()) return std::string();
+  const std::string d = active_dir();
+  if (!file_exists(d + "\\melee_source.exe")) return "melee_source.exe";
+  if (!file_exists(d + "\\melee_game.dll")) return "melee_game.dll";
+  return std::string();
+}
+void offer_source_repair();
 // melee_port.exe (or its compatibility build) in the game folder, or a source checkout that builds it.
 bool recomp_available() {
   return file_exists(active_dir() + "\\melee_port.exe") || file_exists(active_dir() + "\\melee_port_compat.exe") ||
@@ -1454,11 +1464,11 @@ void paint_play(HDC dc) {
   if (g_iso.empty())
     draw_text(dc, launcher::lang::txw(L"No Melee disc chosen yet: press Browse and pick your Melee NTSC 1.02 ISO. A disc in the Mods folder only loads as a mod."),
               LR(CX, rows.note_y, CW, 32), g_font_small, C_WARN, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
-  // The Source Port's program is here but its game library is not (an antivirus that removed it, or a
-  // partial extract): Play falls back to Static Recomp without saying why (11-29 report: no Ranked row there).
-  else if (g_active_version.empty() && !source_available() && file_exists(active_dir() + "\\melee_source.exe") &&
-           !file_exists(active_dir() + "\\melee_game.dll"))
-    draw_text(dc, launcher::lang::txw(L"melee_game.dll is missing from the game folder, so the Source Port cannot start and Play uses Static Recomp. Extract the download again, and allow the file in your antivirus if it removed it."),
+  // A Source Port file is gone from the current install (an antivirus that removed it, a partial extract or update):
+  // Play falls back to Static Recomp without saying why (11-29 reports: no Ranked row there; "source port isn't
+  // installed anymore"). Which file, and the way back: a click on Source Port repairs it.
+  else if (const std::string gone = source_missing_file(); !gone.empty())
+    draw_text(dc, widen(gone) + launcher::lang::txw(L" is missing from the game folder, so the Source Port cannot start. Click Source Port above to repair it (allow the file in your antivirus if it removed it)."),
               LR(CX, rows.note_y, CW, 32), g_font_small, C_WARN, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
   else
     draw_text(dc, HINT_TEXT, LR(CX, rows.note_y, CW, 32), g_font_small, C_FAINT, DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL);
@@ -2564,6 +2574,20 @@ void browse() {
 }
 
 bool g_update_prompted = false;
+// Repair: the newest release downloaded again over the game folder (the updater's own install, settings, saves and
+// replays kept), which puts a missing Source Port file back. Asked once per click; test runs log it and ask nothing.
+void offer_source_repair() {
+  const std::string gone = source_missing_file();
+  if (gone.empty()) return;
+  log_line("repair: %s is missing from the game folder; repair offered", gone.c_str());
+  if (g_launcher_test) { test_action(("repair offered: " + gone).c_str()); return; }
+  const std::wstring text = widen(gone) + launcher::lang::txw(L" is missing from the game folder, so the Source Port cannot start. An antivirus often moves it away after an update.\n\nRepair downloads Melee Unlocked again and puts every file back. Settings, saves and replays are kept. If your antivirus removed it, allow the file there too, or it may happen again.\n\nRepair now?");
+  if (centered_box(g_main, text.c_str(), L"Repair the Source Port", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+  log_line("repair: downloading this release again");
+  g_install_requested = true;   // refresh_updater installs it the moment the check finds it
+  host::updater::check(MELEE_PORT_VERSION, true);
+  refresh_updater();
+}
 // The update question: Yes / No with "Install updates automatically from now on" under them (a Windows task dialog,
 // in the player's language). True on Yes; *always: the box was ticked.
 bool update_question(const std::wstring& text, bool* always) {
@@ -3204,6 +3228,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         if (g_tab != tab) { select_tab(tab); refresh_updater(); }
         return 0;
       }
+      if (RECT sr = build_seg_rect(0); g_tab == 0 && PtInRect(&sr, p) && !source_missing_file().empty()) { offer_source_repair(); return 0; }
       if (const int seg = build_seg_at(p); seg >= 0) select_build(seg);
       if (RECT cr = vanilla_check_rect(); g_tab == 0 && vanilla_active() && PtInRect(&cr, p)) {
         g_vanilla.own_code = !g_vanilla.own_code;

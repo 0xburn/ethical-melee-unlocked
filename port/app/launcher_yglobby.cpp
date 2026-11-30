@@ -44,6 +44,7 @@
 #include <vector>
 #include <cmath>
 #include <cwchar>
+#include <ctime>
 #include <cstring>
 
 #pragma comment(lib, "msimg32.lib")
@@ -191,6 +192,9 @@ void trace(const char* fmt, int a = 0, int b = 0, int c = 0);
 std::mutex g_mains_mx;
 std::map<std::string, int> g_mains;     // username -> first main
 std::map<std::string, int> g_seen_mains;   // lower-case name or code -> last character in your replays (set_seen_mains)
+std::map<std::string, int> g_playing;      // username -> the character they are playing now (playing:<user>, fresh only)
+std::function<int()> g_playing_probe;      // set_playing_probe
+int g_playing_mine = -1;                   // what this launcher last shared (-1 nothing)
 std::string g_my_username;              // YouGame's username for you ("friend": "you")
 std::atomic<bool> g_mains_busy{false}, g_mains_dirty{true};
 std::atomic<ULONGLONG> g_mains_next{0};
@@ -265,6 +269,29 @@ bool visit_mains_world(bool staging, const std::string& version) {
       // Signed in through the app, the list's own row may carry no username: the account's code is the same key,
       // so your last character still reaches everyone's list (it was never written then).
       if (me.empty()) me = lower(launcher::yougame::account().code);
+      // Playing now: playing:<user> = [character, unix seconds], fresh for 15 minutes (a match is shorter).
+      std::map<std::string, int> playing;
+      const long long unix_now = (long long)std::time(nullptr);
+      if (st.is_object()) for (auto e = st.begin(); e != st.end(); ++e) {
+        if (e.key().rfind("playing:", 0) != 0 || !e.value().is_array() || e.value().size() < 2) continue;
+        if (!e.value()[0].is_number_integer() || !e.value()[1].is_number_integer()) continue;
+        const int ch = e.value()[0].get<int>(); const long long at = e.value()[1].get<long long>();
+        if (ch >= 0 && ch < 26 && unix_now - at < 15 * 60 && at - unix_now < 60) playing[lower(e.key().substr(8))] = ch;
+      }
+      if (!me.empty()) {
+        const int now_ch = g_playing_mine;
+        const std::string key = "playing:" + me;
+        const json want = now_ch >= 0 ? json::array({now_ch, unix_now}) : json::array();
+        const json have = st.is_object() && st.count(key) ? st[key] : json();
+        if (have != want && !(now_ch < 0 && (have.is_null() || (have.is_array() && have.empty())))) {
+          const std::string out = json{{"t", "set"}, {"d", {{key, want}}}, {"id", 2}}.dump();
+          if (WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, (PVOID)out.data(), (DWORD)out.size()) == NO_ERROR)
+            for (int i = 0; i < 20 && receive(msg); ++i) { const json m = json::parse(msg, nullptr, false); if (m.is_object() && m.value("t", std::string()) == "ack") break; }
+          trace("playing: shared %d", now_ch);
+        }
+        if (now_ch >= 0) playing[me] = now_ch; else playing.erase(me);
+      }
+      { std::lock_guard<std::mutex> lock(g_mains_mx); g_playing = std::move(playing); }
       const std::vector<int> mine = my_mains();
       if (!me.empty() && !mine.empty()) {
         const std::string key = "main:" + me;
@@ -290,6 +317,14 @@ void publish_view();
 // From the worker, every round: a visit when due (first open, every 5 minutes, or your mains changed), never blocking it.
 void maybe_visit_mains(bool staging, const std::string& version) {
   const ULONGLONG now = GetTickCount64();
+  if (g_playing_probe) {
+    static ULONGLONG asked = 0;
+    if (now - asked > 10000) {
+      asked = now;
+      const int ch = g_playing_probe();
+      if (ch != g_playing_mine) { g_playing_mine = ch; g_mains_dirty = true; trace("playing: now %d", ch); }
+    }
+  }
   if (g_mains_busy || (!g_mains_dirty && now < g_mains_next)) return;
   if (!launcher::yougame::app::running(staging) && !launcher::yougame::account().signed_in) return;
   g_mains_busy = true; g_mains_dirty = false;
@@ -739,6 +774,10 @@ Data data_raw() {
   std::lock_guard<std::mutex> lock(g_mains_mx);
   auto low = [](const std::wstring& w) { std::string u; for (wchar_t c : w) u += (char)std::tolower((int)(c < 128 ? c : '?')); return u; };
   for (auto& p : d.players) {
+    if (p.in_match) {   // in a match: the character they are playing now, when their launcher shares it
+      auto now_it = g_playing.find(low(p.code));
+      if (now_it != g_playing.end()) { p.main = now_it->second; continue; }
+    }
     if (p.main >= 0) continue;
     auto it = g_mains.find(low(p.code));   // their pick or last character, from their own launcher
     if (it != g_mains.end()) { p.main = it->second; continue; }
@@ -1696,6 +1735,7 @@ void set_preview(bool on) { g_preview = on; if (g_window) InvalidateRect(g_windo
 bool preview() { return g_preview; }
 void set_elo(bool on) { g_elo = on; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 void set_seen_mains(std::map<std::string, int> seen) { std::lock_guard<std::mutex> lock(g_mains_mx); g_seen_mains = std::move(seen); }
+void set_playing_probe(std::function<int()> probe) { g_playing_probe = std::move(probe); }
 void set_my_main(int character, bool picked) {
   if (picked) { launcher::lobby::save_mains(character >= 0 && character < 26 ? std::vector<int>{character} : std::vector<int>{}); g_mains_dirty = true; }
   else { const int was = g_my_main; g_my_main = character >= 0 && character < 26 ? character : -1; if (was != g_my_main) g_mains_dirty = true; }

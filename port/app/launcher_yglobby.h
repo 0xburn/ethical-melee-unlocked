@@ -74,6 +74,9 @@ void fit();   // the launcher window changed size
 void refresh();
 bool me_pending();   // the YouGame app runs and its answer for you has not come yet   // a lobby setting changed outside the page (the skin): the launcher saves it
 void set_seen_mains(std::map<std::string, int> seen);   // other players' last characters in your replays (lower-case name or code)
+// What you are playing right now (a character 0-25, -1 none), asked by the worker at most every few seconds: shared
+// as playing:<username> in the player-mains world, so everyone's list shows it beside you while you are in a match.
+void set_playing_probe(std::function<int()> probe);
 void set_my_main(int character, bool picked = false);   // main=N in launcher.ini when picked (-1: none); else a guess from your replays
 bool main_picked();
 int my_main();

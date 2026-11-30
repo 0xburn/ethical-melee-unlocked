@@ -659,6 +659,44 @@ std::string unsaved_replay_dir() {
 // The folder replays are saved in: the player's choice (Replays page, "Replay folder"), else Replays
 // next to the launcher.
 std::string replay_folder() { return g_replay_folder.empty() ? g_dir + "\\Replays" : g_replay_folder; }
+// What you are playing right now (owner 11-29: the character they are playing now, not only their last one): a
+// match being recorded is a .slp written in the last 20 s, in the replay folder (or a month folder in it) or the
+// unsaved one. Your port is the one with your Slippi or YouGame code; an offline match without codes, port 1.
+// -1 when nothing is being played. Asked by the YouGame list's worker every 10 s.
+int playing_now_character() {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const auto now = fs::file_time_type::clock::now();
+  fs::path best; fs::file_time_type best_t{};
+  auto look = [&](const fs::path& dir, int depth, auto& self) -> void {
+    for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+      std::error_code e2;
+      if (it->is_directory(e2)) {   // a folder's time moves when a file is made in it: only recent ones are looked in
+        if (depth < 1 && now - it->last_write_time(e2) < std::chrono::minutes(30)) self(it->path(), depth + 1, self);
+        continue;
+      }
+      if (it->path().extension() != L".slp") continue;
+      const auto t = fs::last_write_time(it->path(), e2);   // the file's own time (a listing's lags while it grows)
+      if (!e2 && now - t < std::chrono::seconds(20) && t > best_t) { best = it->path(); best_t = t; }
+    }
+  };
+  look(fs::path(widen(replay_folder())), 0, look);
+  look(fs::path(widen(unsaved_replay_dir())), 0, look);
+  if (best.empty()) return -1;
+  const auto info = launcher::replay::inspect(best);
+  if (!info.valid) return -1;
+  auto upper = [](std::string s) { for (char& c : s) c = (char)std::toupper((unsigned char)c); return s; };
+  std::string slippi_code;
+  if (const size_t a = g_slippi_line.rfind('('), b = g_slippi_line.rfind(')'); a != std::string::npos && b != std::string::npos && b > a)
+    slippi_code = upper(g_slippi_line.substr(a + 1, b - a - 1));
+  const std::string yg_code = upper(launcher::yougame::account().code);
+  for (const auto& pl : info.players)
+    if (!pl.code.empty() && (upper(pl.code) == slippi_code || upper(pl.code) == yg_code))
+      return pl.character >= 0 && pl.character <= 25 ? pl.character : -1;
+  for (const auto& pl : info.players)
+    if (pl.port == 1 && pl.code.empty()) return pl.character >= 0 && pl.character <= 25 ? pl.character : -1;
+  return -1;
+}
 // Your main for the lobby card, until you pick one: in your newest 300 replays, the player in the most of them (you)
 // and the character they played most. Needs 5 games under one name or code.
 // Also every other player's last character in those replays, by name and by code: the player list shows it for
@@ -3717,6 +3755,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
       [hwnd] { PostMessageW(hwnd, WM_APP+57, 0, 0); },
       std::string(MELEE_PORT_VERSION), g_dir});
   launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
+  launcher::yglobby::set_playing_probe(playing_now_character);   // "playing now" beside you in everyone's list
   launcher::egg::init(hwnd);   // the character select's easter egg, over the launcher
   launcher::melee_assets::set_disc(g_iso);   // Melee's hand, frames and font, read from the player's own disc
   if (g_launcher_test && std::getenv("MELEE_LAUNCHER_TEST_ASSETS")) launcher::melee_assets::dump(g_dir);

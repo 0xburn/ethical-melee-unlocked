@@ -6302,6 +6302,17 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     for (int i = 0; i < 4; ++i) if (pads[i].err == 0) { nav_port = i; break; }
   const host::PadState& pad = pads[nav_port];
   const bool have_pad = pad.err == 0;
+  // Tests (MELEE_TEST_REPLAY_PADS): which controller the replay controls follow and what each port holds.
+  if (replay_control::active() && host::test_env::getenv("MELEE_TEST_REPLAY_PADS")) {
+    static uint64_t last = ~0ull;
+    const uint64_t now_held = (uint64_t)pads[0].button | (uint64_t)pads[1].button << 16 | (uint64_t)pads[2].button << 32 | (uint64_t)pads[3].button << 48;
+    if (now_held != last) {
+      last = now_held;
+      host::log("replay pads test: followed %d, read %d, takeover %d; held %04X %04X %04X %04X (err %d %d %d %d)", followed, nav_port,
+                replay_control::takeover_port(), pads[0].button, pads[1].button, pads[2].button, pads[3].button,
+                pads[0].err, pads[1].err, pads[2].err, pads[3].err);
+    }
+  }
   state.settings_stick_x = have_pad ? pad.stick_x : 0;
   state.settings_stick_y = have_pad ? pad.stick_y : 0;
   if (nav_active && (!state.practice_nav_active || practice.generation != state.practice_generation)) {

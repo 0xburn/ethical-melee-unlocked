@@ -2670,8 +2670,8 @@ struct UiSnapshot {
         if (mu_plugin::media_loaded() && in_match && !replay_control::active() && pads[i].err == 0 &&
             !(raw_buttons & (0x1000u | 0x0010u))) {
           const uint16_t pressed = (uint16_t)(raw_buttons & ~was);
-          if (pressed & 0x0001u) g_media_pad_key.store(VK_MEDIA_PREV_TRACK, std::memory_order_release);
-          else if (pressed & 0x0002u) g_media_pad_key.store(VK_MEDIA_NEXT_TRACK, std::memory_order_release);
+          if (pressed & 0x0001u) g_media_pad_key.store(VK_MEDIA_PREV_TRACK | MU_MEDIA_KEY_PAD, std::memory_order_release);
+          else if (pressed & 0x0002u) g_media_pad_key.store(VK_MEDIA_NEXT_TRACK | MU_MEDIA_KEY_PAD, std::memory_order_release);
         }
       }
       const bool start_taken = g_ui_settings_chord_held[i] || g_ui_practice_chord_held[i] || g_ui_media_chord_held[i] ||
@@ -2958,6 +2958,9 @@ void input_read_console_devices(PadState out[4]) {
     if (debug.feeding[i].kind == DeviceKind::Keyboard) { out[i] = {}; out[i].err = -1; }
   for (int i = 0; i < 4; ++i)
     ui.keyboard_ports[i] = out[i].err == 0 && debug.feeding[i].kind == DeviceKind::Keyboard;
+  // Test runs (--script): the script drives this read too, as it does input_poll's, so a replay's controls and a
+  // session's menus can be checked hidden (they read only this path; scripted presses never reached them before).
+  if (input_script_active()) script_pads(retrace_count(), false, out);
   { std::lock_guard<std::mutex> lock(g_last_pads_mutex); for (int i = 0; i < 4; ++i) g_last_pads[i] = out[i]; }
 }
 

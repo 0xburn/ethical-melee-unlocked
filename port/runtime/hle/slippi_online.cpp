@@ -318,15 +318,12 @@ void triples_setup_ports(std::vector<uint8_t>& block, size_t players, bool teams
   }
 }
 
-// A six-seat Friends room's match with 5 or 6 ports (people first, CPUs after: 4 people and 2 CPUs too).
-// Set with the match state from the room's frozen setup (prepare_online_match_state).
-static bool g_lobby_six = false;
 // A code match's team by port (its plan as played: Teams' colours included), -1 outside a team game. For the Arena's
 // report of a match of five or six, which is not recorded (slippi_arena plan_winners).
 static int g_match_teams6[6] = {-1, -1, -1, -1, -1, -1};
 // Triples: a match of 5 or 6 players. Its game gets the reply's Triples block and the match state's
 // Triples byte, and its setup hash covers six ports; any smaller match is exactly as before.
-bool triples_match() { return bounded_remote_port_count() > SLIPPI_REMOTE_MAX || g_lobby_six; }
+bool triples_match() { return bounded_remote_port_count() > SLIPPI_REMOTE_MAX; }
 int setup_hash_ports() { return triples_match() ? PLAYER_COUNT_MAX : SLIPPI_PLAYER_MAX; }
 
 bool is_disconnected() { return !g_netplay || g_netplay->GetSlippiConnectStatus() != NetplayClient::ConnectStatus::CONNECTED; }
@@ -1702,6 +1699,7 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
       block[0x6F + i * 0x24] = shipped[0x6F + i * 0x24];
     }
     block[1] = (uint8_t)((block[1] & ~0x01) | (shipped[1] & 0x01));
+    std::fill(std::begin(g_match_teams6), std::end(g_match_teams6), -1);
     for (auto* s : ordered) {
       if (!s->is_character_selected) continue;
       uint8_t team = teams ? s->team_id : 0;
@@ -1723,6 +1721,7 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
       }
       block[0x67 + s->player_idx * 0x24] = 0;
       block[0x69 + s->player_idx * 0x24] = team;
+      g_match_teams6[s->player_idx] = teams ? team : -1;
     }
     // P3/P4's slot types, then the costume indices over this match's human ports (mu_setup_hash.h).
     mu_setup_ports(block.data(), block.size(), uint8_t(ordered.size() - 1), teams ? 1 : 0);
@@ -1877,7 +1876,8 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
     q.push_back((uint8_t)((uint16_t)info.ranked_regional_placement >> 8)); q.push_back((uint8_t)info.ranked_regional_placement);
     append_u32(q, mmr);
   }
-  for (int i = 0; i < 4; ++i) q.push_back((uint8_t)(identities[i].is_bot));
+  for (const auto& player : identities) q.push_back((uint8_t)player.is_bot);
+  if (triples_match()) q.push_back((uint8_t)PLAYER_COUNT_MAX);
 }
 
 std::string g_rank_account;

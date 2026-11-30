@@ -93,8 +93,7 @@ static inline unsigned mu_squad_colors(unsigned kind)
     };
     return kind < 26 ? colors[kind] : 0;
 }
-/* A colour that fighter has, else its last: the Friends lobby's costume clamp (mu_friends4_css.inc
- * the native character select) over Squad Strike's per-fighter colour counts.
+/* Clamp a Squad Strike fighter to an available costume.
  * Character select runs every door colour through it before it becomes a pick, so a costume past
  * the fighter's own (an m-ex 7th) plays as its last colour and the lineup stays valid on the wire. */
 static inline unsigned char mu_squad_color(unsigned kind, unsigned color)

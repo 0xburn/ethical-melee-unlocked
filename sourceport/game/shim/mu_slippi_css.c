@@ -93,8 +93,6 @@ static const GXColor spinner_wait_color = { 0x3C, 0xBC, 0xFF, 0xFF };
 static const char spinner_str[2][3] = { { (char) 0x81, 0x7B, 0 }, { (char) 0x81, 0x7E, 0 } };
 static const char spinner_done_str[3] = { (char) 0x81, 0x7C, 0 };
 
-/* The Friends lobby's 4-door select runs in the same online major but is Melee's VS select
- * (mu_friends4_css.inc), never this 1-door one. */
 int mu_slippi_css_online(void)
 {
     return mu_slippi_menus_enabled() && mu_slippi_on_online_css();

@@ -1720,8 +1720,13 @@ int build_verdict(uint8_t remote_count, std::string* why) {
       const int verdict = native_yougame_online_build_verdict(g_local_build.mod_view, g_local_build.fingerprint,
           rb.received, rb.mod_view, rb.fingerprint, since != 0 && now - since >= kBuildWaitMs);
       if (verdict < 0) {
-        *why = rb.received ? "YouGame Ranked/Unranked requires the same build: both vanilla or the same verified mod"
-                           : "Could not verify your opponent's build. YouGame Ranked/Unranked requires matching verified builds";
+        // Whose side differs, and what to do (11-29 report: "none of them are toggled on", the old line named neither).
+        host::log("yougame: build mismatch: mine %s %.24s, theirs %s %.24s", g_local_build.mod_view ? "mod" : "vanilla",
+                  g_local_build.fingerprint.c_str(), rb.mod_view ? "mod" : "vanilla", rb.fingerprint.c_str());
+        *why = !rb.received ? "Could not verify your opponent's build. Search again to find another player."
+             : g_local_build.mod_view && !rb.mod_view ? "Your game has a mod on, your opponent's is vanilla. Turn mods off in the launcher's Mods page, then search again."
+             : !g_local_build.mod_view && rb.mod_view ? "Your opponent's game has a mod on and yours is vanilla. Search again to find another player."
+             : "You and your opponent have different mods on. Search again, or both turn the same mod on.";
         return -1;
       }
       if (verdict == 0) waiting = true;

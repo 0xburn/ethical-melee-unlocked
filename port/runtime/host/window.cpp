@@ -132,6 +132,11 @@ bool g_ui_practice_chord_held[4]{};
 // A plugin's panel (mu_plugin.h, SHFFL): F3 or Start + D-pad Right + Z, only while the plugin is loaded.
 std::atomic<bool> g_media_toggle{false};
 bool g_ui_media_chord_held[4]{};
+// SHFFL tracks on the controller (owner 11-29: "I just want it to be dpad left and right"): D-pad Left / Right in a
+// match skip back / ahead. Matches only (VS 02/02, online 08/02): menus, Training and replays use the D-pad themselves,
+// and Melee's matches ignore Left and Right. Not with Start or Z held (Start + D-pad Right + Z opens the panel).
+std::atomic<unsigned> g_media_pad_key{0};
+uint16_t g_media_pad_prev[4]{};
 constexpr uint16_t kMediaChord = 0x1000u | 0x0002u | 0x0010u;   // Start + D-pad Right + Z
 #ifdef _WIN32
 void raw_input(HRAWINPUT raw);
@@ -1211,6 +1216,7 @@ bool window_take_legacy_settings_toggle() { return g_legacy_settings_toggle.exch
 int window_take_settings_controller_port() { return g_settings_controller_port.exchange(-1); }
 bool window_take_practice_toggle() { return g_practice_toggle.exchange(false); }
 bool window_take_media_toggle() { return g_media_toggle.exchange(false); }
+unsigned window_take_media_key() { return g_media_pad_key.exchange(0); }
 bool window_take_escape() { return g_escape_press.exchange(false); }
 const char* window_menu_key() { return yougame::stdio_bridge() ? yougame::parity::kMenuHint : "Esc"; }
 
@@ -2657,6 +2663,17 @@ struct UiSnapshot {
       if (mu_plugin::media_loaded() && settings_shortcut::practice_chord().load(std::memory_order_relaxed) != kMediaChord &&
           settings_shortcut::poll_chord(pads[i].err == 0, pads[i].button, g_ui_media_chord_held[i], kMediaChord))
         g_media_toggle.store(true, std::memory_order_release);      // same as F3
+      {
+        const uint16_t was = g_media_pad_prev[i];
+        g_media_pad_prev[i] = pads[i].err == 0 ? raw_buttons : 0;
+        const bool in_match = (scene_major == 0x02 || scene_major == 0x08) && scene_minor == 0x02;
+        if (mu_plugin::media_loaded() && in_match && !replay_control::active() && pads[i].err == 0 &&
+            !(raw_buttons & (0x1000u | 0x0010u))) {
+          const uint16_t pressed = (uint16_t)(raw_buttons & ~was);
+          if (pressed & 0x0001u) g_media_pad_key.store(VK_MEDIA_PREV_TRACK, std::memory_order_release);
+          else if (pressed & 0x0002u) g_media_pad_key.store(VK_MEDIA_NEXT_TRACK, std::memory_order_release);
+        }
+      }
       const bool start_taken = g_ui_settings_chord_held[i] || g_ui_practice_chord_held[i] || g_ui_media_chord_held[i] ||
                                ((raw_buttons & 0x1000) && !(menu_buttons & 0x1000));
       settings_shortcut::hold_lone_start(training && pads[i].err == 0, start_taken, raw_buttons,

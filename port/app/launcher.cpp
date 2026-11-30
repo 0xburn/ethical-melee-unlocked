@@ -2695,6 +2695,13 @@ void choose_version() {
     return;
   }
   HMENU menu = CreatePopupMenu();
+  // An older copy is in use (owner 11-29: "show them they are starting on Static Recomp and easily give them the option
+  // to go back to Source Port"): the way back first.
+  if (!g_active_version.empty()) {
+    AppendMenuW(menu, MF_STRING, 1902, launcher::lang::txw(source_available() ? L"Back to the current install (Source Port)"
+                                                                          : L"Back to the current install").c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  }
   AppendMenuW(menu, MF_STRING | (g_auto_update ? MF_CHECKED : 0), 1901, launcher::lang::txw(L"Install updates automatically").c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING | (g_active_version.empty() ? MF_CHECKED : 0), 1900, launcher::lang::txw(L"Current install").c_str());
@@ -2730,6 +2737,11 @@ void choose_version() {
   DestroyMenu(menu);
   SetTimer(g_main, ID_TIMER_STANDBY, 800, nullptr);
   if (picked == 1901) { g_auto_update = !g_auto_update; save_ini(); g_update_prompted = false; return; }
+  if (picked == 1902) {   // back to the current install, on the Source Port when it is there
+    g_active_version.clear();
+    if (source_available()) g_engine = ENGINE_SOURCE;
+    save_ini(); InvalidateRect(g_main, nullptr, FALSE); launcher::skin::repaint(); return;
+  }
   if (picked == 1900) { g_active_version.clear(); save_ini(); InvalidateRect(g_main, nullptr, FALSE); launcher::skin::repaint(); return; }
   if (picked >= 3000 && picked - 3000 < installed.size()) {
     g_active_version = installed[picked - 3000]; save_ini(); InvalidateRect(g_main, nullptr, FALSE); launcher::skin::repaint(); return;
@@ -3708,7 +3720,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
                                 // seemed to do nothing, the line kept this launcher's version).
                                 // The folder's "-legacy" read as a fault (11-29 report): the number and "older copy" instead.
                                 s.version = g_active_version.empty() ? widen(MELEE_PORT_VERSION)
-                                    : widen(g_active_version.substr(0, g_active_version.find('-'))) + L" " + launcher::lang::txw(L"(older copy)");
+                                    : widen(g_active_version.substr(0, g_active_version.find('-'))) + L" " + launcher::lang::txw(g_active_version.find("-legacy") != std::string::npos ? L"Static Recomp (older copy)" : L"(older copy)");
                                 s.extension = launcher::yougame::extension();
                                 if (host::updater::state() == host::updater::State::UpdateAvailable) s.update = launcher::lang::txw(L"Update to") + L" " + widen(host::updater::latest_version());
                                 else if (host::updater::state() == host::updater::State::Checking) s.update = launcher::lang::txw(L"Checking for updates...");

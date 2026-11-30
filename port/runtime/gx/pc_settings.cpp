@@ -6838,6 +6838,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   // On a settings page Esc goes back to the category screen (upstream 0.9.210).
   // While rebinding, Escape cancels the capture without also changing the panel.
   if (signin_up && !state.open && !state.menu_open && host::window_take_escape()) signin_overlay::back();   // Esc: Back
+  // D-pad Left / Right in a match: the plugin's previous / next track (host::window_take_media_key).
+  if (media_plugin) { if (const unsigned key = host::window_take_media_key()) media_plugin->media_key(key); }
   // F3 / Start + D-pad Right + Z (only with the plugin): its panel, not over Settings or the launcher's settings window.
   if (media_plugin && host::window_take_media_toggle() && !state.open && !state.menu_open && !state.fill_window && !signin_up) {
     if (state.practice_open) state.practice_open = false;

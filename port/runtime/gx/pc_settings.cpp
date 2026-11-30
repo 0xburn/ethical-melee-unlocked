@@ -102,6 +102,7 @@ static constexpr bool kShowFasterSoundEffects = true;
 #include "mod_profile.h"
 #include "mod_scan.h"
 #include "lab_view.h"
+#include "voice.h"   // proximity voice chat (Audio page)
 #include "training_overlay.h"
 #include "net_overlay.h"
 #include "coming_soon_overlay.h"
@@ -2502,7 +2503,10 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "audio_device") options.audio_device = value;
       else if (key == "audio_buffer_ms") options.audio_buffer_ms = std::clamp(std::stoi(value), 5, 120);
       else if (key == "audio_early_keyon") gx::RenderOptions::live_audio_early_keyon() = kShowFasterSoundEffects && value == "1";
-      else if (key == "mute_voices") gx::RenderOptions::live_mute_voices() = value == "1";
+      else if (key == "mute_voices" || key.compare(0, 6, "voice_") == 0) {   // one branch: the chain is at MSVC's nesting limit
+        if (key == "mute_voices") gx::RenderOptions::live_mute_voices() = value == "1";
+        else host::voice::load_setting(key, value);
+      }
       else if (key == "quickchat") slippi::online::config().chat = std::clamp(std::atoi(value.c_str()), 0, 2);
       else if (key == "directpause" || key == "portcolour1" || key == "portcolour2") {
         if (key == "directpause") slippi::online::config().direct_pause = value != "0";
@@ -3144,6 +3148,7 @@ static void draw_settings_icon(int index, ImVec2 p, ImU32 color) {
 
 #include "ui_sources/gd_melee/text.inl"
 #include "pc_settings_visuals.inl"
+#include "pc_settings_voice.inl"
 
 // A change that applies at the next start (a mod look, an audio driver, a graphics backend): a button
 // that saves the settings and restarts the game, instead of the player closing and reopening it. The
@@ -5337,7 +5342,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nwindow " << (options.window_pinned ? std::to_string(options.window_w) + "x" + std::to_string(options.window_h) : std::string("follow"))
        << "\nvolume " << g_volume << "\nperformance " << options.performance_overlay
        << "\naudio_early_keyon " << (gx::RenderOptions::live_audio_early_keyon() ? 1 : 0)
-       << "\nmute_voices " << (gx::RenderOptions::live_mute_voices() ? 1 : 0)
+       << "\nmute_voices " << (gx::RenderOptions::live_mute_voices() ? 1 : 0) << host::voice::saved_settings()
        << "\naudio_mode " << options.audio_mode << "\naudio_buffer_ms " << options.audio_buffer_ms << "\naudio_device " << options.audio_device
        << "\naudio_asio_driver " << options.audio_asio_driver << "\naudio_asio_buffer " << options.audio_asio_buffer
        << "\nshowfps " << (g_display_keys.yougame ? g_display_keys.show_fps : options.show_fps)
@@ -9520,6 +9525,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       ImGui::TextDisabled("Output gaps this session: %llu (%llu ms)",
                           (unsigned long long)gaps, (unsigned long long)held_ms);
     }
+    if (settings_voice_chat()) changed = true;
         ImGui::PopItemWidth();
         if (settings_toggle("Menu sounds", &options.settings_menu_sounds)) {
           changed = true;
@@ -13160,6 +13166,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     if (!clean_replay) {
       draw_lcancel_overlays();
       draw_discord_invite_overlay();
+      draw_voice_overlay();
+      { static unsigned voice_mute_seen = 0; if (host::voice::mute_changed_since(&voice_mute_seen)) state.dirty = true; }   // F5 flipped it: save
       if (options.skin_online_notice) draw_skin_online_notice();
     }
     // The plain readouts: frame rate and, while online, the ping. Small, top left, no window

@@ -2667,11 +2667,23 @@ struct UiSnapshot {
         const uint16_t was = g_media_pad_prev[i];
         g_media_pad_prev[i] = pads[i].err == 0 ? raw_buttons : 0;
         const bool in_match = (scene_major == 0x02 || scene_major == 0x08) && scene_minor == 0x02;
-        if (mu_plugin::media_loaded() && in_match && !replay_control::active() && pads[i].err == 0 &&
-            !(raw_buttons & (0x1000u | 0x0010u))) {
+        static const bool pad_source = (mu_plugin::set_pad_source([](int port) -> uint32_t { return g_media_pad_prev[port]; }), true);
+        (void)pad_source;
+        if (mu_plugin::media_loaded() && in_match && !replay_control::active() && pads[i].err == 0) {
           const uint16_t pressed = (uint16_t)(raw_buttons & ~was);
-          if (pressed & 0x0001u) g_media_pad_key.store(VK_MEDIA_PREV_TRACK | MU_MEDIA_KEY_PAD, std::memory_order_release);
-          else if (pressed & 0x0002u) g_media_pad_key.store(VK_MEDIA_NEXT_TRACK | MU_MEDIA_KEY_PAD, std::memory_order_release);
+          // Each track button: one button or a combo SHFFL picked (owner 11-29: "rebindable ... any hotkey and combo"),
+          // all of it held with its last button pressed now. Start and Z held but not part of it keep it off (the
+          // game's own Start + D-pad + Z shortcuts).
+          // The longest combo held wins (a combo that contains another binding's button beats that binding).
+          static const unsigned kVk[MU_PAD_ACTIONS] = {VK_MEDIA_PREV_TRACK, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_VOLUME_UP, VK_VOLUME_DOWN};
+          int best = -1, best_n = 0;
+          for (int k = 0; k < MU_PAD_ACTIONS; ++k) {
+            const uint16_t want = (uint16_t)mu_plugin::pad_action(k);
+            if (!want || (raw_buttons & want) != want || !(pressed & want) || (raw_buttons & (0x1000u | 0x0010u) & ~want)) continue;
+            int n = 0; for (uint16_t b = want; b; b &= (uint16_t)(b - 1)) ++n;
+            if (n > best_n) { best = k; best_n = n; }
+          }
+          if (best >= 0) g_media_pad_key.store(kVk[best] | MU_MEDIA_KEY_PAD, std::memory_order_release);
         }
       }
       const bool start_taken = g_ui_settings_chord_held[i] || g_ui_practice_chord_held[i] || g_ui_media_chord_held[i] ||

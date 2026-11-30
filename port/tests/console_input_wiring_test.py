@@ -78,6 +78,14 @@ std::atomic<bool> g_ui_capture{false},g_settings_toggle{false},g_practice_toggle
 namespace mu_plugin { bool media_loaded() { return false; } }
 std::atomic<bool> g_media_toggle{false}; bool g_ui_media_chord_held[4]{};
 constexpr uint16_t kMediaChord = 0x1000u | 0x0002u | 0x0010u;
+// D-pad tracks in a match (never: the plugin is not loaded here) and the input script (none in this fixture).
+uint16_t g_media_pad_prev[4]{}; std::atomic<unsigned> g_media_pad_key{0};
+constexpr unsigned VK_MEDIA_NEXT_TRACK = 0xB0, VK_MEDIA_PREV_TRACK = 0xB1, MU_MEDIA_KEY_PAD = 0x10000u;
+namespace replay_control { bool active() { return false; } }
+#ifndef YOUGAME_AGENT_TEST_HOOK
+bool input_script_active() { return false; }
+#endif
+void script_pads(uint32_t, bool, PadState*, int = 0, int = 4) {}
 std::atomic<int> g_settings_controller_port{-1};
 std::atomic<uint8_t> g_keyboard_port_mask{0};
 void* g_hwnd=(void*)1; bool window_focused(void*) { return true; } bool g_background_input=true;

@@ -11,6 +11,22 @@ This fork of [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) remove
 - **Fewer online rollbacks (Early inputs):** Sends meaningful controller state changes between frames so opponents predict more accurately while staying 100% compatible with stock Slippi Dolphin and match checksums.
 - **Lower audio latency:** Timer-driven WASAPI audio with tight buffering and immediate audio DMA forwarding.
 
+## Recommended Settings (Closest to CRT)
+
+Open **PC Settings** in-game with **F1** (or **Start + D-pad Down + Z**):
+
+- **Video**
+  - **VSync (prevents tearing):** **Off** for the lowest display latency.
+  - **Frame rate:** **Monitor** or **Uncapped** on high-refresh displays (120 Hz / 144 Hz / 165 Hz / 240 Hz+) so each 60 Hz game tick presents on the very next refresh.
+  - **Sub-frame animation:** **Off (60 Hz poses only)** for exact vanilla CRT frame timing, or **Predict ahead** for smoother high-refresh motion with zero added delay. Avoid **Interpolate**, which adds up to 1 frame (~16.7 ms) of visual delay.
+  - **Frame generation:** **Off** (adds input latency).
+  - **NVIDIA Reflex Low Latency:** **On** or **On + Boost** (NVIDIA GPUs on D3D12).
+- **Audio**
+  - **Audio mode:** **WASAPI Exclusive** (or **ASIO** if available) for lowest audio latency; use **Auto** if you need Discord/browser audio alongside the game.
+- **Online / Game**
+  - **Early inputs:** **On** (fewer online rollbacks; 100% compatible with stock Slippi Dolphin).
+  - **Offline input delay:** **Off** for minimum offline latency (or **2 frames** if you want offline practice to match online timing).
+
 ## Play
 
 [Download Ethical Melee Unlocked for Windows, Mac, or Linux.](https://github.com/0xburn/ethical-melee-unlocked/releases/latest) You need your own Melee NTSC 1.02 ISO.

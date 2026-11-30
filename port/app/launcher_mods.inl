@@ -1283,7 +1283,7 @@ void paint_page(HDC dc) {
     std::string line; COLORREF line_color = C_DIM;
     if (is_plugin(row)) {
       if (status.count(m.id)) { line = tx(status[m.id]); line_color = C_TEXT; }
-      else if (row.found) line = tx(f.enabled ? "In the game: F3, or Esc > SHFFL." : "Off: the game starts without it.");
+      else if (row.found) line = tx(f.enabled ? (m.id == "perfect-pivot" ? "In the game: Settings > Chat > Translate chat." : "In the game: F3, or Esc > SHFFL.") : "Off: the game starts without it.");
     } else if (builtin) {
       line = g_engine == ENGINE_SOURCE ? tx("The same switch as Settings, Controls. Online every player must agree; never Ranked or Slippi.")
                                        : tx("Plays on the Source Port.");

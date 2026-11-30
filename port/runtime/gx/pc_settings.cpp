@@ -11123,6 +11123,12 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           chat_changed |= settings_combo("Chat background", &cs.feed_bg, backs, 2);
           if (ImGui::IsItemHovered()) ImGui::SetTooltip("In a match: Panel puts a soft dark panel behind the chat lines so they read on any stage.\nNone: the lines alone, over the stage.");
         }
+        if (chat::translator_available()) {   // Perfect Pivot is in Mods/Plugins
+          static const char* const langs[] = {"Off", "English", "Spanish"};
+          ImGui::SetNextItemWidth(220.0f);
+          chat_changed |= settings_combo("Translate chat (Perfect Pivot)", &cs.translate, langs, 3);
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("Other players' Spanish or English lines show in the language picked here.\nTranslated offline on this PC by Perfect Pivot (Firefox's translation engine): nothing is sent anywhere.");
+        }
         ImGui::SetNextItemWidth(220.0f);
         chat_changed |= settings_toggle("Show chat on the select", &cs.css_show);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: nothing of chat shows on the online select, and Y and U do nothing there.\nOn the select, Ctrl+H or a controller's Z + D-pad Down hides and shows it too.\nIn matches chat stays as set above. Chat Off (above) turns it off everywhere.");

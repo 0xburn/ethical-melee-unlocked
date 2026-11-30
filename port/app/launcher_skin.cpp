@@ -594,8 +594,9 @@ void spectate_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
 RECT g_tag_rect{};   // where an animated tag was drawn this paint (the list it is in), else empty
 constexpr UINT_PTR kTagTimer = 7;
 bool tag_should_move() {
-  if (!g_window || !IsWindowVisible(g_window) || IsIconic(g_window)) return false;
-  HWND fg = GetForegroundWindow(); return fg && GetAncestor(fg, GA_ROOT) == GetAncestor(g_window, GA_ROOT);
+  // Moving whenever the launcher is on screen, focused or not (owner 11-30: it stuck after tabbing out and was slow to
+  // start again); stopped only while minimized or hidden.
+  return g_window && IsWindowVisible(g_window) && !IsIconic(GetAncestor(g_window, GA_ROOT));
 }
 void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
   const double L0 = W * 96.0 / dpi() - 272;   // 992 in a 1264 px window
@@ -862,6 +863,9 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         POINT o{}; GetViewportOrgEx((HDC)wp, &o); SetViewportOrgEx((HDC)wp, o.x + r.left, o.y + r.top, nullptr);
         SendMessageW(e, WM_PRINT, wp, PRF_CLIENT | PRF_ERASEBKGND); RestoreDC((HDC)wp, s); }
       return 0;
+    case WM_ACTIVATEAPP: case WM_SHOWWINDOW:   // back on screen: the tag moves again at once
+      if (!IsRectEmpty(&g_tag_rect) && launcher::yglobby::tag_animating() && tag_should_move()) { SetTimer(w, kTagTimer, 50, nullptr); InvalidateRect(w, &g_tag_rect, FALSE); }
+      break;
     case WM_TIMER:
       if (wp == kTagTimer) { if (tag_should_move()) InvalidateRect(w, &g_tag_rect, FALSE); else KillTimer(w, wp); return 0; }
       KillTimer(w, wp); InvalidateRect(w, nullptr, FALSE); return 0;

@@ -45,6 +45,7 @@ struct Callbacks {
   std::function<void(int what)> play;    // 0 unranked, 1 ranked, 2 2v2, 3 a public room, 4 a private room: start the game
   std::function<void()> changed;         // a setting the launcher saves (Show Elo) changed
   std::string version;                   // this launcher's version, said in hello to the YouGame app
+  std::function<void()> sign_in;          // the launcher's own YouGame sign-in window (set after init)
 };
 void init(HWND owner, const Callbacks& callbacks);
 void open();    // shows the page over the content column (the launcher sizes the window for page 2)
@@ -78,7 +79,9 @@ void set_seen_mains(std::map<std::string, int> seen);   // other players' last c
 // What you are playing right now (a character 0-25, -1 none), asked by the worker at most every few seconds: shared
 // as playing:<username> in the player-mains world, so everyone's list shows it beside you while you are in a match.
 void set_playing_probe(std::function<int()> probe);
-std::string take_join_lobby();   // play(5): the host code of the board lobby to join
+std::string take_join_lobby();
+int take_public_want();   // play(6): Create room's kind (1 2v2, 2 3v3, 3 FFA; 0 a private lobby)   // play(5): the host code of the board lobby to join
+void set_sign_in(std::function<void()> f);
 void set_board_file(const std::wstring& path);   // the game User/lobby-board.txt: the key of the public lobbies board
 void set_my_main(int character, bool picked = false);   // main=N in launcher.ini when picked (-1: none); else a guess from your replays
 bool main_picked();

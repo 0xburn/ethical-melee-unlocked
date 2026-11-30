@@ -3787,6 +3787,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   launcher::yglobby::init(hwnd, {[](int what) {
     static const char* modes[3] = {"unranked", "ranked", "doubles"};
     if (what >= 0 && what < 3) g_open_mode_args = std::string(" --open-mode ") + modes[what];
+    if (what == 6) { const int want = launcher::yglobby::take_public_want(); g_open_mode_args = want ? " --public-lobby " + std::to_string(want) : std::string(" --open-mode friends"); }
     if (what == 5) { const std::string code = launcher::yglobby::take_join_lobby(); if (!code.empty()) g_open_mode_args = " --join-lobby " + code; }
     start_game();
   },[] { save_ini(); }, std::string(MELEE_PORT_VERSION)});
@@ -3799,6 +3800,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
   launcher::skin::set_busy([] { return g_playing || g_building || g_launch_after_compat; });   // its Play buttons dark meanwhile
   launcher::yglobby::set_playing_probe(playing_now_character);   // "playing now" beside you in everyone's list
+  launcher::yglobby::set_sign_in([] { yougame_connect(); });   // Add a friend while signed out: no browser
   launcher::yglobby::set_board_file(widen(active_dir() + "\\User\\lobby-board.txt"));   // the game writes it: the public lobbies board
   launcher::egg::init(hwnd);   // the character select's easter egg, over the launcher
   launcher::melee_assets::set_disc(g_iso);   // Melee's hand, frames and font, read from the player's own disc

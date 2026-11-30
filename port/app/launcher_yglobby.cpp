@@ -1847,17 +1847,25 @@ void join(const std::wstring& code_in) {
   }
 }
 void watch(const std::wstring& code) { if (!code.empty()) open_yougame(L"/g/" + wide(kSlug) + L"/watch/" + code); }
+// Create room: the game's own Lobby, the one its YouGame Friends screen opens on your code (owner 11-29: the same
+// lobby, the same name, everywhere). Public: listed on the board for what you pick, so it shows as "<you>'s lobby" in
+// every launcher and on the game's Lobbies page. Private: friends join by your code.
+int g_public_want = 0;
+int take_public_want() { return std::exchange(g_public_want, 0); }
 void create_room(bool is_public) {
-  HMENU menu = CreatePopupMenu();
-  for (int variant=0; variant<4; ++variant)
-    AppendMenuW(menu, MF_STRING, variant+1, wide(launcher::room::variant_name(variant)).c_str());
-  POINT point{}; GetCursorPos(&point);
-  const int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, g_owner, nullptr);
-  DestroyMenu(menu);
-  if (!choice) return;
-  launcher::room::open({}, choice-1, is_public);
-  PostMessageW(g_owner, WM_APP+70, 0, 0);
-  open();
+  int want = 0;
+  if (is_public) {
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, 3, L"Free-for-all");
+    AppendMenuW(menu, MF_STRING, 1, L"2v2");
+    AppendMenuW(menu, MF_STRING, 2, L"3v3");
+    POINT point{}; GetCursorPos(&point);
+    want = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, g_owner, nullptr);
+    DestroyMenu(menu);
+    if (!want) return;
+  }
+  g_public_want = want;
+  if (g_cb.play) g_cb.play(6);
 }
 void play(int queue) { if (g_cb.play) g_cb.play(queue); }
 void open_yougame_page() { open_yougame(L"/g/" + wide(kSlug)); }
@@ -1867,6 +1875,7 @@ void set_elo(bool on) { g_elo = on; if (g_window) InvalidateRect(g_window, nullp
 void set_seen_mains(std::map<std::string, int> seen) { std::lock_guard<std::mutex> lock(g_mains_mx); g_seen_mains = std::move(seen); }
 void set_playing_probe(std::function<int()> probe) { g_playing_probe = std::move(probe); }
 std::string take_join_lobby() { std::lock_guard<std::mutex> lk(g_board_mx); return std::exchange(g_join_lobby, std::string()); }
+void set_sign_in(std::function<void()> f) { g_cb.sign_in = std::move(f); }
 void set_board_file(const std::wstring& path) { std::lock_guard<std::mutex> lk(g_board_mx); g_board_file = path; }
 void set_my_main(int character, bool picked) {
   if (picked) { launcher::lobby::save_mains(character >= 0 && character < 26 ? std::vector<int>{character} : std::vector<int>{}); g_mains_dirty = true; }
@@ -2045,7 +2054,26 @@ void open_code_link() { device::open_link(); }
 void friend_action(const std::string& username, bool accept, std::function<void(const std::wstring&)> done) {
   std::thread([username, accept, done] {
     const std::string token = device::token();
-    if (token.empty()) { start_code_sign_in(); done(L"Sign in with a YouGame code first: your browser is opening it."); return; }
+    if (token.empty()) {
+      // No code sign-in: the launcher's own YouGame sign-in sends it (YouGame's friendAction), no browser and no
+      // popup (owner 11-29: "add a friend natively through the launcher, don't open Chrome").
+      if (launcher::yougame::account().signed_in) {
+        try {
+          const json r = json::parse(launcher::yougame::sdk_request(json{{"type", "friendAction"}, {"action", accept ? "accept" : "add"},
+                                                                         {"username", username}}.dump(), g_cb.version, 15000), nullptr, false);
+          trace("friends: friendAction answered %d", r.is_object() ? 1 : 0);
+          g_reopened.store(true);
+          done(accept ? L"You're friends now." : L"Friend request sent.");
+        } catch (const std::exception& e) {
+          const std::string why = e.what();
+          done(why.empty() ? std::wstring(L"YouGame didn't take that. Try again.") : wide(why));
+        }
+        return;
+      }
+      if (g_cb.sign_in) g_cb.sign_in();   // the launcher's own sign-in window
+      done(L"Sign in to YouGame first: the sign-in window is open.");
+      return;
+    }
     const json body{{"action", accept ? "accept" : "request"}, {"username", username}};
     std::string out; const int st = https_req(L"POST", device::host(), L"/api/friends", body.dump(), L"Authorization: Bearer " + wide(token) + L"\r\n", &out, nullptr);
     trace("friends: status %d", st);

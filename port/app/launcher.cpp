@@ -702,7 +702,11 @@ int playing_now_character() {
 // Also every other player's last character in those replays, by name and by code: the player list shows it for
 // someone with no icon set (owner 11-29: "their last played one").
 void guess_main_from_replays() {
-  std::thread([folder = replay_folder()] {
+  // Your own Slippi connect code ("Slippi account: Name (ABC#123)"): with it one game is enough to know which port
+  // was you (owner 11-29: other players' icons never showed; their launchers waited for 5 games and shared nothing).
+  std::string own;
+  { const size_t a = g_slippi_line.rfind('('), b = g_slippi_line.rfind(')'); if (!g_slippi_missing && a != std::string::npos && b > a + 1) own = g_slippi_line.substr(a + 1, b - a - 1); }
+  std::thread([folder = replay_folder(), own] {
     namespace fs = std::filesystem; std::error_code ec;
     std::vector<std::pair<fs::file_time_type, fs::path>> files;
     for (fs::recursive_directory_iterator it(fs::path(widen(folder)), fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
@@ -729,8 +733,12 @@ void guess_main_from_replays() {
     }
     launcher::yglobby::set_seen_mains(std::move(seen));
     std::string you; int most = 0;
-    for (const auto& g : games) if (g.second > most) { most = g.second; you = g.first; }
-    if (most < 5) return;
+    if (!own.empty()) for (const auto& g : games) if (lower(g.first) == lower(own)) { you = g.first; most = g.second; }
+    if (you.empty()) {   // no code known (or not in these replays): the player in the most of them, 5 games at least
+      for (const auto& g : games) if (g.second > most) { most = g.second; you = g.first; }
+      if (most < 5) return;
+    }
+    log_line("mains: your last character from replays %d (%s, %d games)", latest.count(you) ? latest[you] : -1, own.empty() || lower(you) != lower(own) ? "most played" : "your code", most);
     // The character you played last (owner 11-29: "make it the last character they used").
     const int best = latest.count(you) ? latest[you] : -1;
     if (best >= 0 && !launcher::yglobby::main_picked()) launcher::yglobby::set_my_main(best);
@@ -2301,7 +2309,10 @@ void start_game() {
       g_mod_launch_iso.clear(); g_mod_launch_key.clear(); g_mod_launch_engine.clear(); g_mod_launch_kind.clear(); return;
     }
     const std::string exe = game_exe(); test_action(("start_game " + exe.substr(exe.find_last_of("\/") + 1) + (file_exists(exe) ? " (there)" : " (missing: would open Build)") + std::exchange(g_open_mode_args, std::string())).c_str()); return; }
-  if (g_playing || g_iso.empty()) return;
+  // A press while a start is under way (the cache warm-up runs 15 to 30 s first, or the processor's build is still
+  // coming) starts nothing more: each press used to start one more warm-up and each warm-up one more game (11-29
+  // report: "I keep pressing it thinking nothing is happening and then I have like 4 games booted").
+  if (g_playing || g_building || g_launch_after_compat || g_iso.empty()) { log_line("play: a start is already under way, press ignored"); return; }
   if (yougame_sign_in_for_play()) return;   // the launcher's own sign-in first, once; the game starts when it closes
   if (const std::wstring problem = base_disc_problem(g_iso); !problem.empty()) {
     if (problem == kMexDiscProblem) {   // the mod disc goes where it plays, as a dropped one does
@@ -2335,6 +2346,7 @@ void start_game() {
   }
   if (g_warm_cache_on_play) {
     g_building = true;
+    launcher::skin::repaint();   // its Play buttons darken while the game starts
     EnableWindow(g_play_btn, FALSE);
     EnableWindow(g_build_btn, FALSE);
     std::thread(warm_cache_thread).detach();
@@ -2506,6 +2518,7 @@ void launch_game_now() {
   CloseHandle(pi.hThread);
   crash_report::note_launch();
   g_playing = true;
+  launcher::skin::repaint();
   launcher::lobby::game_running(true); launcher::pad::game_running(true);
   launcher::melee_assets::set_disc(g_iso);
   EnableWindow(g_play_btn, FALSE);
@@ -2872,7 +2885,6 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       create_replay_controls();
       select_tab(0);
       load_ini();
-      guess_main_from_replays();
       if (launcher::yougame::adopt_staging_app()) {
         log_line("yougame: only the YouGame Staging app is installed: using YouGame Staging (launcher.ini yougame_env=staging)");
         save_ini();
@@ -2888,6 +2900,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_engine = ENGINE_SOURCE;   // the only Game Build here, whatever launcher.ini last held
 #endif
       refresh_account_line();
+      guess_main_from_replays();   // after the account line: your Slippi code says which port in the replays was you
       ShowWindow(g_slippi_btn, g_slippi_missing && !vanilla_active() ? SW_SHOW : SW_HIDE);
       // YouGame: the bridge the game's YouGame rows ask (launcher_yougame.h), up for the whole run.
       launcher::yougame::set_on_session_change([] { PostMessageW(g_main, WM_APP_YOUGAME, 0, 0); });
@@ -3222,6 +3235,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                    host::updater::state() == host::updater::State::Failed) {
             // Check for updates (or Retry): a release found now asks its yes/no again.
             g_update_prompted = false;
+            log_line("update: checking for a newer release (%s now)", MELEE_PORT_VERSION);
             host::updater::check(MELEE_PORT_VERSION);
           }
           refresh_updater();
@@ -3365,6 +3379,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #endif
     case WM_APP_GAME_DONE:
       g_playing = false;
+      launcher::skin::repaint();
       guess_main_from_replays();   // the picture follows the character just played (until you pick your mains)
       if (g_yg_reopen && !launcher::yougame::account().signed_in) { g_yg_reopen = false; g_yg_again = true; yougame_connect(); g_yg_again = false; }
       g_yg_reopen = false;
@@ -3444,6 +3459,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP_CACHE_WARM_DONE:
       g_building = false;
+      launcher::skin::repaint();
       EnableWindow(g_play_btn, !g_iso.empty() && !g_playing);
       EnableWindow(g_build_btn, !g_iso.empty());
       launch_game_now();
@@ -3754,7 +3770,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
       },
       [hwnd] { PostMessageW(hwnd, WM_APP+57, 0, 0); },
       std::string(MELEE_PORT_VERSION), g_dir});
-  launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
+  launcher::skin::set_play_listed(play_yougame_on);
+  launcher::skin::set_busy([] { return g_playing || g_building || g_launch_after_compat; });   // its Play buttons dark meanwhile   // YouGame has not listed this release: its button
   launcher::yglobby::set_playing_probe(playing_now_character);   // "playing now" beside you in everyone's list
   launcher::egg::init(hwnd);   // the character select's easter egg, over the launcher
   launcher::melee_assets::set_disc(g_iso);   // Melee's hand, frames and font, read from the player's own disc
@@ -3785,6 +3802,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
                                 if (host::updater::state() == host::updater::State::UpdateAvailable) s.update = launcher::lang::txw(L"Update to") + L" " + widen(host::updater::latest_version());
                                 else if (host::updater::state() == host::updater::State::Checking) s.update = launcher::lang::txw(L"Checking for updates...");
                                 else if (host::updater::state() == host::updater::State::Downloading || host::updater::state() == host::updater::State::ReadyToInstall) s.update = launcher::lang::txw(L"Updating...");
+                                // After a check: what it found (owner 11-29 "make sure check for updates works": a click on an up-to-date
+                                // launcher changed nothing on screen and read as broken). A click checks again.
+                                else if (host::updater::state() == host::updater::State::UpToDate) s.update = launcher::lang::txw(L"Up to date");
+                                else if (host::updater::state() == host::updater::State::Failed) s.update = launcher::lang::txw(L"Couldn't check, retry");
                                 else s.update = launcher::lang::txw(L"Check for updates");   // owner 11-27: no relaunch to see a new release
                                 const auto* cur = launcher::lang::find(launcher::lang::current()); s.language = cur ? cur->native : L"English";
                                 return s;

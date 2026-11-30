@@ -36,6 +36,8 @@ namespace {
 HWND g_main = nullptr, g_window = nullptr, g_code = nullptr, g_search = nullptr;
 std::vector<HWND> g_hidden;   // the Classic controls the skin hid, shown again when it goes
 Callbacks g_cb;
+// Test captures only (MELEE_LAUNCHER_TEST + MELEE_LAUNCHER_TEST_BUSY=1): the Play buttons as while a game starts.
+bool launcher_test_busy() { static const bool on = std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_BUSY"); return on; }
 COLORREF g_theme = RGB(0x4C, 0x5F, 0xD5);   // Melee blue
 int g_page = 0;      // 0 Play, 1 Spectate
 bool g_compact = false; int g_compact_nav = 2;   // only the sidebar, beside a launcher page
@@ -188,10 +190,13 @@ void mt(HDC dc, const std::wstring& s0, double x, double y, double n, COLORREF c
 void hit(RECT r, int act, int arg = 0) { g_hits.push_back({r, act, arg}); }
 bool is_hot(int act, int arg) { return g_hot >= 0 && g_hot_act == act && g_hot_arg == arg; }   // any order: the list is rebuilt while painting
 // The framed accent button (Melee's frame, the accent gradient), label centered in Melee's font.
-void frame_button(HDC dc, double x, double y, double w, double h, const std::wstring& label, double n, int act, int arg = 0) {
-  const RECT r = R(x, y, w, h); hit(r, act, arg); const bool hot = is_hot(act, arg);
-  if (!launcher::melee_look::button(dc, r, hot ? P.accent_hi : P.accent, P.accent2, P.rim, true)) fill_box(dc, x, y, w, h, 6, hot ? P.accent_hi : P.accent);
-  mt(dc, label, x, y + (h - n * 0.78) / 2, n, RGB(255, 255, 255), w, 0, DT_CENTER);
+COLORREF darker(COLORREF c, double k) { return RGB((int)(GetRValue(c) * k), (int)(GetGValue(c) * k), (int)(GetBValue(c) * k)); }
+// dark: a game is starting or running (as the Game page's PLAY greys out): drawn dim and not clickable.
+void frame_button(HDC dc, double x, double y, double w, double h, const std::wstring& label, double n, int act, int arg = 0, bool dark = false) {
+  const RECT r = R(x, y, w, h); if (!dark) hit(r, act, arg); const bool hot = !dark && is_hot(act, arg);
+  const COLORREF top = dark ? darker(P.accent, 0.45) : hot ? P.accent_hi : P.accent, bot = dark ? darker(P.accent2, 0.45) : P.accent2;
+  if (!launcher::melee_look::button(dc, r, top, bot, dark ? darker(P.rim, 0.6) : P.rim, true)) fill_box(dc, x, y, w, h, 6, top);
+  mt(dc, label, x, y + (h - n * 0.78) / 2, n, dark ? RGB(150, 150, 160) : RGB(255, 255, 255), w, 0, DT_CENTER);
 }
 // The outlined small button (.obtn): Join in the accent, Watch with an eye.
 void outline_button(HDC dc, double x, double y, double w, double h, const std::wstring& label, bool accent, bool eye, int act, int arg) {
@@ -338,13 +343,14 @@ void sparkline(HDC dc, const std::vector<int>& v, double x, double y, double w, 
 
 // ---------------------------------------------------------------- the Play page (the page column starts at 216)
 void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
+  const bool busy = (g_cb.busy && g_cb.busy()) || launcher_test_busy();
   mt(dc, L"Play", 244, 24.1, 46, RGB(255, 255, 255), 0, 12);
   if (d.known) {
     const double tx0 = 244 + mw(dc, L"Play", 46) * 96.0 / dpi() + 14;
     dot(dc, tx0 + 3.5, 45, 7, kOk); tx(dc, fill(d.online == 1 ? L"{} player in-game" : L"{} players in-game", std::to_wstring(d.online)), tx0 + 13, 36.5, g_f13, P.text2);
   }
   // The main way in: Melee itself (every mode, online too, from its own menus), as big as the page's heading.
-  { const double w = std::max(190.0, mw(dc, L"Play Melee", 26) * 96.0 / dpi() + 48); frame_button(dc, 964 - w, 20, w, 44, L"Play Melee", 26, A_PLAY_OFFLINE); }
+  { const double w = std::max(190.0, mw(dc, L"Play Melee", 26) * 96.0 / dpi() + 48); frame_button(dc, 964 - w, 20, w, 44, L"Play Melee", 26, A_PLAY_OFFLINE, 0, busy); }
   // the queues and your rank
   fill_box(dc, 244, 80, 720, 130, 10, P.raised);
   const wchar_t* q[3] = {L"Play unranked", L"Play ranked", L"Play 2v2"};
@@ -354,7 +360,7 @@ void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
   const launcher::yougame::Allowed listed = g_play_listed ? launcher::yougame::listed_older() : launcher::yougame::Allowed{};
   for (int i = 0; i < 3; ++i) {
     const double y = 92 + 37 * i;
-    frame_button(dc, 264, y, 190, 32, q[i], 21, A_QUEUE, i);
+    frame_button(dc, 264, y, 190, 32, q[i], 21, A_QUEUE, i, busy);
     if (d.known && listed.version.empty()) { icon(dc, i == 2 ? I_FRIEND : I_PEOPLE, 468, y + 8.5, 15, P.text2); tx(dc, fill(L"{} in queue", std::to_wstring(d.waiting[i])), 488, y + 7.5, g_f13, P.text2); }
   }
   if (!listed.version.empty()) {
@@ -896,7 +902,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 void init(HWND main_window, const Callbacks& callbacks) {
-  g_main = main_window; g_cb = callbacks;
+  g_main = main_window; { auto busy = std::move(g_cb.busy); g_cb = callbacks; if (!g_cb.busy) g_cb.busy = std::move(busy); }   // set_busy may come first
   if (!g_gdiplus) { Gdiplus::GdiplusStartupInput in; Gdiplus::GdiplusStartup(&g_gdiplus, &in, nullptr); }
   WNDCLASSW wc{}; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"MeleeUnlockedSkin"; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   RegisterClassW(&wc);
@@ -941,6 +947,7 @@ void hide() {
 }
 bool shown() { return g_window && IsWindowVisible(g_window); }
 void repaint() { if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
+void set_busy(std::function<bool()> busy) { g_cb.busy = std::move(busy); repaint(); }
 bool is_compact() { return g_compact; }
 namespace {
 // Draws for another window in its pixels: the skin's units at that window's own DPI while it lasts.

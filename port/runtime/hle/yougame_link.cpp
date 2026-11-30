@@ -925,7 +925,7 @@ json bridge(const json& body, int timeout_ms = 15000, const std::function<bool()
     if (update::required(refused)) {
       g_bridge_refusal = "update_required";
       g_bridge_update_text = update::listed_newer(refused, build_version()) ? update::error_text(j)
-                                                                            : update::not_listed_text(build_version());
+                                                                            : update::not_listed_text(build_version(), listed_older_version());
       if ((cancelled && cancelled()) || search_stopped()) throw std::runtime_error("Cancelled");
       if (!search_stopped()) {
         // Owner 11-28: "Update ready" only when YouGame names a newer release; a build YouGame has not listed yet
@@ -2094,7 +2094,7 @@ thread_local std::string g_doubles_search_room;
 // otherwise the words for a build YouGame has not listed yet (what fail() then shows).
 void note_update_refusal(const json& refused) {
   if (update::listed_newer(refused, build_version())) g_update_notice.refuse();
-  else g_bridge_update_text = update::not_listed_text(build_version());
+  else g_bridge_update_text = update::not_listed_text(build_version(), listed_older_version());
 }
 Match fail(const std::string& reason, bool retry = false, bool update_required = false) {
   Match m;
@@ -2118,7 +2118,7 @@ Match fail(const std::string& reason, bool retry = false, bool update_required =
     m.retry = false;
     // "Updating to the latest version" (the CSS's Update ready) only when there is a newer release to get.
     if (why == update::kMessage && !g_update_notice.available())
-      why = g_bridge_update_text.empty() ? update::not_listed_text(build_version()) : g_bridge_update_text;
+      why = g_bridge_update_text.empty() ? update::not_listed_text(build_version(), listed_older_version()) : g_bridge_update_text;
     m.error = why;
     set_status(why);
     return m;
@@ -3784,6 +3784,25 @@ std::string build_version() {
 #else
   return "dev";
 #endif
+}
+
+// The launcher's word on which listed release plays YouGame while this one is not listed (hello listedOlder):
+// asked once a session, the first time the words are needed. Empty: listed, no launcher, or not known.
+std::string listed_older_version() {
+  static std::mutex mx;
+  static bool asked = false;
+  static std::string version;
+  std::lock_guard<std::mutex> lock(mx);
+  if (asked) return version;
+  asked = true;
+  if (!launcher()) return version;
+  try {
+    const json hello = bridge({{"type", "hello"}}, 2000);
+    if (hello.count("listedOlder") && hello["listedOlder"].is_object()) version = hello["listedOlder"].value("version", "");
+  } catch (const std::exception& e) {
+    host::log("yougame: the launcher did not say which listed release plays: %s", e.what());
+  }
+  return version;
 }
 
 std::string behind_version_now(bool* can_restart) {

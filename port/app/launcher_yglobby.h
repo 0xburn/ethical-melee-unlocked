@@ -99,5 +99,14 @@ void draw_stock(HDC dc, int main, int x, int y, int px);
 bool draw_avatar(HDC dc, const std::string& url, int x, int y, int px);   // a round profile picture, once it has loaded
 int tier_of_rating(int rating);   // -1 unranked, 0 bronze .. 5 challenger
 bool is_dev(const Player& p);   // Melee Unlocked's developer account (by YouGame's unique username): a DEV tag beside the name
+// The tag beside a name ("DEV") and its look, or null: by YouGame's unique username, so nobody can take it by
+// naming themselves.
+struct NameTag { const wchar_t* word; int style; };
+const NameTag* tag_of(const Player& p);
+// The tag drawn in r (pixels): its look (animated looks move with the clock; tag_animating() says to repaint).
+void draw_tag(HDC dc, RECT r, const NameTag& tag, HFONT f, COLORREF bg);
+double tag_lead(const NameTag& tag, double h);   // extra width before the word (a heart), in h's units
+bool tag_animating();
+bool tag_beside_badge();   // the tag beside the rank badge (row centre) instead of after the name
 
 }  // namespace launcher::yglobby

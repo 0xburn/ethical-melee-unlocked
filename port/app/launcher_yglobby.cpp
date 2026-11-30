@@ -33,6 +33,7 @@
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "crypt32.lib")
 #include <wincrypt.h>
+#include <bcrypt.h>
 #pragma comment(lib, "shlwapi.lib")
 
 #include <algorithm>
@@ -41,6 +42,9 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
+#include <cmath>
+#include <cwchar>
+#include <cstring>
 
 #pragma comment(lib, "msimg32.lib")
 
@@ -63,6 +67,7 @@ Data preview_data() {
   d.me_matches = 24; d.me_wins = 14; d.me_losses = 10; d.me_label = L"Gold";
   d.me_history = {1440, 1452, 1447, 1466, 1471, 1460, 1478, 1490, 1486, 1499, 1493, 1505, 1512, 1504, 1511, 1520};
   d.players = {
+    {L"Hero88go", L"hero88go", 9, false, true, 1180, 0},   // a tagged row (DEV), matched by username like the live list
     {L"Kirbo", L"KIRB#221", 20, true, true, 1611, 0}, {L"Lucky Duck", L"DUCK#7", 16, false, true, 1388, 1},
     {L"Sandy", L"SAND#40", 12, true, true, -1, 0}, {L"knee", L"KNEE#1", 0, false, false, 1702, 0},
     {L"Pichu4L", L"PICH#88", 24, false, false, 1204, 2}, {L"wavedash_wendy", L"WEND#31", 9, true, false, 1459, 0},
@@ -993,13 +998,12 @@ void online_list(HDC dc, const Data& d, RECT p) {
     int nx = x0 + S(38), ny = y + (lines == 3 ? S(4) : S(4));
     if (q.friend_) { text(dc, kFriend, rc(nx, ny, S(16), S(18)), g_f.icon_small, C_FRIEND); nx += S(18); }
     const std::wstring shown = q.you ? q.name + L" (you)" : q.name;
-    const bool dev = is_dev(q);
-    const int devW = dev ? S(30) : 0;
+    const NameTag* tag = tag_of(q);
+    const int tagW = tag ? width_of(dc, g_f.tiny, tag->word) + S(10) + (int)tag_lead(*tag, S(14)) : 0, devW = tag ? tagW + S(4) : 0;
     text(dc, shown, RECT{nx, ny, nameR - devW, ny + S(18)}, g_f.name, C_TEXT);
-    if (dev) {   // a small DEV pill right after the name
-      const int px = std::min(nx + width_of(dc, g_f.name, shown) + S(5), nameR - S(26));
-      fill(dc, rc(px, ny + S(2), S(26), S(14)), RGB(0x93, 0x63, 0xD6), 4);   // Kuromi purple (owner 11-29)
-      text(dc, L"DEV", rc(px, ny + S(2), S(26), S(14)), g_f.tiny, RGB(0xFF, 0xFF, 0xFF), DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    if (tag) {   // the tag right after the name, centred on the name's line (owner 11-29)
+      const int px = std::min(nx + width_of(dc, g_f.name, shown) + S(5), nameR - tagW);
+      draw_tag(dc, rc(px, ny + S(2), tagW, S(14)), *tag, g_f.tiny, C_BG_BOT);
     }
     const int t = tier_of(q.rating);
     runs(dc, {{q.in_match ? L"In match" : L"Online", g_f.sm, q.in_match ? C_AMBER : C_OK}, {L" \u00B7 ", g_f.sm, C_DIM},
@@ -1435,15 +1439,221 @@ void draw_stock(HDC dc, int main, int x, int y, int px) {
 }
 int tier_of_rating(int rating) { return tier_of(rating); }
 // Owner 11-29: "add dev tag to my name", "only for me, nobody can spoof my username": YouGame's own username for
-// the row (unique, from YouGame's server), never the display name a player chooses.
-bool is_dev(const Player& p) {
+// the row (unique, from YouGame's server: Player::code), never the display name a player chooses.
+namespace {
+enum TagStyle { TAG_RAINBOW_TEXT = 5, TAG_RAINBOW_OUTLINE = 6, TAG_SHINE = 7, TAG_RAINBOW_SOFT = 14, TAG_PURPLE_PINK = 15,
+                TAG_RAINBOW_CAPSULE = 68, TAG_SPIN_BORDER = 86, TAG_RED = 100, TAG_HEART_PURPLE = 123, TAG_PURPLE_RAINBOW_GEAR = 207 };
+// Holders by the SHA-256 of "mu-tag:" + their lowercase YouGame username: the tag cannot be taken by a display
+// name, and the public source names nobody.
+struct TagHolder { const char* fingerprint; NameTag tag; };
+const TagHolder kTags[] = {
+  {"641a5b9b9a639d82d558c625c785cdec367c609fd1c0d0f63bae5dd980244c2b", {L"DEV", TAG_PURPLE_RAINBOW_GEAR}},   // his pick
+  {"51a0828c01ca3d10770cf08e83c4efdaf718c2b2b193fa974bd4c8e7495a6cff", {L"DEV", TAG_HEART_PURPLE}},   // her pick: heart, purple
+};
+std::string tag_fingerprint(const std::string& username) {
+  const std::string text = "mu-tag:" + username;
+  BCRYPT_ALG_HANDLE alg = nullptr; BCRYPT_HASH_HANDLE hash = nullptr; std::string out;
+  if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0) return out;
+  unsigned char bytes[32];
+  if (BCryptCreateHash(alg, &hash, nullptr, 0, nullptr, 0, 0) >= 0) {
+    if (BCryptHashData(hash, (PUCHAR)text.data(), (ULONG)text.size(), 0) >= 0 && BCryptFinishHash(hash, bytes, sizeof bytes, 0) >= 0)
+      for (auto b : bytes) { out += "0123456789abcdef"[b >> 4]; out += "0123456789abcdef"[b & 15]; }
+    BCryptDestroyHash(hash);
+  }
+  BCryptCloseAlgorithmProvider(alg, 0);
+  return out;
+}
+std::string row_username(const Player& p) {
   std::string u;
   if (p.you) { std::lock_guard<std::mutex> lock(g_mains_mx); u = g_my_username; }
-  // Your own row signed in through the YouGame app has no saved username (owner 11-29: no DEV on his own row): its
-  // name then. Only your own row, which only your own launcher shows; everyone else's is matched by username.
+  // Your own row signed in through the YouGame app may have no saved username (owner 11-29: no DEV on his own row):
+  // its name then. Only your own row, which only your own launcher shows; everyone else's by username.
   if (u.empty() && p.you) u = narrow_ascii(p.name);
+  if (u.empty() && !p.you) u = narrow_ascii(p.code);
   for (auto& c : u) c = (char)std::tolower((unsigned char)c);
-  return u == "hero88go";
+  return u;
+}
+}  // namespace
+const NameTag* tag_of(const Player& p) {
+  const std::string u = row_username(p);
+  if (u.empty()) return nullptr;
+  static std::mutex mx; static std::map<std::string, std::string> seen;   // username -> fingerprint (painted often)
+  std::string fp;
+  { std::lock_guard<std::mutex> lock(mx); auto it = seen.find(u); if (it != seen.end()) fp = it->second; else fp = seen[u] = tag_fingerprint(u); }
+  for (const auto& t : kTags) if (fp == t.fingerprint) return &t.tag;
+  return nullptr;
+}
+bool is_dev(const Player& p) { const NameTag* t = tag_of(p); return t && std::wcscmp(t->word, L"DEV") == 0; }
+
+// The tag's looks (owner 11-29 shortlist from the styles page, numbers as on that page). Each holder has one;
+// test runs show any with MELEE_LAUNCHER_TEST_TAG_STYLE, to put them side by side.
+namespace {
+int tag_style(int own) {
+  static const int s = [] {
+    if (std::getenv("MELEE_LAUNCHER_TEST")) if (const char* t = std::getenv("MELEE_LAUNCHER_TEST_TAG_STYLE")) return std::atoi(t);
+    return 0;
+  }();
+  return s ? s : own;
+}
+Gdiplus::Color argb(uint32_t rgb, int a = 255) { return Gdiplus::Color((BYTE)a, (BYTE)(rgb >> 16), (BYTE)(rgb >> 8), (BYTE)rgb); }
+void tag_path(Gdiplus::GraphicsPath& p, float x, float y, float w, float h, float r) {
+  const float d = std::min({r * 2, w, h});
+  if (d <= 0.5f) { p.AddRectangle(Gdiplus::RectF(x, y, w, h)); return; }
+  p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90);
+  p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90); p.CloseFigure();
+}
+// A horizontal band of colours repeating every `period` px, slid by `shift` px (the CSS flowing gradients).
+std::unique_ptr<Gdiplus::LinearGradientBrush> band(const uint32_t* cols, int n, float x, float period, float shift) {
+  auto br = std::make_unique<Gdiplus::LinearGradientBrush>(Gdiplus::PointF(x, 0), Gdiplus::PointF(x + period, 0), argb(cols[0]), argb(cols[n - 1]));
+  std::vector<Gdiplus::Color> c(n); std::vector<Gdiplus::REAL> at(n);
+  for (int i = 0; i < n; ++i) { c[i] = argb(cols[i]); at[i] = (Gdiplus::REAL)i / (n - 1); }
+  br->SetInterpolationColors(c.data(), at.data(), n);
+  br->SetWrapMode(Gdiplus::WrapModeTile);
+  br->TranslateTransform(-shift, 0, Gdiplus::MatrixOrderAppend);
+  return br;
+}
+const uint32_t kRainbow[] = {0xFF5F6D, 0xFFC371, 0xF9F871, 0x5EE7A0, 0x5BC0FF, 0xA17BFF, 0xFF5FD2, 0xFF5F6D};
+uint32_t mixc(uint32_t a, uint32_t b, double t) {
+  auto ch = [&](int s) { return (uint32_t)std::lround(((a >> s) & 255) + ((((b >> s) & 255) - (double)((a >> s) & 255)) * t)) << s; };
+  return ch(16) | ch(8) | ch(0);
+}
+}  // namespace
+bool tag_animating() { return true; }   // every shortlisted look moves
+double tag_lead(const NameTag& t, double h) {
+  const int s = tag_style(t.style);
+  return s == TAG_HEART_PURPLE || s == TAG_PURPLE_RAINBOW_GEAR ? h * 0.72 : 0;
+}
+bool tag_beside_badge() {
+  static const bool b = [] {
+    if (std::getenv("MELEE_LAUNCHER_TEST")) if (const char* t = std::getenv("MELEE_LAUNCHER_TEST_TAG_PLACE")) return std::strcmp(t, "badge") == 0;
+    return false;
+  }();
+  return b;
+}
+void draw_tag(HDC dc, RECT r, const NameTag& nt, HFONT f, COLORREF bgc) {
+  using namespace Gdiplus;
+  const wchar_t* tag = nt.word;
+  const int style = tag_style(nt.style);
+  const float x = (float)r.left, y = (float)r.top, w = (float)(r.right - r.left), h = (float)(r.bottom - r.top);
+  const double t = (double)(GetTickCount64() % 3600000ull) / 1000.0;
+  const uint32_t bg = (uint32_t)GetRValue(bgc) << 16 | (uint32_t)GetGValue(bgc) << 8 | GetBValue(bgc);
+  const uint32_t purple = 0x9363D6;
+  const float rad = style == TAG_RAINBOW_CAPSULE ? h / 2 : h * 0.29f, edge = std::max(1.0f, h / 9.5f);
+  Graphics g(dc); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+  g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+  GraphicsPath outer; tag_path(outer, x, y, w, h, rad);
+  GraphicsPath ring; tag_path(ring, x + edge / 2, y + edge / 2, w - edge, h - edge, std::max(0.0f, rad - edge / 2));   // an outline's centre line
+  std::unique_ptr<Brush> text(new SolidBrush(argb(0xE8DCFF)));
+  switch (style) {
+    case TAG_RAINBOW_TEXT: {   // no box: the word itself in a flowing rainbow
+      text = band(kRainbow, 8, x, w * 2, (float)std::fmod(t / 3.0, 1.0) * w * 2);
+      break;
+    }
+    case TAG_RAINBOW_OUTLINE: case TAG_RAINBOW_CAPSULE: {
+      auto br = band(kRainbow, 8, x, w * 2, (float)std::fmod(t / 3.0, 1.0) * w * 2);
+      Pen pen(br.get(), edge); g.DrawPath(&pen, &ring);
+      break;
+    }
+    case TAG_PURPLE_RAINBOW_GEAR: {
+      // His pick (page 7): a purple-leaning rainbow drifting (4 s) and a turning gear. Every 45 s window may, for its
+      // last 8 s, blend into page 10 (a gold flash), 5 (the soft full rainbow) or 6 (the plain purple rainbow); about
+      // one window in six sweeps a shine once (owner: "an extremely rare shine", never constant).
+      static const uint32_t base[8] = {0x7B4FD0, 0xA855FF, 0xFF5FD2, 0x5BC0FF, 0xA855FF, 0x7B4FD0, 0xA855FF, 0x7B4FD0};
+      static const uint32_t gold[8] = {0x7B4FD0, 0xA17BFF, 0xFF5FD2, 0xFFC371, 0xFFE08A, 0xA17BFF, 0x7B4FD0, 0x7B4FD0};
+      static const uint32_t soft[8] = {0xF07C86, 0xFFCE8C, 0xF5F38E, 0x83E8B4, 0x7FCBFF, 0xB497FF, 0xFF7FDB, 0xF07C86};
+      static const uint32_t plain[8] = {0x7B4FD0, 0xA855FF, 0xFF5FD2, 0x5BC0FF, 0xA855FF, 0x7B4FD0, 0xA855FF, 0x7B4FD0};
+      const uint64_t win = (uint64_t)(t / 45.0);
+      uint64_t hsh = win * 0x9E3779B97F4A7C15ull; hsh ^= hsh >> 29; hsh *= 0xBF58476D1CE4E5B9ull; hsh ^= hsh >> 32;
+      const double in_win = std::fmod(t, 45.0);
+      const uint32_t* alt = (hsh % 3 == 0) ? gold : (hsh % 3 == 1) ? soft : plain;
+      double k = 0;   // how far into the other look: up over 1.5 s, held, down over 1.5 s
+      if (hsh % 4 != 3 && in_win >= 37.0) k = in_win < 38.5 ? (in_win - 37.0) / 1.5 : in_win > 43.5 ? (45.0 - in_win) / 1.5 : 1.0;
+      uint32_t cols[8];
+      for (int i = 0; i < 8; ++i) cols[i] = mixc(base[i], alt[i], k);
+      auto br = band(cols, 8, x, w * 2, (float)std::fmod(t / 4.0, 1.0) * w * 2);
+      g.FillPath(br.get(), &outer);
+      const double ph = in_win >= 20.0 && in_win < 21.2 && (hsh >> 8) % 6 == 0 ? (in_win - 20.0) / 1.2 : -1;
+      if (ph >= 0) {
+        const double sweep = ph;
+        const float bw = w * 0.4f, bx = x - w * 0.6f + (float)sweep * w * 1.9f;
+        LinearGradientBrush shine(PointF(bx, 0), PointF(bx + bw, 0), argb(0xFFFFFF, 0), argb(0xFFFFFF, 0));
+        const Color c[3] = {argb(0xFFFFFF, 0), argb(0xFFFFFF, 150), argb(0xFFFFFF, 0)}; const REAL at[3] = {0, 0.5f, 1};
+        shine.SetInterpolationColors(c, at, 3);
+        Region clip(&outer); g.SetClip(&clip); g.FillRectangle(&shine, bx, y, bw, h); g.ResetClip();
+      }
+      // The gear: one turn every 2.4 s, drawn as a glyph (Segoe UI Symbol) about its own centre.
+      const float gs = h * 0.78f, gx = x + h * 0.30f + h * 0.18f, gy = y + h * 0.5f;
+      FontFamily sym(L"Segoe UI Symbol");
+      Font gear_font(&sym, gs, FontStyleRegular, UnitPixel);
+      StringFormat cf; cf.SetAlignment(StringAlignmentCenter); cf.SetLineAlignment(StringAlignmentCenter);
+      const GraphicsState saved = g.Save();
+      g.TranslateTransform(gx, gy); g.RotateTransform((REAL)std::fmod(t / 2.4 * 360.0, 360.0));
+      SolidBrush gear_ink(argb(0x1B1424));
+      g.DrawString(L"\u2699", -1, &gear_font, RectF(-gs, -gs, gs * 2, gs * 2), &cf, &gear_ink);
+      g.Restore(saved);
+      text.reset(new SolidBrush(argb(0x1B1424)));
+      break;
+    }
+    case TAG_SHINE: {   // soft purple, a white sweep every 2.6 s
+      SolidBrush fill(argb(mixc(bg, purple, 0.32))); g.FillPath(&fill, &outer);
+      const double ph = std::fmod(t / 2.6, 1.0);
+      if (ph > 0.6) {
+        const float bw = w * 0.4f, bx = x - w * 0.6f + (float)((ph - 0.6) / 0.4) * w * 1.9f;
+        LinearGradientBrush shine(PointF(bx, 0), PointF(bx + bw, 0), argb(0xFFFFFF, 0), argb(0xFFFFFF, 0));
+        const Color c[3] = {argb(0xFFFFFF, 0), argb(0xFFFFFF, 140), argb(0xFFFFFF, 0)}; const REAL at[3] = {0, 0.5f, 1};
+        shine.SetInterpolationColors(c, at, 3);
+        Region clip(&outer); g.SetClip(&clip); g.FillRectangle(&shine, bx, y, bw, h); g.ResetClip();
+      }
+      text.reset(new SolidBrush(argb(0xD6BFFF)));
+      break;
+    }
+    case TAG_RAINBOW_SOFT: {   // the rainbow as the fill, slow, dark text
+      auto br = band(kRainbow, 8, x, w * 2, (float)std::fmod(t / 6.0, 1.0) * w * 2);
+      g.FillPath(br.get(), &outer); SolidBrush veil(argb(bg, 38)); g.FillPath(&veil, &outer);
+      text.reset(new SolidBrush(argb(0x1B1424)));
+      break;
+    }
+    case TAG_PURPLE_PINK: {    // purple to pink, drifting back and forth (owner: "if it was a bit animated")
+      const uint32_t pp[] = {0x7B4FD0, 0xD46BC3, 0x7B4FD0};
+      auto br = band(pp, 3, x, w * 2, (float)std::fmod(t / 4.0, 1.0) * w * 2);
+      g.FillPath(br.get(), &outer);
+      text.reset(new SolidBrush(argb(0xFFF2FB)));
+      break;
+    }
+    case TAG_HEART_PURPLE: {   // violet to electric purple, a pink heart that beats (1.4 s), light letters
+      LinearGradientBrush br(PointF(x, 0), PointF(x + w, 0), argb(0x7C3AED), argb(0xA855FF));
+      g.FillPath(&br, &outer);
+      const double ph = std::fmod(t / 1.4, 1.0);
+      const double k = ph < 0.15 ? 1 + 0.25 * ph / 0.15 : ph < 0.30 ? 1.25 - 0.25 * (ph - 0.15) / 0.15
+                     : ph < 0.45 ? 1 + 0.15 * (ph - 0.30) / 0.15 : ph < 0.60 ? 1.15 - 0.15 * (ph - 0.45) / 0.15 : 1.0;
+      const float hs = (float)(h * 0.42 * k), cx = x + h * 0.30f + h * 0.18f, cy = y + h * 0.53f;
+      GraphicsPath heart;   // two lobes and a point, centred on cx, cy
+      heart.AddBezier(PointF(cx, cy + hs * 0.55f), PointF(cx - hs * 0.9f, cy - hs * 0.05f), PointF(cx - hs * 0.55f, cy - hs * 0.75f), PointF(cx, cy - hs * 0.30f));
+      heart.AddBezier(PointF(cx, cy - hs * 0.30f), PointF(cx + hs * 0.55f, cy - hs * 0.75f), PointF(cx + hs * 0.9f, cy - hs * 0.05f), PointF(cx, cy + hs * 0.55f));
+      heart.CloseFigure();
+      SolidBrush pink(argb(0xFF8FD0)); g.FillPath(&pink, &heart);
+      text.reset(new SolidBrush(argb(0xFFE3F6)));
+      break;
+    }
+    case TAG_RED: {   // YouGame red, dark letters
+      LinearGradientBrush br(PointF(0, y), PointF(0, y + h), argb(0xF0484B), argb(0xC8262C));
+      g.FillPath(&br, &outer);
+      text.reset(new SolidBrush(argb(0x1F0607)));
+      break;
+    }
+    case TAG_SPIN_BORDER: default: {   // a turning purple / pink / blue edge
+      LinearGradientBrush br(RectF(x, y, w, h), argb(purple), argb(0x5BC0FF), (REAL)std::fmod(t * 120.0, 360.0));
+      const Color c[4] = {argb(purple), argb(0xFF8FD0), argb(0x5BC0FF), argb(purple)}; const REAL at[4] = {0, 0.35f, 0.7f, 1};
+      br.SetInterpolationColors(c, at, 4);
+      Pen pen(&br, edge); g.DrawPath(&pen, &ring);
+      break;
+    }
+  }
+  Font font(dc, f);
+  StringFormat fmt; fmt.SetAlignment(StringAlignmentCenter); fmt.SetLineAlignment(StringAlignmentCenter);
+  fmt.SetFormatFlags(StringFormatFlagsNoWrap | StringFormatFlagsNoClip);
+  const float lead = (float)tag_lead(nt, h);
+  g.DrawString(tag, -1, &font, RectF(x + lead, y + h * 0.04f, w - lead, h), &fmt, text.get());
 }
 int my_tier(const Data& d) { return my_tier_of(d); }
 void draw_tier_badge(HDC dc, int tier, int x, int y, int px) { g_exact_px = true; badge(dc, tier, x, y, px); g_exact_px = false; }

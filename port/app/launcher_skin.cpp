@@ -13,6 +13,7 @@
 #include <gdiplus.h>
 #include "launcher_melee_look.h"
 #include "launcher_yglobby.h"
+#include "launcher_yougame.h"
 #include "launcher_room.h"
 #include "launcher_lang.h"
 
@@ -50,7 +51,8 @@ bool g_tracking = false;
 std::wstring g_toast; ULONGLONG g_toast_until = 0;
 ULONG_PTR g_gdiplus = 0;
 
-enum Act { A_BUILD_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_STATUS, A_RAIL_ART, A_WATCH_PLAYER, A_NAV, A_PLAY_OFFLINE, A_QUEUE, A_JOIN_CODE, A_CREATE, A_ROOM, A_WATCH, A_RAIL_TAB, A_ELO, A_TOOL, A_ME, A_MY_MAIN, A_LEAVE_ROOM };
+enum Act { A_BUILD_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_STATUS, A_RAIL_ART, A_WATCH_PLAYER, A_NAV, A_PLAY_OFFLINE, A_QUEUE, A_JOIN_CODE, A_CREATE, A_ROOM, A_WATCH, A_RAIL_TAB, A_ELO, A_TOOL, A_ME, A_MY_MAIN, A_LEAVE_ROOM, A_PLAY_LISTED };
+std::function<std::wstring(const std::string&)> g_play_listed;   // set_play_listed
 struct Hit { RECT r; int act, arg; };
 std::vector<Hit> g_hits;
 
@@ -345,10 +347,23 @@ void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
   // the queues and your rank
   fill_box(dc, 244, 80, 720, 130, 10, P.raised);
   const wchar_t* q[3] = {L"Play unranked", L"Play ranked", L"Play 2v2"};
+  // YouGame has not listed this release yet (it refuses its modes until it does): the way to the one it lists, in
+  // place of the queue counts, which are not this release's (owner 11-29: "make the message clearer ... and a
+  // rollback to previous version button").
+  const launcher::yougame::Allowed listed = g_play_listed ? launcher::yougame::listed_older() : launcher::yougame::Allowed{};
   for (int i = 0; i < 3; ++i) {
     const double y = 92 + 37 * i;
     frame_button(dc, 264, y, 190, 32, q[i], 21, A_QUEUE, i);
-    if (d.known) { icon(dc, i == 2 ? I_FRIEND : I_PEOPLE, 468, y + 8.5, 15, P.text2); tx(dc, fill(L"{} in queue", std::to_wstring(d.waiting[i])), 488, y + 7.5, g_f13, P.text2); }
+    if (d.known && listed.version.empty()) { icon(dc, i == 2 ? I_FRIEND : I_PEOPLE, 468, y + 8.5, 15, P.text2); tx(dc, fill(L"{} in queue", std::to_wstring(d.waiting[i])), 488, y + 7.5, g_f13, P.text2); }
+  }
+  if (!listed.version.empty()) {
+    const std::wstring older(listed.version.begin(), listed.version.end());
+    std::wstring ours; for (const char* c = MELEE_PORT_VERSION; *c; ++c) ours += (wchar_t)*c;
+    tx(dc, fill(L"YouGame has not added {} yet.", ours), 468, 95, g_f13b, P.text, 250);
+    tx(dc, fill(L"Its modes play on {} until it does.", older), 468, 115, g_f12, P.dim, 250);
+    const std::wstring label = fill(L"Play YouGame on {}", older);
+    const double bw = text_w(dc, g_f13, label) * 96.0 / dpi() + 28;
+    outline_button(dc, 468, 145, bw, 32, label, true, false, A_PLAY_LISTED, 0);
   }
   {
     const int t = d.me_known ? launcher::yglobby::my_tier(d) : -1;
@@ -556,6 +571,12 @@ void spectate_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
 }
 
 // ---------------------------------------------------------------- the rail (272 px)
+RECT g_tag_rect{};   // where an animated tag was drawn this paint (the list it is in), else empty
+constexpr UINT_PTR kTagTimer = 7;
+bool tag_should_move() {
+  if (!g_window || !IsWindowVisible(g_window) || IsIconic(g_window)) return false;
+  HWND fg = GetForegroundWindow(); return fg && GetAncestor(fg, GA_ROOT) == GetAncestor(g_window, GA_ROOT);
+}
 void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
   const double L0 = W * 96.0 / dpi() - 272;   // 992 in a 1264 px window
   { RECT r{X(L0), 0, W, H}; HBRUSH b = CreateSolidBrush(P.shell); FillRect(dc, &r, b); DeleteObject(b);
@@ -605,13 +626,20 @@ void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
     if (pl.friend_) { icon(dc, I_FRIEND, nx, ty + 0.6, 12, P.accent); nx += 18; }
     {
       const std::wstring shown = pl.you ? pl.name + L" (you)" : pl.name;
-      const bool dev = launcher::yglobby::is_dev(pl);
-      const double room = x0 + 177 - nx - (dev ? 32 : 0);
+      const launcher::yglobby::NameTag* tag = launcher::yglobby::tag_of(pl);
+      const double tw = tag ? text_w(dc, g_f11b, tag->word) * 96.0 / dpi() + 10 + launcher::yglobby::tag_lead(*tag, 14) : 0;
+      const bool by_badge = tag && launcher::yglobby::tag_beside_badge();
+      const double tag_right = (pl.in_match && !pl.you) ? x0 + 180 : x0 + 213;
+      const double room = by_badge ? tag_right - 12 - tw - nx : x0 + 177 - nx - (tag ? tw + 5 : 0);
       mt(dc, shown, nx, ty, 17, RGB(240, 240, 240), room);
-      if (dev) {   // the DEV pill after the name (owner 11-29)
-        const double px = nx + std::min(mw(dc, shown, 17) * 96.0 / dpi(), room) + 5;
-        fill_box(dc, px, ty + 1, 28, 14, 4, RGB(0x93, 0x63, 0xD6));   // Kuromi purple (owner 11-29)
-        tx(dc, L"DEV", px + 4, ty + 0.5, g_f12, RGB(255, 255, 255));
+      if (by_badge) {   // beside the badge, on the row's centre like it (owner 11-29 option)
+        const double ph = 14;
+        launcher::yglobby::draw_tag(dc, R(tag_right - 6 - tw, y + (h - ph) / 2, tw, ph), *tag, g_f11b, P.shell);
+        g_tag_rect = R(L0, 98, 272, bottom - 98);
+      } else if (tag) {   // the tag after the name (owner 11-29), centred on the name's own cell (owner 11-29: it floated)
+        const double px = nx + std::min(mw(dc, shown, 17) * 96.0 / dpi(), room) + 5, ph = 14, py = ty + (17 * 0.78 - ph) / 2;
+        launcher::yglobby::draw_tag(dc, R(px, py, tw, ph), *tag, g_f11b, P.shell);
+        g_tag_rect = R(L0, 98, 272, bottom - 98);
       }
     }
     const int t = launcher::yglobby::tier_of_rating(pl.rating);
@@ -677,6 +705,10 @@ void grain(HDC dc, RECT r) {
 }
 
 void paint(HDC target) {
+  g_tag_rect = RECT{};
+  struct TagTimer { ~TagTimer() {   // an animated tag on screen: its list repaints (only in front, never behind a game)
+    if (!IsRectEmpty(&g_tag_rect) && launcher::yglobby::tag_animating() && tag_should_move()) SetTimer(g_window, kTagTimer, 50, nullptr);
+  } } tag_timer;
   RECT client{}; GetClientRect(g_window, &client); const int W = client.right, H = client.bottom;
   { const int real = GetDpiForWindow(g_window);
     const double f = g_compact ? 1.0 : std::min({1.0, W / (1264.0 * real / 96), H / (560.0 * real / 96)});
@@ -708,6 +740,10 @@ void paint(HDC target) {
 }
 
 void toast(const std::wstring& s) { g_toast = L10(s); g_toast_until = GetTickCount64() + 4000; SetTimer(g_window, 1, 4100, nullptr); InvalidateRect(g_window, nullptr, FALSE); }
+}  // namespace
+void set_play_listed(std::function<std::wstring(const std::string&)> handler) { g_play_listed = std::move(handler); }
+void toast_text(const std::wstring& s) { if (g_window) toast(s); }
+namespace {
 
 void act(int a, int arg) {
   const auto d = launcher::yglobby::current();
@@ -763,6 +799,12 @@ void act(int a, int arg) {
       else launcher::yglobby::start_code_sign_in();
       break;
     case A_WATCH_PLAYER: toast(L"Watching in the game needs YouGame's match list and watch tickets. Not out yet."); return;   // no match to open: say so, no browser
+    case A_PLAY_LISTED: {
+      const launcher::yougame::Allowed listed = launcher::yougame::listed_older();
+      if (!listed.version.empty() && g_play_listed) toast(g_play_listed(listed.version));
+      InvalidateRect(g_window, nullptr, FALSE);
+      return;
+    }
     case A_MY_MAIN: { POINT p{}; GetCursorPos(&p); launcher::yglobby::pick_main(g_window, p); break; }
     case A_TOOL:
       if (arg == 0 && g_cb.settings) g_cb.settings();
@@ -785,7 +827,9 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         POINT o{}; GetViewportOrgEx((HDC)wp, &o); SetViewportOrgEx((HDC)wp, o.x + r.left, o.y + r.top, nullptr);
         SendMessageW(e, WM_PRINT, wp, PRF_CLIENT | PRF_ERASEBKGND); RestoreDC((HDC)wp, s); }
       return 0;
-    case WM_TIMER: KillTimer(w, wp); InvalidateRect(w, nullptr, FALSE); return 0;
+    case WM_TIMER:
+      if (wp == kTagTimer) { if (tag_should_move()) InvalidateRect(w, &g_tag_rect, FALSE); else KillTimer(w, wp); return 0; }
+      KillTimer(w, wp); InvalidateRect(w, nullptr, FALSE); return 0;
     case WM_APP + 1: InvalidateRect(w, nullptr, FALSE); return 0;   // the lobby's worker learned something
     case WM_APP + 3: { std::unique_ptr<std::wstring> say((std::wstring*)lp); toast(*say); return 0; }   // a friend request's answer
     case WM_COMMAND: if ((HWND)lp == g_search && HIWORD(wp) == EN_CHANGE) { g_rail_scroll.skip = 0; InvalidateRect(w, nullptr, FALSE); } return 0;

@@ -1595,6 +1595,25 @@ bool take_yougame_restart(std::string& folder, std::string& mode) {
   g_yg_restart_folder.clear(); g_yg_restart_mode.clear();
   return true;
 }
+// The Play page's "Play YouGame on <version>" (YouGame has not listed this release yet): Play starts that release from
+// now on, got first when it is not in Versions (refresh_updater picks it once installed). Owner 11-29.
+std::wstring play_yougame_on(const std::string& version) {
+  const std::string folder_name = version + "-legacy";   // host::updater::install_release's folder
+  if (file_exists(g_dir + "\\Versions\\" + folder_name + "\\melee_source.exe") && safe_version_folder(folder_name)) {
+    g_active_version = folder_name;
+    save_ini();
+    log_line("yougame: Play YouGame on %s: Play starts that release now", version.c_str());
+    if (g_main) InvalidateRect(g_main, nullptr, FALSE);
+    launcher::skin::repaint();
+    return widen("Play now starts " + version + " for YouGame. Choose version takes you back to " MELEE_PORT_VERSION ".");
+  }
+  if (host::updater::rollback_state() != host::updater::RollbackState::Downloading) {
+    g_rollback_consumed = false;
+    host::updater::install_release(version, false, g_dir);
+  }
+  log_line("yougame: Play YouGame on %s: getting it", version.c_str());
+  return widen("Getting " + version + ". Play starts it when it is ready (a minute or two).");
+}
 std::string yougame_restart_older(const launcher::yougame::Allowed& older, const std::string& mode) {
   const std::string folder_name = older.version + "-legacy";   // host::updater::install_release's folder
   const std::string folder = g_dir + "\\Versions\\" + folder_name;
@@ -3290,7 +3309,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (*why != "app") SetForegroundWindow(hwnd);   // back from the sign-in window
       if (!wp && !why->empty()) MessageBoxW(hwnd, widen(*why).c_str(), L"YouGame", MB_OK | MB_ICONINFORMATION);
       if (*why == "app") log_line("yougame: connected with the account signed in to the YouGame app");
-      else log_line("yougame: sign-in window closed (%s)", wp ? "signed in" : why->empty() ? "closed by the player" : why->c_str());
+      else log_line("yougame: sign-in window closed (%s; the page %s)", wp ? "signed in" : why->empty() ? "closed by the player" : why->c_str(),
+                    launcher::yougame::web::last_sign_in_load().empty() ? "never loaded" : launcher::yougame::web::last_sign_in_load().c_str());
       if (g_tab == 0) InvalidateRect(hwnd, nullptr, FALSE);
       // Play opened it (yougame_sign_in_for_play): the game starts now, signed in or not.
       if (g_yg_play_after) { g_yg_play_after = false; start_game(); }
@@ -3696,6 +3716,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
       },
       [hwnd] { PostMessageW(hwnd, WM_APP+57, 0, 0); },
       std::string(MELEE_PORT_VERSION), g_dir});
+  launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
   launcher::egg::init(hwnd);   // the character select's easter egg, over the launcher
   launcher::melee_assets::set_disc(g_iso);   // Melee's hand, frames and font, read from the player's own disc
   if (g_launcher_test && std::getenv("MELEE_LAUNCHER_TEST_ASSETS")) launcher::melee_assets::dump(g_dir);

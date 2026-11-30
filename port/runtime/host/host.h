@@ -18,6 +18,8 @@ namespace host {
 
 struct Options {
   std::string iso;
+  // Start directly on an online mode selected in the launcher.
+  std::string open_mode;
   std::string state_trace;        // optional per-retrace CPU/RAM/ARAM verification CSV
   std::string state_digest;       // per-retrace gameplay state shared with the source build
   std::string log_file;           // console log copy (default melee_port.log in the working directory)
@@ -208,13 +210,18 @@ void request_user_exit();
 void set_replay_viewing(bool on);
 // Local launcher mailbox for an explicitly accepted lobby Direct match.
 // Only a normal completed game with one known winner contributes to W/L history.
-// lras is the No Contest port (-1 when absent). placements holds the four Game End placements.
-void publish_lobby_result(int winner_index, int end_method, int lras = -1, const uint8_t* placements = nullptr);
+// placements: the Game End record's (4, or 6 from a Triples match's record).
+void publish_lobby_result(int winner_index, int end_method, int lras = -1, const uint8_t* placements = nullptr,
+                          int placement_count = 4);
 // Relaunch this executable with the same command line, then shut down the way request_exit does,
 // so the replay is finalised and the pipeline cache written before the new process takes over.
 // Used for settings a running device cannot adopt, the graphics backend being the one that
 // matters today.
-void request_restart();
+void request_restart(const std::string& extra_arguments = {});
+// The next request_restart leaves out `flag path` ("--mod-iso" or "--mod-gci") while `without` is true: a
+// disc or save the command line loaded that the player switched Off on the Mods page in this session, so the
+// restart applies the choice instead of loading it again (restart_args.h). Switching it On again keeps it.
+void restart_without(const std::string& flag, const std::filesystem::path& path, bool without);
 // Called before launching the replacement game process.
 void set_before_restart(void (*hook)());
 // The graphics device was lost (a driver reset, a display change): the game starts again in a new
@@ -250,6 +257,8 @@ double last_sim_frame_ms();            // wall time of the most recent simulatio
 void report_sim_work();                // once, at orderly quit; completed intervals only
 double last_sim_frame_work_ms();       // the same frame without its in-frame pacing waits: the thread's own work            // work time of the most recent simulation frame (sleep excluded)
 bool last_sim_frame_late();          // the most recent frame finished after its 60 Hz deadline (the pacer had nothing to wait)
+double recent_sim_frame_work_ms();   // what 19 of 20 of the last 120 frames' work needed (menus included); any thread
+bool recent_sim_frames_steady();     // at least 60 frames seen and at most 1 in 20 of the last 120 missed its 60 Hz place
 
 // ---- time ----
 constexpr uint64_t TB_HZ = 40500000ull;   // bus clock / 4
@@ -306,6 +315,26 @@ double sleep_slack();
 void set_game_rate(double hz);
 double game_rate();
 bool latency_trace_enabled();
+// Tick re-run (MELEE_TICK_REDO=1, experimental, offline matches only; shim/mu_redo.c). The game keeps
+// the state each tick started from. When the controller changes while the game waits for the next
+// tick, it goes back to that state, reads the controller again and runs and draws the tick a second
+// time, so the change shows a few ms after it happens instead of after the next tick (8.3 ms later on
+// average). The waits between ticks watch the controller and end early for it.
+bool tick_redo_enabled();
+void note_frame_handover();     // every frame, where it is handed to the renderer: says once if frames are being held a tick
+void tick_redo_arm(bool armed);   // after a drawn frame: a state is kept for this tick (false: none)
+bool tick_redo_wanted();          // the game's gate between ticks
+void tick_redo_begin();           // the tick is being run again: host polls stand still meanwhile
+bool tick_redo_active();
+bool tick_redo_presleep();        // before a retrace: false when the wait ended early for a re-run
+// Online late controller read (hle/slippi_online.cpp): the game thread waits here until `seconds` after
+// this tick's place on the 60 Hz schedule (counted as waiting, not as work). Returns the time waited.
+double tick_hold(double seconds);
+// What a pad poll would return now differs from the last poll (window.cpp). Also places the test press
+// MELEE_TEST_MIDTICK_PRESS=<every n ticks>:<ms into the tick> (X on port 1, held 6 ticks), with a
+// latency probe line for it, whether or not the re-run is on.
+bool input_changed_since_poll(double tick_start);
+bool input_midtick_test();
 // Lag test ledger (MELEE_LAGTEST_FLASH, tests): where the whole picture turns white (X) or black (A)
 // for a Lossless adapter lag test, to split its reading into parts. 0 off: the game's own path.
 // 1 "report": the moment the adapter's report with the button arrives, past the game entirely (the
@@ -334,14 +363,13 @@ void mmio_write(uint32_t addr, uint32_t value, int bytes);
 // ---- input ----
 struct PadState { uint16_t button; int8_t stick_x, stick_y, sub_x, sub_y; uint8_t trig_l, trig_r, analog_a, analog_b; int8_t err; };
 void input_poll(PadState out[4]);
+// Triples: pads 5 and 6 as the last input_poll found them (the next connected controllers no port 1-4
+// is set to, or a script's p=5 / p=6); err nonzero when there is none.
+void input_poll_extra(PadState out[2]);
 // The controllers as they are right now, routed to the game's ports exactly as input_poll routes
 // them, with none of input_poll's side effects (no overlay snapshot, no settings chord, no script):
 // for the early-input sampler, which reads between the game's polls on its own thread.
 void input_read_devices(PadState out[4]);
-// Console sessions: same devices, with empty routes disconnected and keyboard fallback behind
-// every connected controller (including an adapter plugged into physical port 2-4).
-// Publishes live UI/chords from this one read, before console_hardware applies capture.
-void input_read_console_devices(PadState out[4]);
 // The key bound to a GameCube button (a PAD bit, 0x0010 for Z) when the game's `port` (0-3) was fed by
 // the keyboard on the last read, for on-screen prompts: "Hold E to disconnect", not "Hold Z". Writes a
 // short name and returns true; false for a controller, an unbound button or an unusual key, when the
@@ -389,6 +417,11 @@ std::vector<std::string> phob_setup_list();
 bool phob_setup_delete(const std::string& name);
 bool phob_setup_save(const std::string& name, const phob::Settings& s, bool with_calibration);
 bool phob_setup_load(const std::string& name, phob::Settings& s);
+// Copies of each port's settings (PhobGCC\Backups): one at every start and one before anything that replaces
+// them wholesale (a setup load, a reset, a calibration), the newest 20 per port. Restore puts back the newest
+// copy that differs from `s`; false when there is none.
+void phob_backup(int port);
+bool phob_backup_restore(int port, phob::Settings& s);
 // Measured incoming USB reports per second, shared by the four adapter sockets; zero if stale.
 double gcadapter_poll_rate_hz();
 // Why a plugged-in adapter cannot be read (another program has it, no driver), in words for the

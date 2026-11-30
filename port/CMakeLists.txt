@@ -37,6 +37,21 @@ endfunction()
 # The launchers read Dolphin RVZ/WIA disc images through this (port/app/disc_rvz.cpp).
 include("${CMAKE_CURRENT_SOURCE_DIR}/app/disc_rvz.cmake")
 option(MELEE_NO_SLIPPI "Build only melee_source, without the Slippi layer" OFF)
+# Chat's hidden-word list (runtime/hle/chat_hidden_words.txt, a plain word a line) as a header the runtime
+# compiles in; rewritten only when the list changes.
+set(MELEE_CHAT_WORDS "${CMAKE_CURRENT_SOURCE_DIR}/runtime/hle/chat_hidden_words.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MELEE_CHAT_WORDS}")
+file(READ "${MELEE_CHAT_WORDS}" MELEE_CHAT_WORDS_TEXT)
+set(MELEE_CHAT_GENERATED "${CMAKE_CURRENT_BINARY_DIR}/chat_generated")
+file(WRITE "${MELEE_CHAT_GENERATED}/chat_hidden_words.h.new"
+  "// Generated from runtime/hle/chat_hidden_words.txt by port/CMakeLists.txt.
+#pragma once
+namespace chat {
+inline constexpr const char* kHiddenWords = R\"WORDS(${MELEE_CHAT_WORDS_TEXT})WORDS\";
+}
+")
+configure_file("${MELEE_CHAT_GENERATED}/chat_hidden_words.h.new" "${MELEE_CHAT_GENERATED}/chat_hidden_words.h" COPYONLY)
+
 if(MELEE_NO_SLIPPI)
   message(STATUS "melee: CPU baseline ${MELEE_CPU_BASELINE}, Source Port without the Slippi layer")
   # Two generated headers are all this build reads from the translation folder (the HLE prototypes
@@ -51,7 +66,7 @@ if(MELEE_NO_SLIPPI)
     "${CMAKE_CURRENT_SOURCE_DIR}/runtime/ppc/leaf_translator.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/runtime/ppc/ram_translator.cpp")
   foreach(ns_removed
       runtime/hle/exi_slippi.cpp runtime/hle/slippi_net.cpp runtime/hle/slippi_mm_service.cpp runtime/hle/slippi_online.cpp runtime/hle/slippi_spectate.cpp
-      runtime/hle/slippi_report.cpp runtime/hle/slippi_playback.cpp runtime/hle/native_practice.cpp
+      runtime/hle/slippi_report.cpp runtime/hle/slippi_playback.cpp runtime/hle/native_practice.cpp runtime/hle/menu_label_art.cpp
       runtime/hle/native_practice_model.cpp runtime/hle/native_replay_stream.cpp runtime/hle/jukebox.cpp
       runtime/hle/slippi_arena.cpp runtime/hle/arena_feed.cpp runtime/gx/arena_panel.cpp   # arena rooms ride on Slippi Direct
       runtime/host/hackpack_ai.cpp runtime/host/static_gecko.cpp)   # the Static Recomp's loader for the pack's AI block
@@ -106,7 +121,7 @@ if(MELEE_NO_SLIPPI)
     set_source_files_properties(${MELEE_ASIO_SOURCES} PROPERTIES COMPILE_OPTIONS "/UUNICODE;/U_UNICODE;/W0")
     target_link_libraries(runtime_ns PUBLIC advapi32)
   endif()
-  target_include_directories(runtime_ns PRIVATE third_party/onnxruntime/include)
+  target_include_directories(runtime_ns PRIVATE third_party/onnxruntime/include "${MELEE_CHAT_GENERATED}")
   target_include_directories(runtime_ns PUBLIC runtime/ppc runtime/host runtime/hle runtime/gx runtime/mu_net
     "${PORT_GEN}" "${PROJECT_SOURCE_DIR}/native" third_party)
   target_compile_features(runtime_ns PUBLIC cxx_std_17)
@@ -283,7 +298,7 @@ ${melee_dxc_err}")
   # further down, plus MELEE_NO_SLIPPI. With it the lobby needs no Slippi account, an accepted match
   # starts melee_source with --p2p-* (a peer-to-peer session), and automatic pairing is offered.
   # When the normal target's sources or settings change below, change them here as well.
-  add_executable(melee_unlocked WIN32 app/launcher_mod_catalog.cpp runtime/host/mod_scan.cpp runtime/host/mod_profile.cpp app/launcher.cpp app/launcher_replay_data.cpp app/launcher_lobby.cpp app/launcher_lobby_p2p.cpp
+  add_executable(melee_unlocked WIN32 app/launcher_mod_catalog.cpp runtime/host/mod_scan.cpp runtime/host/mod_profile.cpp app/launcher.cpp app/launcher_replay_data.cpp app/slippi_profile_fetch.cpp app/launcher_lobby.cpp app/launcher_lobby_p2p.cpp
     third_party/dht/dht.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
     runtime/host/updater.cpp runtime/host/net_trace_read.cpp app/launcher_trace_view.cpp app/launcher.rc)
   set_target_properties(melee_unlocked PROPERTIES OUTPUT_NAME MeleeUnlockedLauncher)
@@ -875,7 +890,7 @@ target_compile_definitions(runtime PRIVATE
   MELEE_PLAYBACK_GCT_BASE=${MELEE_PLAYBACK_GCT_BASE}u MELEE_PLAYBACK_GCT_SIZE=${MELEE_PLAYBACK_GCT_SIZE}u)
 target_include_directories(runtime PUBLIC runtime/ppc runtime/host runtime/hle runtime/gx "${PORT_GEN}" "${PROJECT_SOURCE_DIR}/native" third_party)
 # onnxruntime (MIT) C API for Phillip's policies (Fight a pro); the DLL is loaded at run time from beside the game.
-target_include_directories(runtime PRIVATE third_party/onnxruntime/include)
+target_include_directories(runtime PRIVATE third_party/onnxruntime/include "${MELEE_CHAT_GENERATED}")
 target_compile_features(runtime PUBLIC cxx_std_17)
 target_compile_options(runtime PRIVATE /EHsc ${MELEE_ARCH_FLAG} /fp:precise /W3)
 target_compile_definitions(runtime PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)
@@ -1060,7 +1075,7 @@ if(MELEE_CPU_BASELINE STREQUAL "AVX2")
 endif()
 
 # Melee Unlocked client: Win32 launcher (Play page, Build tab, self-update). No runtime dependency.
-add_executable(melee_unlocked WIN32 app/launcher_mod_catalog.cpp runtime/host/mod_scan.cpp runtime/host/mod_profile.cpp app/launcher.cpp app/launcher_replay_data.cpp app/launcher_lobby.cpp app/launcher_lobby_p2p.cpp
+add_executable(melee_unlocked WIN32 app/launcher_mod_catalog.cpp runtime/host/mod_scan.cpp runtime/host/mod_profile.cpp app/launcher.cpp app/launcher_replay_data.cpp app/slippi_profile_fetch.cpp app/launcher_lobby.cpp app/launcher_lobby_p2p.cpp
   third_party/dht/dht.c third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c
   runtime/host/updater.cpp runtime/host/net_trace_read.cpp app/launcher_trace_view.cpp app/launcher.rc)
 set_target_properties(melee_unlocked PROPERTIES OUTPUT_NAME MeleeUnlockedLauncher)
@@ -1435,3 +1450,35 @@ add_test(NAME port_phob COMMAND port_phob_test)
 
 # The local-only NVIDIA integrator (see melee_add_local_nvidia_integrator at the top).
 melee_add_local_nvidia_integrator(runtime melee_port melee_source)
+
+add_executable(port_restart_args_test tests/restart_args_test.cpp runtime/host/restart_args.cpp)
+target_include_directories(port_restart_args_test PRIVATE runtime/host)
+target_compile_features(port_restart_args_test PRIVATE cxx_std_17)
+target_compile_options(port_restart_args_test PRIVATE /EHsc)
+add_test(NAME port_restart_args COMMAND port_restart_args_test)
+
+add_executable(port_gc_adapter_origin_test tests/gc_adapter_origin_test.cpp runtime/host/phob.cpp)
+target_include_directories(port_gc_adapter_origin_test PRIVATE runtime/host runtime/ppc runtime/hle third_party/libusb/libusb)
+target_compile_features(port_gc_adapter_origin_test PRIVATE cxx_std_17)
+target_compile_options(port_gc_adapter_origin_test PRIVATE /EHsc)
+target_compile_definitions(port_gc_adapter_origin_test PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(port_gc_adapter_origin_test PRIVATE port_libusb setupapi hid winmm)
+add_test(NAME port_gc_adapter_origin COMMAND port_gc_adapter_origin_test)
+
+add_executable(port_late_read_test tests/late_read_test.cpp)
+target_include_directories(port_late_read_test PRIVATE runtime/host)
+target_compile_features(port_late_read_test PRIVATE cxx_std_17)
+target_compile_definitions(port_late_read_test PRIVATE NOMINMAX)
+target_compile_options(port_late_read_test PRIVATE /EHsc /utf-8)
+add_test(NAME port_late_read COMMAND port_late_read_test)
+
+add_executable(port_chat_wire_test tests/chat_wire_test.cpp)
+target_include_directories(port_chat_wire_test PRIVATE runtime/hle)
+target_compile_features(port_chat_wire_test PRIVATE cxx_std_17)
+target_compile_options(port_chat_wire_test PRIVATE /EHsc /utf-8)
+add_test(NAME port_chat_wire COMMAND port_chat_wire_test)
+
+add_executable(port_phob_backup_test tests/phob_backup_test.cpp runtime/host/phob_store.cpp runtime/host/phob.cpp)
+target_include_directories(port_phob_backup_test PRIVATE runtime/host runtime/ppc runtime ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(port_phob_backup_test PRIVATE cxx_std_17)
+add_test(NAME port_phob_backup COMMAND port_phob_backup_test)

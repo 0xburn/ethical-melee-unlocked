@@ -4,6 +4,7 @@
 #include "slippi_agent_lock.h"
 #include "test_env.h"
 #include "slippi_net.h"
+#include "../host/mu_plugin.h"
 #include "slippi_address.h"
 #include "slippi_netplay_receive.h"
 #include "slippi_gone_port.h"
@@ -15,9 +16,11 @@
 #include "early_input.h"
 #include "lcancel.h"   // automatic L-cancel, announced in the build message
 #include "gecko_session.h"   // Gecko codes agreed for the match, locked with each selection
+#include "chat.h"            // chat: the capability bit (chat::offered)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <cerrno>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -594,6 +597,7 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
         std::lock_guard<std::mutex> lk(timing_mutex_);
         FrameTiming timing = last_frame_timing_[pidx];
         if (!has_game_started_) { timing.frame = 0; timing.time_us = cur_time; }
+        if (frame > remote_arrival_[pidx].frame) remote_arrival_[pidx] = {frame, cur_time};
         int64_t opponent_send_time_us = (int64_t)cur_time - (int64_t)(ping_us_[pidx] / 2);
         int64_t frame_diff_offset_us = 16683 * ((int64_t)timing.frame - frame);
         int64_t time_offset_us = opponent_send_time_us - (int64_t)timing.time_us + frame_diff_offset_us;
@@ -748,6 +752,11 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       const bool has_caps3 = caps2 && (packet >> caps3);
       uint8_t colour1 = 0, colour2 = 0;
       const bool has_colours = has_caps3 && (packet >> colour1) && (packet >> colour2);
+      uint8_t caps4 = 0;
+      const bool has_caps4 = has_colours && (packet >> caps4);
+      host::log("slippi: build bytes caps %02X caps2 %02X caps3 %s%02X colours %s caps4 %s%02X digest %zu",
+                caps, caps2, has_caps3 ? "" : "none ", caps3, has_colours ? "yes" : "no", has_caps4 ? "" : "none ", caps4,
+                rules_digest.size());
       const uint8_t layout = !caps2 ? 0 : has_caps3 ? 2 : 1;
       // Melee Unlocked 0.9.200 to 0.9.211: 0x10 arena rooms, 0x20 automatic L-cancel, 0x40 Gecko codes.
       const bool upstream_arena = !caps2 && (caps & 0x10), upstream_lcancel = !caps2 && (caps & 0x20),
@@ -786,6 +795,9 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
         remote_build_[pidx].warmup = warmup;
         remote_build_[pidx].pause_rule = has_caps3 && (caps3 & MU_BUILD_CAPS3_PAUSE_RULE) != 0;
         remote_build_[pidx].no_pause = remote_build_[pidx].pause_rule && (caps3 & MU_BUILD_CAPS3_NO_PAUSE) != 0;
+        remote_build_[pidx].arena_ffa = has_caps3 && (caps3 & MU_BUILD_CAPS3_ARENA_FFA) != 0;
+        remote_build_[pidx].media = has_caps4 && (caps4 & MU_BUILD_CAPS4_MEDIA) != 0 && mu_plugin::media_loaded();
+        remote_build_[pidx].chat = has_caps4 && (caps4 & MU_BUILD_CAPS4_CHAT) != 0;
         remote_build_[pidx].port_colour[0] = has_colours && colour1 >= 1 && colour1 <= 4 ? (int8_t)(colour1 - 1) : (int8_t)-1;
         remote_build_[pidx].port_colour[1] = has_colours && colour2 >= 1 && colour2 <= 4 ? (int8_t)(colour2 - 1) : (int8_t)-1;
         if (warmup && remote_warmup_[pidx].load(std::memory_order_relaxed) < 0) remote_warmup_[pidx].store(0, std::memory_order_relaxed);
@@ -920,6 +932,22 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       gecko_inbox_.emplace_back(packet.data() + head, packet.data() + packet.size());
       break;
     }
+    case NP_MSG_MU_CHAT: {
+      // 'M' 'U' 'T' ... (chat_wire.h) from a peer that announced chat. Kept with the port of its connection
+      // for the game thread, which decodes it and names the sender from its own session (chat.cpp).
+      if (packet.size() < 12 || packet.size() > 1024 || packet.data()[1] != 'M' || packet.data()[2] != 'U' || packet.data()[3] != 'T') break;
+      const int machine = SenderPort(peer);
+      const uint8_t pidx = PlayerIdxFromPort(machine >= 0 ? (uint8_t)machine : packet.data()[6]);
+      if (pidx >= remote_player_count_) break;
+      {
+        std::lock_guard<std::mutex> lk(build_mutex_);
+        if (!remote_build_[pidx].chat) break;
+      }
+      std::lock_guard<std::mutex> lk(mu_chat_mutex_);
+      if (mu_chat_inbox_.size() >= 64) { host::log("slippi: chat inbox full, message dropped"); break; }
+      mu_chat_inbox_.emplace_back(machine, std::vector<uint8_t>(packet.data() + 1, packet.data() + packet.size()));
+      break;
+    }
     case NP_MSG_MU_WARMUP: {
       // 'M' 'U' 'W' version, sender port, state (1 warming up in Training, 0 on the character select),
       // then the character picked on the select and its costume (0xFF: none yet), from a peer that
@@ -938,6 +966,24 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       remote_pick_[pidx].store(character < 26 ? (int32_t)(character << 8 | costume) : -1, std::memory_order_relaxed);
       const int8_t was = remote_warmup_[pidx].exchange(state ? 1 : 0, std::memory_order_relaxed);
       if (was != (state ? 1 : 0)) host::log("slippi: opponent %u %s", port, state ? "went to warm up in Training" : "is back on the character select");
+      break;
+    }
+    case NP_MSG_MU_MEDIA: {
+      // 'M' 'U' 'M' ... (the plugin decodes and checks it), from a peer that announced it, while the plugin is loaded.
+      // The sender's port is the connection's own: one connection speaks for its own player.
+      if (!mu_plugin::media_loaded()) break;
+      const int sender = SenderPort(peer);
+      uint8_t port;
+      if (sender >= 0) port = (uint8_t)sender;
+      else if (remote_player_count_ == 1) port = (uint8_t)(1 - player_idx_);   // one opponent: the sender
+      else break;
+      const uint8_t pidx = PlayerIdxFromPort(port);
+      if (pidx >= remote_player_count_) break;
+      {
+        std::lock_guard<std::mutex> lk(build_mutex_);
+        if (!remote_build_[pidx].media) break;
+      }
+      if (packet.size() > 1 && packet.size() <= 192) mu_plugin::room_message(1, port, packet.data() + 1, packet.size() - 1);
       break;
     }
     case NP_MSG_SLIPPI_CONN_SELECTED: break;
@@ -1037,7 +1083,6 @@ void NetplayClient::SendBuild() {
   // Capabilities: bit 0, this side takes early inputs. Older builds stop reading before this byte.
   const bool early = online::early_inputs_accept();
   // Bit 1: pre-match pings; bit 2: Static engine; bit 3: ranked rules digest follows.
-  // A kept search (the player away from its select, session_mode() -1 meanwhile) is still its mode's.
 
   uint8_t caps = (uint8_t)((early ? 1 : 0) | 2 | (me.static_engine ? 4 : 0));
   // MU_SETUP_HASH_CAP: this side sends its match setup hash and waits for the peer's. Tests only:
@@ -1051,8 +1096,8 @@ void NetplayClient::SendBuild() {
   const bool no_pause = !online::config().direct_pause.load();
   sent_no_pause_.store(no_pause);
   const uint8_t caps3 = (uint8_t)(0x04 | (setup_hash_on ? 0x08 : 0) |
-                                  MU_BUILD_CAPS3_WARMUP | MU_BUILD_CAPS3_PAUSE_RULE | (no_pause ? MU_BUILD_CAPS3_NO_PAUSE : 0));
-    caps = (uint8_t)((caps & 0x0F) | 0x10 | (lcancel::automatic_active_online() ? 0x20 : 0) | 0x40 | MU_BUILD_CAPS_UPSTREAM_WARMUP);
+                                  MU_BUILD_CAPS3_WARMUP | MU_BUILD_CAPS3_ARENA_FFA | MU_BUILD_CAPS3_PAUSE_RULE | (no_pause ? MU_BUILD_CAPS3_NO_PAUSE : 0));
+  caps = (uint8_t)((caps & 0x0F) | 0x10 | (lcancel::automatic_active_online() ? 0x20 : 0) | 0x40 | MU_BUILD_CAPS_UPSTREAM_WARMUP);
   *p << caps;
   // Then the player's own shield colour ("Shield colours", Online): a byte 1 and the three RGB bytes, or
   // a byte 0. Builds before it stop reading at the capabilities byte.
@@ -1074,6 +1119,10 @@ void NetplayClient::SendBuild() {
     sent_port_colour_.store((c0 & 0xFF) | ((c1 & 0xFF) << 8));
     *p << (uint8_t)(c0 + 1) << (uint8_t)(c1 + 1);
   }
+  // The fourth capability byte (MU_BUILD_CAPS4_*). Older builds stop reading at the port colours.
+  // With the SHFFL plugin loaded (host/mu_plugin.h) it also says Together messages are taken; without it, as before.
+  *p << (uint8_t)((mu_plugin::media_loaded() ? MU_BUILD_CAPS4_MEDIA : 0) |
+                  (chat::offered() ? MU_BUILD_CAPS4_CHAT : 0));
   host::log("slippi: sending build: %s%s%s", me.mod_view ? "mod " : "retail game", me.mod_view ? name.c_str() : "",
             early ? " (takes early inputs)" : "");
   SendAsync(std::move(p));
@@ -1154,6 +1203,42 @@ void NetplayClient::SendWarmup(bool warming, uint8_t character, uint8_t costume)
   *p << (uint8_t)NP_MSG_MU_WARMUP << (uint8_t)'M' << (uint8_t)'U' << (uint8_t)'W' << (uint8_t)1 << player_idx_
      << (uint8_t)(warming ? 1 : 0) << character << costume;
   SendAsync(std::move(p));
+}
+
+
+bool NetplayClient::SendChat(const std::vector<uint8_t>& message) {
+  if (message.size() < 11 || message.size() > 1000) return false;
+  if (status_.load(std::memory_order_acquire) != ConnectStatus::CONNECTED) return false;
+  auto p = std::make_unique<Packet>();
+  *p << (uint8_t)NP_MSG_MU_CHAT;
+  p->append(message.data(), message.size());
+  SendAsync(std::move(p));   // the send loop gives it only to peers whose build takes it, in its to-mask
+  return true;
+}
+
+bool NetplayClient::PopChat(std::vector<uint8_t>& out, int* machine_port) {
+  std::lock_guard<std::mutex> lk(mu_chat_mutex_);
+  if (mu_chat_inbox_.empty()) return false;
+  if (machine_port) *machine_port = mu_chat_inbox_.front().first;
+  out = std::move(mu_chat_inbox_.front().second);
+  mu_chat_inbox_.pop_front();
+  return true;
+}
+
+
+void NetplayClient::SendMedia(const uint8_t* bytes, size_t size) {
+  if (status_.load(std::memory_order_acquire) != ConnectStatus::CONNECTED || !bytes || !size || size > 190) return;
+  if (!AnyMediaPeer()) return;   // nobody on the other side reads them: no message at all
+  auto p = std::make_unique<Packet>();
+  *p << (uint8_t)NP_MSG_MU_MEDIA;
+  for (size_t i = 0; i < size; ++i) *p << bytes[i];
+  SendAsync(std::move(p));
+}
+
+bool NetplayClient::AnyMediaPeer() {
+  std::lock_guard<std::mutex> lk(build_mutex_);
+  for (int i = 0; i < remote_player_count_; ++i) if (remote_build_[i].media) return true;
+  return false;
 }
 
 bool NetplayClient::PopGecko(std::vector<uint8_t>& out) {
@@ -1378,6 +1463,18 @@ void NetplayClient::Send(Packet& packet) {
       std::lock_guard<std::mutex> lk(build_mutex_);
       if (i >= (size_t)REMOTE_PLAYER_MAX || !remote_build_[i].gecko) continue;
     }
+    if (mid == NP_MSG_MU_MEDIA) {
+      std::lock_guard<std::mutex> lk(build_mutex_);
+      if (i >= (size_t)REMOTE_PLAYER_MAX || !remote_build_[i].media) continue;
+    }
+    if (mid == NP_MSG_MU_CHAT) {
+      // Only to a peer whose build takes chat and, for a team line, who is on the team (the to-mask);
+      // reliable, on the control channel.
+      std::lock_guard<std::mutex> lk(build_mutex_);
+      if (i >= (size_t)REMOTE_PLAYER_MAX || !remote_build_[i].chat) continue;
+      const uint8_t to = packet.size() > 7 ? packet.data()[7] : 0;
+      if (to && (remote_build_[i].port >= 8 || !(to & (1u << remote_build_[i].port)))) continue;
+    }
     if (mid == NP_MSG_MU_WARMUP) {
       // Only to a peer whose build said it reads them; reliable, on the control channel.
       std::lock_guard<std::mutex> lk(build_mutex_);
@@ -1405,6 +1502,17 @@ void NetplayClient::Send(Packet& packet) {
 // the throttle at full, and ENet sends the setting to the peer too (Slippi 3.7.0).
 static void disable_packet_throttle_drops(ENetPeer* peer) {
   enet_peer_throttle_configure(peer, ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION, 0);
+}
+
+void NetplayClient::Abandon() {
+  do_loop_.store(false);
+  if (client_) wakeup_thread(client_);
+  if (thread_.joinable()) thread_.join();
+  status_.store(ConnectStatus::DISCONNECTED, std::memory_order_release);
+  for (auto& conn : active_connections_) for (auto& peer : conn.second) enet_peer_reset(peer.first);
+  active_connections_.clear();
+  for (auto& a : player_active_) a.store(false, std::memory_order_release);
+  server_.clear();   // nothing left for the destructor's Disconnect to wait on
 }
 
 void NetplayClient::Disconnect() {
@@ -1435,7 +1543,7 @@ void NetplayClient::SendAsync(std::unique_ptr<Packet> packet) {
 
 void NetplayClient::ThreadFunc() {
   uint64_t start_time = time_ms();
-  const uint64_t timeout = kConnectTimeoutMs;
+  const uint64_t timeout = remote_player_count_ > 1 ? 20000 : kConnectTimeoutMs;
   std::vector<bool> connections(remote_player_count_, false);
   std::vector<ENetAddress> remote_addrs;
   for (int i = 0; i < remote_player_count_; ++i) remote_addrs.push_back(server_[i] ? server_[i]->address : ENetAddress{});
@@ -1571,6 +1679,10 @@ void NetplayClient::ThreadFunc() {
     if (status_.load(std::memory_order_acquire) == ConnectStatus::CONNECTED && time_ms() >= next_ping_ms) {
       next_ping_ms = time_ms() + 100;
       SendPrematchPing();
+      uint32_t rtt = 0;
+      for (int i = 0; i < remote_player_count_ && i < (int)server_.size(); ++i)
+        if (server_[i]) rtt = std::max<uint32_t>(rtt, std::max<uint32_t>(1, server_[i]->roundTripTime));
+      connection_ping_ms_.store(rtt, std::memory_order_relaxed);
     }
     // Everyone can be halted waiting on a dropped player, when no packet arrives to wake this thread.
     const bool waiting_on_drop = ProcessPlayerDrops();
@@ -1660,6 +1772,7 @@ void NetplayClient::StartSlippiGame() {
     std::lock_guard<std::mutex> lk(timing_mutex_);
     has_game_started_ = false;
     for (int i = 0; i < remote_player_count_; ++i) last_frame_timing_[i] = {0, time_us()};
+    for (auto& a : remote_arrival_) a = {};
   }
   {
     std::lock_guard<std::mutex> lk(ack_mutex_);
@@ -1923,6 +2036,22 @@ double NetplayClient::GetAndResetAvgPingMs() {
   uint64_t count = ping_sample_count_.exchange(0, std::memory_order_relaxed);
   return count ? (double)sum / (double)count / 1000.0 : 0.0;
 }
+bool NetplayClient::RemotePadEarlyMs(int32_t frame, double* early_ms) {
+  const uint64_t now = time_us();
+  bool any = false;
+  double least = 0.0;
+  std::lock_guard<std::mutex> lk(timing_mutex_);
+  for (int i = 0; i < remote_player_count_; ++i) {
+    if (!player_active_[match_info_.remote[i].player_idx].load(std::memory_order_acquire)) continue;
+    const FrameTiming a = remote_arrival_[i];
+    if (a.frame <= 0) return false;
+    const double early = (double)((int64_t)now - (int64_t)a.time_us) / 1000.0 + ((double)a.frame - (double)frame) * 16.683;
+    if (!any || early < least) least = early;
+    any = true;
+  }
+  if (any) *early_ms = least;
+  return any;
+}
 int32_t NetplayClient::CalcTimeOffsetUs() {
   std::vector<int> offsets;
   for (int i = 0; i < remote_player_count_; ++i) {
@@ -2109,13 +2238,16 @@ static json local_peer_ticket(const UserInfo& me, Matchmaking::OnlinePlayMode mo
                              : r < (int)local_peer.remotes.size() ? local_peer.remotes[r++] : std::string();
     if (local) {
       p["uid"] = me.uid; p["displayName"] = me.display_name; p["connectCode"] = me.connect_code;
+    } else if (local_peer.names.size() == local_peer.remotes.size() && local_peer.codes.size() == local_peer.remotes.size()) {
+      // An arena free-for-all of three: the real players' names and codes (the select shows them).
+      p["uid"] = "arena-" + local_peer.codes[r - 1]; p["displayName"] = local_peer.names[r - 1]; p["connectCode"] = local_peer.codes[r - 1];
     } else if (n == 2) {
       p["uid"] = "local-peer"; p["displayName"] = "Peer"; p["connectCode"] = "PEER#001";
     } else {
       p["uid"] = "local-peer-" + std::to_string(i + 1); p["displayName"] = "Peer " + std::to_string(i + 1);
       p["connectCode"] = "PEER#00" + std::to_string(i + 1);
     }
-    p["port"] = i + 1;
+    p["port"] = local_peer.ports.size() == (size_t)n ? local_peer.ports[i] + 1 : i + 1;
     p["isLocalPlayer"] = local;
     p["ipAddress"] = addr;
     p["ipAddressLan"] = addr;
@@ -2126,7 +2258,7 @@ static json local_peer_ticket(const UserInfo& me, Matchmaking::OnlinePlayMode mo
   resp["type"] = "get-ticket-resp";
   resp["matchId"] = "mode." + std::string(mode_name) + "-local-test";
   resp["players"] = players;
-  resp["isHost"] = local_peer.local_index == 0;
+  resp["isHost"] = local_peer.local_index == 0;   // the first machine decides (port 0 in a setup with Pro AIs)
   if (n == 2) resp["stages"] = {0x2, 0x3, 0x8, 0x1C, 0x1F, 0x20};
   return resp;
 }
@@ -2235,7 +2367,16 @@ std::string Matchmaking::openSlippiTicket(const UserInfo& me) {
     }
     if (forced_port && host_port_ == forced_port)
       host::log(client_ ? "slippi: forced port %d bound" : "slippi: forced port %d bind failed", host_port_);
-    if (!client_) return "Failed to create mm client";
+    if (!client_) {
+      // Every try failed: the last port and the socket error say why (11-27: an Arena search failed this way between
+      // two linked members and the log could not tell a busy port from a refused socket).
+#ifdef _WIN32
+      host::log("slippi: the search could not open its network port (last tried %d, socket error %d)", host_port_, WSAGetLastError());
+#else
+      host::log("slippi: the search could not open its network port (last tried %d, errno %d)", host_port_, errno);
+#endif
+      return "Failed to create mm client";
+    }
     std::vector<ENetAddress> stun_addrs;
     {
       for (const auto& server : kStunServers) {
@@ -2337,6 +2478,12 @@ std::string Matchmaking::openSlippiTicket(const UserInfo& me) {
 }
 
 // Ends the blend's matchmaking client without waiting three seconds for a disconnect acknowledgement.
+std::string Matchmaking::GetPlayerCode(uint8_t port) const {
+  std::lock_guard<std::mutex> lk(result_mutex_);
+  for (const auto& player : player_info_) if (player.port == port + 1) return player.connect_code;
+  return {};
+}
+
 std::string Matchmaking::GetPlayerName(uint8_t port) const {
   std::lock_guard<std::mutex> lk(result_mutex_);
   for (const auto& player : player_info_) if (player.port == port + 1) return player.display_name;
@@ -2417,12 +2564,13 @@ void Matchmaking::handleMatchmaking() {
 // reach each remote (LAN when on the same external IP), decider, stages and items. Everything is
 // read type-checked and the player list is checked against the fixed per-player arrays (see
 // ParsedTicket); a ticket that fails is refused whole.
-static Matchmaking::ParsedTicket parse_ticket(const json& resp) {
+// max_players: Slippi's server names at most four; a local test peering (local_peer_ticket) up to six (Triples).
+static Matchmaking::ParsedTicket parse_ticket(const json& resp, int max_players = SLIPPI_PLAYER_MAX) {
   Matchmaking::ParsedTicket t;
   t.match_id = str_or(resp, "matchId", "");
   const json* queue = json_member(resp, "players");
   if (!queue || !queue->is_array()) { t.error = "no player list"; return t; }
-  if (queue->size() < 2 || queue->size() > (size_t)PLAYER_COUNT_MAX) { t.error = std::to_string(queue->size()) + " players"; return t; }
+  if (queue->size() < 2 || queue->size() > (size_t)max_players) { t.error = std::to_string(queue->size()) + " players"; return t; }
   std::string local_external_ip;
   bool have_local = false, port_used[PLAYER_COUNT_MAX] = {};
   for (const auto& el : *queue) {
@@ -2443,7 +2591,7 @@ static Matchmaking::ParsedTicket parse_ticket(const json& resp) {
         p.ranked_regional_placement = (int)number("regionalPlacement");
         p.ranked_mmr = (float)number("mmr");
       }
-    if (p.port < 1 || p.port > PLAYER_COUNT_MAX) { t.error = "player port " + std::to_string(p.port); return t; }
+    if (p.port < 1 || p.port > max_players) { t.error = "player port " + std::to_string(p.port); return t; }
     if (port_used[p.port - 1]) { t.error = "port " + std::to_string(p.port) + " used twice"; return t; }
     port_used[p.port - 1] = true;
     if (const json* cm = json_member(el, "chatMessages"))
@@ -2492,7 +2640,8 @@ Matchmaking::ParsedTicket Matchmaking::ParseTicket(const std::string& json_text)
 }
 
 bool Matchmaking::ingest_ticket(const Ticket& ticket) {
-  ParsedTicket t = parse_ticket(ticket.resp);
+  const bool six = local_peer.enabled;
+  ParsedTicket t = parse_ticket(ticket.resp, six ? PLAYER_COUNT_MAX : SLIPPI_PLAYER_MAX);
   host::log("slippi: match id %s", t.match_id.c_str());
   remote_ips_.clear();
   public_fallbacks_.clear();
@@ -2521,6 +2670,7 @@ bool Matchmaking::ingest_ticket(const Ticket& ticket) {
   }
   remote_ips_.swap(t.remote_ips);
   public_fallbacks_.swap(t.public_fallbacks);
+  { std::lock_guard<std::mutex> lk(result_mutex_); remote_ips_found_ = remote_ips_; }
   is_host_ = t.is_host;
   return true;
 }

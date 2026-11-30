@@ -112,9 +112,45 @@ void show_cursor(bool visible) {
   SDL_ShowCursor(visible ? SDL_ENABLE : SDL_DISABLE);
 }
 
+bool chat_event(const SDL_Event& e) {
+  if (e.type == SDL_TEXTINPUT && chat::keyboard_open()) {
+    const std::string text(e.text.text);
+    for (size_t i = 0; i < text.size();) chat::char_in(chat::wire::next_code_point(text, i));
+    return true;
+  }
+  if (e.type != SDL_KEYDOWN || g_ui_capture.load()) return false;
+  const int vk = vk_from_scancode(e.key.keysym.scancode);
+  const bool shift = (e.key.keysym.mod & KMOD_SHIFT) != 0;
+  const bool ctrl = (e.key.keysym.mod & KMOD_CTRL) != 0;
+  const bool alt = (e.key.keysym.mod & KMOD_ALT) != 0;
+  const bool open = chat::keyboard_open();
+  if (!open && shift && vk == VK_RETURN) return false;
+  if (open && (ctrl || (e.key.keysym.mod & KMOD_GUI)) && vk == 'V') {
+    if (char* clipboard = SDL_GetClipboardText()) {
+      chat::paste(std::string(clipboard, strnlen(clipboard, 4096)));
+      SDL_free(clipboard);
+    }
+    return true;
+  }
+  bool bound = false;
+  if (g_keyboard_port_mask.load(std::memory_order_relaxed))
+    for (int key : g_key_bindings.vk) if (key == vk) bound = true;
+  if (!chat::key_down(vk, shift, ctrl, alt, bound)) return false;
+  static bool started_text = false;
+  if (!open && chat::keyboard_open() && !SDL_IsTextInputActive()) {
+    SDL_StartTextInput();
+    started_text = true;
+  } else if (open && !chat::keyboard_open() && started_text) {
+    SDL_StopTextInput();
+    started_text = false;
+  }
+  return true;
+}
+
 // One SDL event, with the same rules as wnd_proc on Windows.
 void handle_event(const SDL_Event& e) {
   if (!video_thread(SdlVideoThread::Call::Event)) return;
+  if (chat_event(e)) return;
   if (e.type == SDL_MOUSEMOTION) {
     g_pointer_moved = GetTickCount64();
     g_pointer_rested = false;
@@ -443,6 +479,8 @@ int window_take_trace_mark() { return g_trace_mark.exchange(0); }
 bool window_take_legacy_settings_toggle() { return g_legacy_settings_toggle.exchange(false); }
 int window_take_settings_controller_port() { return g_settings_controller_port.exchange(-1); }
 bool window_take_practice_toggle() { return g_practice_toggle.exchange(false); }
+unsigned window_take_media_key() { return g_media_pad_key.exchange(0); }
+bool window_take_media_toggle() { return false; }   // no plugins on Linux yet
 bool window_take_escape() { return g_escape_press.exchange(false); }
 
 void window_destroy() {

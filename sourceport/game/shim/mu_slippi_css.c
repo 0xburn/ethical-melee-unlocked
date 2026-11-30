@@ -100,9 +100,21 @@ int mu_slippi_css_online(void)
     return mu_slippi_menus_enabled() && mu_slippi_on_online_css();
 }
 
+/* An arena room's free-for-all (host slippi_arena): the room's next game is a free-for-all on this
+ * Teams character select. No team toggle (every fighter is their own team), and Start locks in a
+ * random stage (the host picks the stage from the doubles list, the same on every fighter). Read
+ * from the host's arena reply (arena_pairing below) on entry and every frame of the select. */
+static int arena_ffa_css;
+static u32 arena_pairing(int* test_room, int* in_room);
+
 int mu_slippi_css_teams(void)
 {
-    return mu_slippi_css_online() && mu_slippi_state()->mode == MU_SLP_MODE_TEAMS;
+    return mu_slippi_css_online() && mu_slippi_state()->mode == MU_SLP_MODE_TEAMS && !arena_ffa_css;
+}
+
+int mu_slippi_css_arena_ffa(void)
+{
+    return arena_ffa_css;
 }
 
 int mu_slippi_css_local_ready(void)
@@ -153,6 +165,8 @@ void mu_slippi_css_enter(CSSData** css, u8* chosen, s8* port, u8* request, s8* n
 
     /* FN_InitBuffers: nothing to allocate natively. CSS data table zeroed. */
     memset(&dt, 0, sizeof dt);
+    /* The room's word on a free-for-all before the team toggle is set up. */
+    { int t = 0, i = 0; arena_pairing(&t, &i); }
 
     /* The injection byte starts at 1 (red) and only ever holds 1-3. */
     if (st->team_idx == 0) {
@@ -168,12 +182,6 @@ void mu_slippi_css_enter(CSSData** css, u8* chosen, s8* port, u8* request, s8* n
 
 /* ---- FetchMatchInfo (mnCharSel_CursorThink, inside the no-scene-request branch) ---- */
 
-void mu_slippi_css_poll(void)
-{
-    mu_slippi_load_match_state(NULL);
-    dt.msrb = *mu_slippi_match_state();
-}
-
 /* An arena room (host slippi_arena) counts the new pairings it starts; 0 outside a room. */
 int mu_online_abi_command(unsigned int command, const unsigned char* payload, unsigned int size,
                           unsigned char* response, unsigned int capacity, unsigned int* response_size);
@@ -184,12 +192,23 @@ static u32 arena_pairing(int* test_room, int* in_room)
     unsigned int got = 0;
     *test_room = 0;
     *in_room = 0;
+    arena_ffa_css = 0;
     if (mu_online_abi_command(CMD_ARENA_PAIRING, NULL, 0, reply, sizeof reply, &got) != 0 || got < 4) {
         return 0;
     }
     *test_room = got >= 5 && (reply[4] & 1) != 0;   /* the host locked in a random stage itself */
     *in_room = got >= 5 && (reply[4] & 2) != 0;     /* the player is in a room now (the count outlives it) */
+    arena_ffa_css = got >= 5 && (reply[4] & 4) != 0; /* the room's next game is a free-for-all */
     return (u32) reply[0] << 24 | (u32) reply[1] << 16 | (u32) reply[2] << 8 | reply[3];
+}
+
+void mu_slippi_css_poll(void)
+{
+    int test_room, in_room;
+    mu_slippi_load_match_state(NULL);
+    dt.msrb = *mu_slippi_match_state();
+    /* The room's word on a free-for-all, every frame (the toggle and Start read it). */
+    arena_pairing(&test_room, &in_room);
 }
 
 #define CMD_CSS_FRAME 0xDA /* upstream 0xEC: MU_SQUAD_COMMAND in this build */
@@ -210,12 +229,14 @@ int mu_menu_camera_neutral_eye(float out[3])
     return out[0] != 0.0f || out[1] != 0.0f || out[2] != 0.0f;
 }
 
+HSD_CObj* mu_menu_cobj;   /* the menu's camera this frame (the Lobbies page places its rows facing it) */
 void mu_menu_camera(HSD_CObj* cobj, int tilted)
 {
     Vec3 v;
     if (cobj == NULL) {
         return;
     }
+    mu_menu_cobj = cobj;
     if (!tilted) {
         HSD_CObjGetEyePosition(cobj, &v);
         mu_menu_cam.cam[0] = v.x;
@@ -298,7 +319,7 @@ void mu_slippi_css_hand(int port, float x, float y)
     static int last = 0x7FFFFFFF;
     static int last_mode = -1;
     static unsigned char reply[4096];
-    unsigned char payload[5];
+    unsigned char payload[6];
     int mode;
     unsigned int got = 0;
     int ix, iy, packed, moved;
@@ -342,6 +363,8 @@ void mu_slippi_css_hand(int port, float x, float y)
     payload[2] = (unsigned char) (iy >> 8);
     payload[3] = (unsigned char) iy;
     payload[4] = (unsigned char) mode;
+    /* The select's own controller: an Arena Lobby's couch player joins from any other one (owner 11-28). */
+    payload[5] = (unsigned char) (ctrl_port != NULL ? (*ctrl_port & 3) : 0);
     mu_online_abi_command(CMD_ARENA_HAND, payload, sizeof payload, reply, sizeof reply, &got);
 }
 
@@ -385,6 +408,25 @@ static int test_skip_code_entry;   /* tests only: MELEE_TEST_ARENA_PRESS_START b
 /* HandleInputsOnCSS at fn_80262F44's `mnCharSel_804D6CF2 == 0 && START` test (only called when
  * mnCharSel_804D6CF2 == 0). Returns 1 when both players are ready: the caller continues into the
  * vanilla START path. */
+/* Tap jump off and tilt stick (controls_lines, below): the host's line, and the answer command. */
+#define CMD_CONTROLS 0xC9
+enum { CTL_NONE, CTL_ASKED, CTL_ALLOWED_OWN, CTL_WAITING, CTL_AGREED, CTL_DEFAULTS };
+static u8 ctl_line[8];
+static int st_controls = -1;
+static int st_controls_credit = 0;   /* the Squad Strike credit sits under the status lines */
+static int st_controls_spaced = -1;  /* the layout ctl_layout last set */
+
+static void controls_send(u8 action, u8 port)
+{
+    u8 q[2];
+    unsigned int got = 0;
+    q[0] = action;
+    q[1] = port;
+    if (mu_slippi_cmd(CMD_CONTROLS, q, 2, ctl_line, sizeof ctl_line, &got) != 0 || got != sizeof ctl_line) {
+        memset(ctl_line, 0, sizeof ctl_line);
+    }
+}
+
 int mu_slippi_css_inputs(unsigned int trigger)
 {
     MuSlippiMenuState* st = mu_slippi_state();
@@ -526,8 +568,16 @@ int mu_slippi_css_inputs(unsigned int trigger)
             OSReport("arena: no winner or loser on record, local index %d %s the stage\n", (int) m->local_index,
                      m->local_index == 0 ? "picks" : "waits for");
         }
-        if (test_room && st->is_winner == MU_SLP_WINNER_LOST) {
-            st->chose_stage = 1;   /* a test room: nobody is there to pick, the host's random stage stands */
+        {
+            /* Tests: MELEE_TEST_ARENA_PRESS_START=1 in a real room (hidden runs through Slippi's server)
+             * has nobody to pick a stage either. */
+            static int press_env = -1;
+            if (press_env < 0) {
+                press_env = mu_test_getenv("MELEE_TEST_ARENA_PRESS_START") != NULL;
+            }
+            if ((test_room || (in_room && press_env)) && st->is_winner == MU_SLP_WINNER_LOST) {
+                st->chose_stage = 1;   /* a test room: nobody is there to pick, the host's random stage stands */
+            }
         }
     }
 
@@ -793,6 +843,100 @@ static void opponent_picks_line(const MuMatchState* m, char* out, size_t size)
     }
 }
 
+/* Tap jump off and tilt stick (port/runtime/host/controls.h) on the online character select, as one more
+ * step of Slippi's checklist: the host's line comes back from command 0xC9 every frame (state, the
+ * opponent's port, seconds left, their options, this player's), and X / Y answer it. */
+
+/* The font has no ASCII ? ( ): they are written as its Shift-JIS pairs (81 48, 81 69, 81 6A), as the + is.
+ * "Tilt stick", "Tap jump off and Tilt stick", "Tap jump off, Tilt stick and Auto L-cancel" */
+static int controls_names(unsigned bits, char* out, int size)
+{
+    const char* names[4];
+    int k = 0, i;
+    if (bits & MU_CONTROL_TAPJUMP_OFF) names[k++] = "Tap jump off";
+    if (bits & MU_CONTROL_TILT_STICK) names[k++] = "Tilt stick";
+    if (bits & MU_CONTROL_AUTO_LCANCEL) names[k++] = "Auto L-cancel";
+    if (bits & MU_CONTROL_20XX103) names[k++] = "20XX Melee 1" "\x81\x44" "03";   /* full-width period: the font draws ASCII "." like a comma */
+    out[0] = 0;
+    for (i = 0; i < k; i++) {
+        snprintf(out + strlen(out), size - (int) strlen(out), "%s%s",
+                 i == 0 ? "" : i == k - 1 ? " and " : ", ", names[i]);
+    }
+    return k;
+}
+
+/* Overrides the checklist's third line (and its spinner) and the D-pad hint while there is something to
+ * answer, and fills the controls line under them. Connected only; the error state shows its own lines. */
+/* With a control options line showing, the panel has five rows under the header: the three status
+ * lines move up a little and every row gets an even gap, so nothing reads cramped. Without one the
+ * panel is exactly Slippi's (line_y in mu_slippi_css_text_init). */
+static void ctl_layout(int on)
+{
+    static const f32 slippi_y[3] = { 52.0f, 75.0f, 98.0f };
+    static const f32 spaced_y[3] = { 46.0f, 67.0f, 88.0f };
+    static const f32 credit_y[3] = { 44.0f, 63.0f, 82.0f };
+    const f32* y = !on ? slippi_y : st_controls_credit ? credit_y : spaced_y;
+    int i;
+    if (on == st_controls_spaced || st_controls < 0) return;
+    st_controls_spaced = on;
+    for (i = 0; i < 3; i++) {
+        HSD_SisLib_803A746C(dt.text, ST_LINE1 + 2 * i, 90.0f, y[i]);
+        HSD_SisLib_803A746C(dt.text, ST_SPIN1 + 2 * i, 70.0f, y[i]);
+    }
+    HSD_SisLib_803A746C(dt.text, st_controls, 70.0f, st_controls_credit ? 101.0f : 110.0f);
+}
+
+static void controls_lines(u8 conn, const char* opp_name, const char* x_key, const char* y_key)
+{
+    char names[64], line[96];
+    int k;
+    if (conn != MU_SLP_MM_CONNECTION_SUCCESS) {
+        memset(ctl_line, 0, sizeof ctl_line);
+        if (st_controls >= 0) set_text(st_controls, "");
+        ctl_layout(0);
+        return;
+    }
+    controls_send(0, 0);
+    if (st_controls < 0) return;
+    k = controls_names(ctl_line[3], names, sizeof names);
+    switch (ctl_line[0]) {
+    case CTL_ASKED:
+        snprintf(line, sizeof line, k == 1 ? "Allow their %s\x81\x48" : "Allow their options\x81\x48", names);
+        set_text(ST_LINE3, line);
+        dt.spinner[2] = 1;
+        snprintf(line, sizeof line, "%s: %s", opp_name[0] ? opp_name : "Opponent", names);
+        set_text(st_controls, line);
+        if (ctl_line[2]) snprintf(line, sizeof line, "Press %s to allow, %s to decline \x81\x69%d\x81\x6A", x_key, y_key, ctl_line[2]);
+        else snprintf(line, sizeof line, "Press %s to allow, %s to decline", x_key, y_key);
+        set_text(ST_PRESS_D, line);
+        break;
+    case CTL_ALLOWED_OWN:
+        snprintf(line, sizeof line, k == 1 ? "Their %s: allowed" : "Their options: allowed", names);
+        set_text(ST_LINE3, line);
+        dt.spinner[2] = 2;
+        set_text(st_controls, k == 1 ? "You use it too" : "You use them too");
+        if (ctl_line[2]) snprintf(line, sizeof line, "Press %s for default controls \x81\x69%d\x81\x6A", y_key, ctl_line[2]);
+        else snprintf(line, sizeof line, "Press %s for default controls", y_key);
+        set_text(ST_PRESS_D, line);
+        break;
+    case CTL_WAITING:
+        set_text(st_controls, "Control options: waiting for an answer");
+        break;
+    case CTL_AGREED:
+        snprintf(line, sizeof line, "Options on: %s", names);
+        set_text(st_controls, line);
+        break;
+    case CTL_DEFAULTS:
+        set_text(st_controls, "Default controls this match");
+        break;
+    default:
+        set_text(st_controls, "");
+        break;
+    }
+    ctl_layout(ctl_line[0] == CTL_ASKED || ctl_line[0] == CTL_ALLOWED_OWN || ctl_line[0] == CTL_WAITING
+               || ctl_line[0] == CTL_AGREED || ctl_line[0] == CTL_DEFAULTS);
+}
+
 static void text_think(HSD_GObj* gobj)
 {
     MuSlippiMenuState* st = mu_slippi_state();
@@ -800,7 +944,7 @@ static void text_think(HSD_GObj* gobj)
     char opp_code[19] = "--//--//--//--//00";
     char opp_name[32];
     /* The keys the prompts name: the bound key for a keyboard player, else the GameCube button. */
-    char z_key[16] = "Z", b_key[16] = "B", start_key[16] = "START", prompt[64];
+    char z_key[16] = "Z", b_key[16] = "B", start_key[16] = "START", x_key[16] = "X", y_key[16] = "Y", prompt[64];
     const char* s;
     int idx, i;
     u8 conn = m->connection_state;
@@ -816,6 +960,8 @@ static void text_think(HSD_GObj* gobj)
         mu_host_button_label(*ctrl_port, HSD_PAD_Z, z_key, sizeof z_key);
         mu_host_button_label(*ctrl_port, HSD_PAD_B, b_key, sizeof b_key);
         mu_host_button_label(*ctrl_port, HSD_PAD_START, start_key, sizeof start_key);
+        mu_host_button_label(*ctrl_port, HSD_PAD_X, x_key, sizeof x_key);
+        mu_host_button_label(*ctrl_port, HSD_PAD_Y, y_key, sizeof y_key);
     }
     code_sjis18((u8*) opp_code);
 
@@ -1028,6 +1174,7 @@ static void text_think(HSD_GObj* gobj)
     }
 
 spinners:
+    controls_lines(conn, opp_name, x_key, y_key);
     for (i = 0, idx = ST_SPIN1; i < 3; i++, idx += 2) {
         if (dt.spinner[i] == 1) {
             GXColor c = spinner_wait_color;
@@ -1057,6 +1204,7 @@ void mu_slippi_css_text_init(void)
     void* ud;
     HSD_Text* t;
     int i;
+    int credit = 0;
 
     /* Mode 2 adds the "Connect Code" rows; a peer-to-peer session has no code to show. */
     user_display_init(mu_slippi_state()->mode == MU_SLP_MODE_DIRECT && !mu_online_p2p_menus() ? 2 : 1);
@@ -1095,6 +1243,11 @@ void mu_slippi_css_text_init(void)
         }
     }
     st_opp_picks = create_subtext(t, &color_white, 0.35f, -130.0f, -240.0f);  /* their picks */
+    /* Tap jump off and tilt stick: what the match plays, or who asks (controls_lines). */
+    /* In the gap under the status lines, above "Hold Z": the panel's border runs under the D-pad line. */
+    st_controls = create_subtext(t, &color_gray, 0.38f, 70.0f, credit ? 101.0f : 110.0f);
+    st_controls_credit = credit;
+    st_controls_spaced = -1;
 }
 
 /* ---- chat (mu_slippi_chat.c): the CSS data table as SlippiCSS.dat reads it ---- */

@@ -10,15 +10,15 @@ python3 tools/build_linux.py --cpu SSE2 --build-dir build-linux-compat --game-bu
 python3 tools/gecko_functions.py --check --linux --objdump objdump build-linux-game/melee_game.dbg build-linux-game-compat/melee_game.dbg
 
 # Supply the original packager with the released AI models and optional Lab content.
-upstream=MeleeUnlocked-1.0.22
+upstream=MeleeUnlocked-1.0.48
 cache=build/linux-release-inputs
 mkdir -p "$cache" release/content-1 build/lab port/third_party/onnxruntime/bin
 archive="$cache/$upstream-linux-x86_64.tar.gz"
 lab=release/content-1/MeleeUnlocked-Lab.zip
 if [[ ! -f "$archive" ]]; then
-  curl -fLsS --retry 3 "https://github.com/Hero88go/melee-unlocked/releases/download/v1.0.22/$upstream-linux-x86_64.tar.gz" -o "$archive"
+  curl -fLsS --retry 3 "https://github.com/Hero88go/melee-unlocked/releases/download/v1.0.48/$upstream-linux-x86_64.tar.gz" -o "$archive"
 fi
-echo "99ffcc0a80d96ae402b8f2ab38831dd6b36c561599f9c3e460a26f662fb86b94  $archive" | sha256sum -c -
+echo "c62a372ad88bd323efc07a338d72f2bbbf314f0caf462c2337d588d9c7a9adbb  $archive" | sha256sum -c -
 tar -xf "$archive" -C "$cache" "$upstream/ProAI" "$upstream/lib/libonnxruntime.so"
 cp "$cache/$upstream/lib/libonnxruntime.so" port/third_party/onnxruntime/bin/
 if [[ ! -f "$lab" ]]; then

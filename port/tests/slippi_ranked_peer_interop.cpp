@@ -37,6 +37,8 @@ std::vector<uint8_t> stock_packet(int message, uint8_t seat, int health_adjustme
 }
 
 #else
+#include "chat.h"
+#include "mu_plugin.h"
 #include "slippi_net.h"
 #include "slippi_online.h"
 #include <chrono>
@@ -44,6 +46,11 @@ std::vector<uint8_t> stock_packet(int message, uint8_t seat, int health_adjustme
 #include <enet/enet.h>
 
 // Host presentation/config hooks outside the peer being tested.
+namespace chat { bool offered() { return false; } }
+namespace mu_plugin {
+const MuPlugin* media() { return nullptr; }
+void room_message(int, uint8_t, const uint8_t*, size_t) { std::abort(); }
+}
 namespace gx { uint32_t shield_color_online() { return 0; } }
 namespace lcancel { bool automatic_active_online() { return false; } }
 namespace host { void log(const char*, ...) {} }

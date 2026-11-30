@@ -11,6 +11,10 @@ include(port/tests/session_diagnostics.cmake)
 
 enable_testing()
 find_package(Threads REQUIRED)
+add_executable(port_controls_session_test port/tests/controls_session_test.cpp port/runtime/host/controls.cpp)
+target_include_directories(port_controls_session_test PRIVATE port/runtime/host port/runtime/ppc port/runtime/hle port/runtime/gx port/runtime/abi)
+target_compile_features(port_controls_session_test PRIVATE cxx_std_17)
+add_test(NAME port_controls_session COMMAND port_controls_session_test)
 add_executable(port_sdl_video_thread_test port/tests/sdl_video_thread_test.cpp)
 target_include_directories(port_sdl_video_thread_test PRIVATE port/runtime/host)
 target_compile_features(port_sdl_video_thread_test PRIVATE cxx_std_17)
@@ -21,6 +25,8 @@ add_test(NAME port_sdl_video_thread COMMAND port_sdl_video_thread_test)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_test(NAME port_linux_test_targets COMMAND "${Python3_EXECUTABLE}" -B
   "${CMAKE_CURRENT_SOURCE_DIR}/port/tests/linux_test_targets_test.py")
+add_test(NAME port_replay_mods_folder_wiring COMMAND "${Python3_EXECUTABLE}" -B
+  "${CMAKE_CURRENT_SOURCE_DIR}/port/tests/replay_mods_folder_wiring_test.py")
 add_test(NAME port_sdl_video_thread_wiring COMMAND "${Python3_EXECUTABLE}" -B
   "${CMAKE_CURRENT_SOURCE_DIR}/port/tests/sdl_video_thread_wiring_test.py")
 add_test(NAME port_card_ring_zero_init COMMAND "${Python3_EXECUTABLE}" -B
@@ -38,8 +44,6 @@ target_compile_features(port_gx_object_layout_test PRIVATE cxx_std_17)
 add_test(NAME port_gx_object_layout COMMAND port_gx_object_layout_test)
 add_test(NAME port_slippi_agent_lock COMMAND "${Python3_EXECUTABLE}" -B
   "${CMAKE_CURRENT_SOURCE_DIR}/port/tests/slippi_agent_lock_test.py")
-if(MSVC)
-endif()
 add_test(NAME port_pipeline_cache_wiring COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/port/tests/pipeline_cache_wiring_test.py")
 add_executable(port_slippi_address_test port/tests/slippi_address_test.cpp)
 target_include_directories(port_slippi_address_test PRIVATE port/runtime/hle)

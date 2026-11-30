@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "controls.h"   // tap jump off and tilt stick: offline settings
 #include "walter_egg.h"
 #include "settings_search.h"
 #include "gecko_session.h"
@@ -30,6 +31,7 @@
 #include <cstring>
 #include <cstdarg>
 #include <cstdio>
+#include <ctime>
 #include <cfloat>
 #include <sstream>
 #include <sstream>
@@ -54,6 +56,7 @@
 #include "audio.h"
 #include "host.h"
 #include "early_input.h"
+#include "late_read.h"
 #include "input_bindings.h"
 #include "settings_nav.h"
 #include "lcancel.h"
@@ -65,6 +68,8 @@ namespace gecko { int option_screen_shake_percent = 100; }
 #include "gecko_data.h"
 #include "looks_disc.h"
 #include <chrono>
+#include "../host/mu_plugin.h"
+#include "looks_disc.h"
 #include "hid_pad.h"
 #include "phob_menu.h"
 #include "updater.h"
@@ -88,8 +93,10 @@ static constexpr bool kShowFasterSoundEffects = true;
 #include "replay_control.h"
 #include "replay_coach.h"
 #include "replay_hud.h"
+#include "chat.h"           // chat: its settings lines
 #ifndef MELEE_NO_SLIPPI
 #include "arena_panel.h"
+#include "chat_overlay.h"   // chat on screen
 #include "slippi_arena.h"
 static bool arena_capture() { return arena_panel::wants_capture(); }
 static uint16_t arena_withheld() { return arena_panel::withheld_buttons(); }
@@ -2366,7 +2373,9 @@ void load_pc_settings(RenderOptions& options, int& volume) {
     value = first == std::string::npos ? std::string() : value.substr(first);
     while (!value.empty() && (value.back() == '\r' || value.back() == ' ' || value.back() == '\t')) value.pop_back();
     if (key == "truewsfit") { truewsfit_seen = true; continue; }
+    if (chat::settings_read(key, value)) continue;   // chat's own lines (hle/chat.h)
     // Read outside the long else-if chain below: one more branch there is past MSVC's nesting limit (C1061).
+    if (key == "triples") { options.triples_flags = std::atoi(value.c_str()) & 7; continue; }   // five and six players
     if (key == "proaireaction") { options.pro_ai_extra_delay = std::clamp(std::atoi(value.c_str()), 0, phillip_ai::kMaxExtraDelay); continue; }
     if (key == "practicechord") {
       const int chord = (int)std::strtol(value.c_str(), nullptr, 16);
@@ -2441,17 +2450,31 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "audio_device") options.audio_device = value;
       else if (key == "audio_buffer_ms") options.audio_buffer_ms = std::clamp(std::stoi(value), 5, 120);
       else if (key == "audio_early_keyon") gx::RenderOptions::live_audio_early_keyon() = kShowFasterSoundEffects && value == "1";
-      else if (key == "mute_voices") gx::RenderOptions::live_mute_voices() = value == "1";
+      else if (key == "mute_voices") { gx::RenderOptions::live_mute_voices() = value == "1";
+      }
       else if (key == "quickchat") slippi::online::config().chat = std::clamp(std::atoi(value.c_str()), 0, 2);
       else if (key == "directpause" || key == "portcolour1" || key == "portcolour2") {
         if (key == "directpause") slippi::online::config().direct_pause = value != "0";
         else slippi::online::config().port_colour[key.back() - '1'] = std::clamp(std::atoi(value.c_str()), -1, 3);
       }
-      else if (key == "blockcode1" || key == "blockcode2" || key == "blockcode3")
-        slippi::online::config().blocked_codes[key.back() - '1'] = value.substr(0, 16);
+      else if (key.rfind("blockcode", 0) == 0 && key.size() > 9 && key.size() <= 14 &&
+               key.find_first_not_of("0123456789", 9) == std::string::npos) {
+        // The Blocklist, blockcode1 .. blockcodeN in any order (no limit): slot N, empty slots kept.
+        const long n = std::stol(key.substr(9));
+        auto& list = slippi::online::config().blocked_codes;
+        if (n >= 1 && n <= 100000) {
+          if ((size_t)n > list.size()) list.resize((size_t)n);
+          list[(size_t)n - 1] = value.substr(0, 16);
+        }
+      }
       else if (key == "practicecpu") {
         MuPcConfig pc;
-        if (practice_cpu::from_text(value, pc)) practice_cpu::set_config(pc);
+        if (practice_cpu::from_text(value, pc)) {
+          // A Fight a pro pick lasts for its session (grizzly 11-24: Training started with a pro playing by
+          // itself). The next launch starts Training with its usual CPU; the rest of the setup is kept.
+          if (pc.preset & 0x80u) { pc.preset = 0; pc.enabled = 0; }
+          practice_cpu::set_config(pc);
+        }
       }
       else if (key.size() == 16 && key.rfind("practicecpuslot", 0) == 0 && key[15] >= '1' && key[15] <= '3') {
         MuPcConfig pc;
@@ -2465,10 +2488,13 @@ void load_pc_settings(RenderOptions& options, int& volume) {
         offline_delay_frames_seen = true;
       }
       // early_inputs and early_inputs2, older keys (the second saved off for everyone), are not read.
-      else if (key == "early_inputs3" || key == "early_inputs2" || key == "early_inputs") { if (key == "early_inputs3") options.early_inputs = value != "0"; }
+      else if (key == "early_inputs3" || key == "early_inputs2" || key == "early_inputs" || key == "late_read") {
+        if (key == "early_inputs3") options.early_inputs = value != "0";
+        else if (key == "late_read") options.online_late_read = value == "1";
+      }
       else if (key == "performance") options.performance_overlay = value == "1";
       else if (key == "showfps") options.show_fps = value == "1";
-      else if (key == "showvram") options.show_vram = value == "1";
+      else if (key == "showvram" || key == "showclock") (key == "showvram" ? options.show_vram : options.show_clock) = value == "1";
       else if (key == "showping" || key == "liveping") (key == "showping" ? options.show_ping : options.live_ping) = value == "1";
       else if (key == "netoverlay") net_overlay::set_enabled(value == "1");
       // Diagnostic, off unless someone is hunting a one-frame glitch: see RenderOptions::flicker_scan.
@@ -2568,6 +2594,16 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "lcancel_flash_mode") saved_lcancel_flash = std::clamp(std::stoi(value), 0, 6);
       else if (key == "lcancel_success_flash") saved_lcancel_success = std::clamp(std::stoi(value), 0, 2);
       else if (key == "autolcancel") lcancel::set_automatic(value == "1");
+      else if (key == "melee103") { controls::Settings c = controls::settings(); c.melee103 = std::atoi(value.c_str()) != 0; controls::set_settings(c); }
+      else if (key == "tapjumpoff" || key == "tiltstick" || key == "tiltdash" || key == "tiltitem") {
+        controls::Settings c = controls::settings();
+        const bool on = value == "1";
+        if (key == "tapjumpoff") c.tapjump_off = on;
+        else if (key == "tiltstick") c.tilt_stick = on;
+        else if (key == "tiltdash") c.tilt_dash_attack = on;
+        else c.tilt_item_tilt_throw = on;
+        controls::set_settings(c);
+      }
       else if (key == "palstockicons") gecko::option_pal_stock_icons = value == "1";
       else if (key == "noscreenshake") gecko::option_no_screen_shake = value == "1";
       else if (key == "screenshake") gecko::option_screen_shake_percent = std::clamp(std::stoi(value), 0, 200);
@@ -2743,7 +2779,18 @@ void load_pc_settings(RenderOptions& options, int& volume) {
         if (us != std::string::npos) {
           int idx = std::stoi(key.substr(3, us - 3));
           std::string action = key.substr(us + 1);
-          if (idx >= 0 && idx < 4)
+          // The invert switches were written as "hid<n>_invert" and only ever read back as "pad<n>_invert":
+          // they came back off after every restart.
+          if (idx >= 0 && idx < 4 && action == "invert") host::g_hid_stick_invert[idx] = (uint8_t)(std::stoi(value) & 15);
+          else if (idx >= 0 && idx < 4 && action == "axes") {
+            std::istringstream list(value);
+            for (int r = 0; r < host::HID_ROLE_COUNT; ++r) {
+              int axis = -1;
+              if (!(list >> axis)) break;
+              host::g_hid_axis_role[idx][r] = axis >= 0 && axis < 7 ? (uint8_t)axis : host::kHidAxisAuto;
+            }
+          }
+          else if (idx >= 0 && idx < 4)
             for (int i = 0; i < (int)host::BindAction::Count; ++i)
               if (action == kActionNames[i]) host::g_hid_bindings[idx].mask[i] = (uint32_t)std::stoul(value);
         }
@@ -2821,6 +2868,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   texture_packs_off.erase(std::unique(texture_packs_off.begin(), texture_packs_off.end()), texture_packs_off.end());
   texpack::set_disabled_packs(std::move(texture_packs_off));
   if (options.prewarm_only) return;   // no gameplay files or services in a graphics-only run
+  // Answers to opponents' control options (controls.h), remembered beside the settings file.
   // The player's Gecko codes live beside the settings file.
   std::filesystem::path codes = std::filesystem::path(options.settings_path).parent_path() / "GeckoCodes.ini";
   user_gecko::set_code_patches_allowed(!options.native_source);   // the Static Recomp can run a patched function from RAM
@@ -2871,6 +2919,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   if (!offline_delay_frames_seen) options.offline_delay_frames = slippi::online::config().delay;
   RenderOptions::live_offline_delay_frames() = options.offline_delay_frames;
   host::early_input::set_enabled(options.early_inputs);
+  host::late_read::set_enabled(options.online_late_read);
 #ifndef MELEE_NO_SLIPPI
   RenderOptions::live_slippi_spectator() = options.slippi_spectator;
   RenderOptions::live_slippi_spectator_port() = options.slippi_spectator_port;
@@ -4447,6 +4496,26 @@ static void draw_spectate_view_selector() {
   // The room's match in its own window (the default) has the same two buttons: picture in picture and
   // the warm-up are a click away, never forced.
   const bool buttons = big || host::options.spectate_owner != 0;
+  // The room's match in its own window: Picture in picture + warm up stays on screen (it never fades, owner 11-28),
+  // bottom left: one click and the match goes small while this player warms up against a pro.
+  if (host::options.spectate_owner != 0 && host::window_pip_mode() == 0) {
+    const char* label = "PICTURE IN PICTURE + WARM UP";
+    const float text_px = 13.0f * u, pad = 8.0f * u;
+    const float bw = practice_menu::text_width(text_px, label) + pad * 2, bh = text_px + pad * 1.6f;
+    const float x0 = 10.0f * u, y0 = h - bh - 10.0f * u;
+    const bool hover = mouse_in && io.MousePos.x >= x0 && io.MousePos.x < x0 + bw && io.MousePos.y >= y0 && io.MousePos.y < y0 + bh;
+    dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), hover ? IM_COL32(60, 46, 12, 240) : dark, 6.0f * u);
+    dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), gold, 6.0f * u, 0, 1.5f);
+    practice_menu::text(dl, x0 + pad, y0 + bh * 0.5f - text_px * 0.55f, text_px, gold, label, 0.0f, false);
+    if (hover && ImGui::IsMouseClicked(0)) {
+      host::window_report_spectate_action(4);
+      host::log("spectate: PICTURE IN PICTURE + WARM UP pressed");
+    }
+    {
+      static bool logged = false;
+      if (!logged) { logged = true; host::log("spectate: the PICTURE IN PICTURE + WARM UP button is up"); }
+    }
+  }
   const bool over = mouse_in && io.MousePos.x < 200.0f * u && io.MousePos.y < (buttons ? 170.0f : 100.0f) * u;
   const float since = (float)std::min(now - shown_at - 7.0, now - moved_at - 2.5);   // > 0: time to hide
   static float a = 1.0f;
@@ -4592,7 +4661,28 @@ static void draw_search_keep(RenderOptions& options, const slippi::native_practi
   static practice_menu::SearchBanner last;
   static double gone_at = -1.0;
   const double now = ImGui::GetTime();
-  if (k.stage == 1 || k.stage == 2) {
+  // A search started from Training's own menu shows the same banner (owner 11-24: the default banner at
+  // the top, not the menu look's old bar).
+  static double training_search_since = -1.0;
+  const bool training_search = k.stage == 0 && practice.phase == slippi::native_practice::Phase::Searching;
+  if (!training_search) training_search_since = -1.0;
+  else if (training_search_since < 0.0) training_search_since = now;
+  if (training_search) {
+    using slippi::native_practice::MatchMode;
+    practice_menu::SearchBanner b;
+    b.stage = 1;
+    b.service = "Slippi";
+    b.mode = slippi::native_practice::match_mode_name(practice.mode);
+    b.elapsed_ms = (uint32_t)((uint64_t)practice.search_ticks * 1000 / 60);
+    b.shown_ms = (uint32_t)((now - training_search_since) * 1000.0);
+    b.clock_ms = (uint32_t)(now * 1000.0);
+    b.look = std::clamp(RenderOptions::live_search_banner(), 0, practice_menu::kSearchBannerLooks - 1);
+    b.scene_major = practice.scene_major;
+    b.scene_minor = practice.scene_minor;
+    last = b;
+    gone_at = -1.0;
+    practice_menu::draw_search_banner(b, screen.x, screen.y, x0, y0, x1, y1);
+  } else if (k.stage == 1 || k.stage == 2) {
     practice_menu::SearchBanner b;
     b.stage = k.stage;
     b.service = k.service;
@@ -5070,10 +5160,44 @@ static void draw_arena_panel(RenderOptions& options, const host::PadState* pads,
   // 0xEF). The Static Recomp's select never does: it drew an ARENA tab there that nothing opens.
   float hand_x = 0, hand_y = 0;
   // Ranked and Unranked have no rooms: no ARENA tab or "Push the hand here" box on their selects.
+  // Not once the online scene has left its select (08/04 the splash and loading, 08/02 the match): the select's
+  // last match-state poll and hand report outlive it by a few frames, so the WARM UP and ARENA cards stayed up into
+  // the match's start and flickered on the loading screen (owner 11-27).
+  const auto scene_now = slippi::native_practice::snapshot();
+  const bool select_left = scene_now.scene_major == 0x08 && scene_now.scene_minor != 0;
   f.on_online_menus = (slippi::online::in_online_menus() && slippi::arena::css_hand(&hand_x, &hand_y) &&
-                       !slippi::arena::css_ranked_or_unranked()) ||
+                       !slippi::arena::css_ranked_or_unranked() && !select_left) ||
                       slippi::arena::test_fixture_active();
   arena_panel::frame(f);
+}
+
+// Chat (hle/chat.h, gx/chat_overlay.h): where the picture is and what is on screen.
+static void draw_chat(RenderOptions& options) {
+  const ImVec2 screen = ImGui::GetIO().DisplaySize;
+  chat_overlay::Frame f;
+  f.display_w = screen.x;
+  f.display_h = screen.y;
+  const float aspect = presented_aspect(options, (int)screen.x, (int)screen.y, true);
+  float gw = screen.x, gh = gw / std::max(aspect, 0.1f);
+  if (gh > screen.y) { gh = screen.y; gw = gh * aspect; }
+  f.game_x0 = (screen.x - gw) * 0.5f;
+  f.game_y0 = (screen.y - gh) * 0.5f;
+  f.game_x1 = f.game_x0 + gw;
+  f.game_y1 = f.game_y0 + gh;
+  const auto scene = slippi::native_practice::snapshot();
+  f.css = scene.scene_major == 0x08 && scene.scene_minor == 0x00 && slippi::online::in_online_menus();
+  f.ranked = slippi::arena::css_mode() == 0;   // Matchmaking::RANKED
+  f.in_match = g_hud_match;
+  f.wide = true_widescreen_active();
+  f.time = ImGui::GetTime();
+  for (int i = 0; i < 4; ++i) {
+    const HudPlayerSnapshot& p = g_hud_players[(size_t)i];
+    // Off the picture (a fighter off the stage) too: the bubble is kept on the picture's edge.
+    f.tags[i].on = g_hud_match && p.present && std::isfinite(p.tag_x) && std::isfinite(p.tag_y) && (p.tag_x != 0.0f || p.tag_y != 0.0f);
+    f.tags[i].x = true_widescreen_active() ? 320.0f + (p.tag_x - 320.0f) * true_widescreen_factor() : p.tag_x;
+    f.tags[i].y = p.tag_y;
+  }
+  chat_overlay::frame(f);
 }
 #endif
 
@@ -5140,6 +5264,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\naudio_asio_driver " << options.audio_asio_driver << "\naudio_asio_buffer " << options.audio_asio_buffer
        << "\nshowfps " << options.show_fps
        << "\nshowvram " << (options.show_vram ? 1 : 0) << "\nshowping " << options.show_ping << "\nliveping " << (options.live_ping ? 1 : 0)
+       << "\nshowclock " << options.show_clock
        << "\nnetoverlay " << (net_overlay::enabled() ? 1 : 0)
        << "\ndlss " << options.dlss_mode << "\nframegen " << options.frame_generation_mode
        << "\nfgmax " << options.fg_cached_max << "\nfgdynamic " << (options.fg_cached_dynamic ? 1 : 0)
@@ -5183,15 +5308,20 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nonlinedelayauto " << (slippi::online::config().auto_delay ? 1 : 0)
        << "\noffline_delay " << (options.offline_delay ? 1 : 0)
        << "\noffline_delay_frames " << options.offline_delay_frames
-       << "\nearly_inputs3 " << (options.early_inputs ? 1 : 0)
+       << "\nearly_inputs3 " << (options.early_inputs ? 1 : 0) << "\nlate_read " << (options.online_late_read ? 1 : 0)
        << "\nquickchat " << slippi::online::config().chat
        << "\ndirectpause " << (slippi::online::config().direct_pause ? 1 : 0)
        << "\nportcolour1 " << slippi::online::config().port_colour[0]
        << "\nportcolour2 " << slippi::online::config().port_colour[1]
-       << "\nblockcode1 " << slippi::online::config().blocked_codes[0]
-       << "\nblockcode2 " << slippi::online::config().blocked_codes[1]
-       << "\nblockcode3 " << slippi::online::config().blocked_codes[2]
        << "\npracticecpu " << practice_cpu::to_text(practice_cpu::config());
+  {
+    // The Blocklist: every code (no limit). Cleared boxes are dropped here; the first three are always written so a
+    // cleared code of an older settings file (blockcode1..3) stays cleared.
+    std::vector<std::string> kept;
+    for (const auto& c : slippi::online::config().blocked_codes) if (!c.empty()) kept.push_back(c);
+    while (kept.size() < 3) kept.push_back("");
+    for (size_t i = 0; i < kept.size(); ++i) file << "\nblockcode" << (i + 1) << " " << kept[i];
+  }
   for (int i = 0; i < practice_cpu::kSlots; ++i) {
     MuPcConfig saved;
     if (practice_cpu::slot(i, saved)) file << "\npracticecpuslot" << (i + 1) << " " << practice_cpu::to_text(saved);
@@ -5249,6 +5379,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nlab_colour_background " << lab_colour_text(options.lab_colour_background)
        << "\nlab_colour_stage " << lab_colour_text(options.lab_colour_stage)
        << "\nplayertags " << options.player_tags_always
+       << "\ntriples " << options.triples_flags
        << "\narcade_hitboxes " << (options.arcade_hitboxes ? 1 : 0)
        << "\narcade_projectile_hitboxes " << (options.arcade_projectile_hitboxes ? 1 : 0)
        << "\narcade_hitboxes_behind " << (options.arcade_hitboxes_behind ? 1 : 0)
@@ -5274,7 +5405,13 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nlcancel_success_flash " << mu_lcancel_success_color(options.te_options2)
        << "\nlcancelindicator " << (lcancel::indicator_enabled() ? 1 : 0)
        << "\nautolcancel " << (lcancel::automatic_enabled() ? 1 : 0)
+       << "\ntapjumpoff " << (controls::settings().tapjump_off ? 1 : 0)
+       << "\ntiltstick " << (controls::settings().tilt_stick ? 1 : 0)
+       << "\ntiltdash " << (controls::settings().tilt_dash_attack ? 1 : 0)
+       << "\ntiltitem " << (controls::settings().tilt_item_tilt_throw ? 1 : 0)
+       << "\nmelee103 " << (controls::settings().melee103 ? 1 : 0)
        << "\npalstockicons " << (gecko::option_pal_stock_icons ? 1 : 0)
+       << "\n" << chat::settings_lines()
        << "\nnoscreenshake " << (gecko::option_no_screen_shake ? 1 : 0)
        << "\nscreenshake " << gecko::option_screen_shake_percent
        << "\nswpro_gc_picture " << (g_swpro_gc_picture ? 1 : 0)
@@ -5679,7 +5816,12 @@ static void game_mods_panel(const RenderOptions& options) {
       bool on = d.enabled;
       ImGui::BeginDisabled(!engine_ok || view.scanning || view.importing);
       static std::string toggled;   // the pack switched in this session, which the restart applies
-      if (settings_toggle(on ? "On" : "Off", &on)) { mods::choose(d.key, on); toggled = d.key; }
+      if (settings_toggle(on ? "On" : "Off", &on)) {
+        mods::choose(d.key, on); toggled = d.key;
+        // A disc the launcher played (--mod-iso, a save --mod-gci) outranks the saved choice: the restart
+        // leaves it out once it is switched Off here (report 1177: Off, Restart now, the mod still loaded).
+        host::restart_without(d.card ? "--mod-gci" : "--mod-iso", d.path, !on);
+      }
 #ifdef MELEE_NO_SLIPPI   // one engine in this build: there is no other one to send the player to
       ImGui::EndDisabled();
       if (!engine_ok) ImGui::TextDisabled("This build cannot play it.");
@@ -5708,7 +5850,7 @@ static void game_mods_panel(const RenderOptions& options) {
     if (settings_widgets::SmallButton("Open official page")) mods::open_official_page(kind);
     ImGui::PopID();
   };
-  if (!have_te) missing(mods::Kind::Te, "20XX Tournament Edition");
+  if (!have_te) missing(mods::Kind::Te, "20XX TE Training Pack");
   if (!have_tmce) missing(mods::Kind::TmCe, "Training Mode CE");
   for (const auto& line : view.result.notes) ImGui::TextWrapped("%s", line.c_str());
   for (const auto& line : view.choice_notes) ImGui::TextWrapped("%s", line.c_str());
@@ -5771,7 +5913,83 @@ void save(const RenderOptions& options, int tab, bool page) {
 }
 }  // namespace settings_view
 
+// The "Tap jump and tilt stick" section, on the Controls tab next to the controller setup so a
+// GameCube controller reaches it first. Returns true when a setting changed.
+static bool draw_control_options() {
+  bool changed = false;
+  // ---- Tap jump off and tilt stick (controls.h) ----
+  // Offline controls are latched at match start.
+  settings_section("Tap jump and tilt stick");
+    { static int f = 0; const char* t = std::getenv("MELEE_SETTINGS_SCROLL_TO");   // screenshot tooling
+      if (f < 30 && t && std::strcmp(t, "controls") == 0) { ImGui::SetScrollHereY(0.0f); ++f; } }
+  {
+    controls::Settings c = controls::settings();
+    const bool engine = controls::engine_supported();
+    const bool vanilla = host::gameplay::vanilla_only();
+    bool changed_controls = false;
+    ImGui::BeginDisabled(!engine || vanilla);
+    if (settings_toggle("Tap jump off", &c.tapjump_off)) changed_controls = true;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("Pushing the control stick up does not jump: X and Y do.\n"
+                        "Up tilt and up smash with the stick work as always, and DI and every\n"
+                        "other use of the stick are untouched.");
+    if (settings_toggle("Tilt stick", &c.tilt_stick)) changed_controls = true;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("The C-stick does tilt attacks instead of smash attacks, wherever A could tilt\n"
+                        "(standing, walking, crouching, turning, landing, out of a jab). Backward is a\n"
+                        "turnaround tilt. In the air it still does aerials. Smash attacks with the\n"
+                        "control stick and A are unchanged.");
+    ImGui::BeginDisabled(!c.tilt_stick);
+    int dash = c.tilt_dash_attack ? 0 : 1;
+    static const char* const dash_items[] = {"Dash attack", "Forward smash"};
+    if (settings_combo("Tilt stick in a dash", &dash, dash_items, 2)) { c.tilt_dash_attack = dash == 0; changed_controls = true; }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("The C-stick forward in a dash's first frames, with empty hands.\n"
+                        "Dash attack: as in Ultimate. Forward smash: as in Melee.");
+    int item = c.tilt_item_tilt_throw ? 1 : 0;
+    static const char* const item_items[] = {"Smash throw", "Light throw"};
+    if (settings_combo("Tilt stick with an item", &item, item_items, 2)) { c.tilt_item_tilt_throw = item == 1; changed_controls = true; }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("The C-stick while holding an item. Smash throw: as in Melee.\n"
+                        "Light throw: the gentle throw A gives, toward the C-stick.");
+    ImGui::EndDisabled();
+    if (settings_toggle("20XX Melee 1.03", &c.melee103)) changed_controls = true;
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("20XX Melee 1.03's controller fix ruleset by Hax$ and Altimor, as its netplay\n"
+                        "disc plays it: 1.0 cardinals, smash DI, dashback, shield drop, crouch and\n"
+                        "tumble fixes. It replaces UCF in offline matches.\n"
+                        "In memory of Hax$.");
+    ImGui::EndDisabled();
+    if (changed_controls) {
+      controls::set_settings(c);
+      host::log("settings: controls %s%s", controls::describe(controls::own_bits()).c_str(),
+                slippi::online::is_online_match() || slippi::online::session_mode() >= 0 ? " (from the next match)" : "");
+      changed = true;
+    }
+    if (!engine) settings_hint("Source Port only.");
+    else if (vanilla) settings_hint("Disabled for this vanilla-only session.");
+    settings_hint("Offline matches only.");
+  }
+  return changed;
+}
+
+// The plugin's Settings rows in this look (host/mu_plugin.h).
+static mu_plugin::Widgets plugin_widgets() {
+  mu_plugin::Widgets w;
+  w.button = [](const char* label) -> int { return settings_widgets::Button(label) ? 1 : 0; };
+  w.slider = [](const char* label, int* v, int lo, int hi, const char* format) -> int { return settings_slider(label, v, lo, hi, format) ? 1 : 0; };
+  w.toggle = [](const char* label, int* v) -> int { bool b = *v != 0; const bool c = settings_toggle(label, &b); *v = b ? 1 : 0; return c ? 1 : 0; };
+  return w;
+}
+
 bool settings_frame(SettingsState& state, RenderOptions& options) {
+  // Character select edits the same saved choices as the Game settings page.
+  for (int port = 0; port < 4; ++port) {
+    const int pro = practice_cpu::vs_pro(port);
+    if (options.vs_pro[port] != pro) { options.vs_pro[port] = pro; state.dirty = true; }
+  }
+  const bool cpu_20xx = RenderOptions::live_cpu_20xx();
+  if (options.cpu_20xx != cpu_20xx) { options.cpu_20xx = cpu_20xx; state.dirty = true; }
   // The Quit/Restart confirmation, drawn wherever the panel is (a category page or the first page, whose own
   // Quit game button asks it too).
   const auto confirm_popup = [&]() {
@@ -5816,9 +6034,12 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   const bool practice_forced = practice.phase == slippi::native_practice::Phase::Handoff ||
                                practice.phase == slippi::native_practice::Phase::Failure ||
                                practice.phase == slippi::native_practice::Phase::ReturningToPractice;
+  // A plugin's panel (host/mu_plugin.h, SHFFL) takes the controllers the same way. Nothing without a plugin.
+  const MuPlugin* media_plugin = mu_plugin::media();
+  const bool media_up = media_plugin && media_plugin->panel_open() && !state.fill_window;
   const bool practice_force_capture =
-      slippi::native_practice::phase_forces_input_capture(practice.phase);
-  const bool practice_nav = state.practice_open || practice.phase == slippi::native_practice::Phase::Failure;
+      slippi::native_practice::phase_forces_input_capture(practice.phase) || media_up;
+  const bool practice_nav = state.practice_open || practice.phase == slippi::native_practice::Phase::Failure || media_up;
   // Platform gamepad polling is disabled (Win32 at build time, SDL in settings_context_create).
   // ImGui 1.92.8 polls even with NavEnableGamepad off: clearing that flag alone did not stop
   // XInput's X/menu key or its competing events. Keep the window-switcher fix and practice's
@@ -5891,13 +6112,28 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   if (practice_nav && !state.practice_nav_was) state.settings_controller_port = std::clamp(practice.controller_port, 0, 3);
   state.practice_nav_was = practice_nav;
   const int followed = host::settings_nav::follow(nav_pads, state.settings_pad_was_at_rest.data(),
-                                                  state.settings_controller_port, nav_active);
+                                                  state.settings_controller_port,
+                                                  // Watching a replay: its controls (Start, the D-pad, X) follow whichever pad is
+                                                  // pressed, as R's fast forward already did. They stayed on the menus' last pad, so
+                                                  // with a second pad connected only R worked (11-29 report).
+                                                  nav_active || (replay_control::active() && replay_control::takeover_port() < 0));
   state.settings_controller_port = followed;
   int nav_port = followed;
   if (pads[nav_port].err != 0)
     for (int i = 0; i < 4; ++i) if (pads[i].err == 0) { nav_port = i; break; }
   const host::PadState& pad = pads[nav_port];
   const bool have_pad = pad.err == 0;
+  // Tests (MELEE_TEST_REPLAY_PADS): which controller the replay controls follow and what each port holds.
+  if (replay_control::active() && host::test_env::getenv("MELEE_TEST_REPLAY_PADS")) {
+    static uint64_t last = ~0ull;
+    const uint64_t now_held = (uint64_t)pads[0].button | (uint64_t)pads[1].button << 16 | (uint64_t)pads[2].button << 32 | (uint64_t)pads[3].button << 48;
+    if (now_held != last) {
+      last = now_held;
+      host::log("replay pads test: followed %d, read %d, takeover %d; held %04X %04X %04X %04X (err %d %d %d %d)", followed, nav_port,
+                replay_control::takeover_port(), pads[0].button, pads[1].button, pads[2].button, pads[3].button,
+                pads[0].err, pads[1].err, pads[2].err, pads[3].err);
+    }
+  }
   state.settings_stick_x = have_pad ? pad.stick_x : 0;
   state.settings_stick_y = have_pad ? pad.stick_y : 0;
   if (nav_active && (!state.practice_nav_active || practice.generation != state.practice_generation)) {
@@ -5935,7 +6171,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   if (have_pad && nav_active && state.practice_pad_armed && phob_native_open()) {
     auto& io = ImGui::GetIO();
     for (ImGuiKey k : {ImGuiKey_GamepadStart, ImGuiKey_GamepadBack, ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceRight,
-                       ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight})
+                       ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight,
+                       ImGuiKey_GamepadL1, ImGuiKey_GamepadR1})
       io.AddKeyEvent(k, false);
   } else if (have_pad && nav_active && state.practice_pad_armed) {
     auto& io = ImGui::GetIO();
@@ -5979,6 +6216,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   set_fod_reflections(options.fod_reflections);
   set_css_background_free(options.css_background_free);
   set_player_tags_always(options.player_tags_always != 0);
+  set_triples_flags((uint32_t)options.triples_flags);
   set_arcade_display(ArcadeSource::Settings, arcade_settings_bits(options)); set_shield_colors(options.shield_color, options.shield_color_online);
   static bool test_tab_set = false;
   if (!test_tab_set) {
@@ -6083,6 +6321,12 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   }
   if (state.legacy_presentation) options.overlay_style = launcher_window ? 7 : options.legacy_menu_style;
   bool tab_pressed = host::window_take_practice_toggle();
+  // Picture in picture + warm up (a Lobby's match): once the pro's AI plays, Fight a pro opens over the match.
+  if (slippi::native_practice::take_open_fight_a_pro()) {
+    practice_menu::open_on_fight_a_pro();
+    state.practice_open = true;
+    host::log("practice menu: Fight a pro opens over the warm-up");
+  }
   // Screenshot tooling (MELEE_TEST_PRACTICE_PAGE=<page>,<frame>): the Practice panel opens on that
   // page at that frame, wherever the game is.
   {
@@ -6330,6 +6574,14 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   // Only selecting its quit row may open the confirmation. Legacy/launcher settings keep close.
   // On a settings page Esc goes back to the category screen (upstream 0.9.210).
   // While rebinding, Escape cancels the capture without also changing the panel.
+  // D-pad Left / Right in a match: the plugin's previous / next track (host::window_take_media_key).
+  if (media_plugin) { if (const unsigned key = host::window_take_media_key()) media_plugin->media_key(key); }
+  // F3 / Start + D-pad Right + Z (only with the plugin): its panel, not over Settings or the launcher's settings window.
+  if (media_plugin && host::window_take_media_toggle() && !state.open && !state.menu_open && !state.fill_window) {
+    if (state.practice_open) state.practice_open = false;
+    media_plugin->panel_toggle();
+  }
+  if (media_up && !state.open && !state.menu_open && host::window_take_escape()) media_plugin->panel_back();   // Esc: Back
   if (phob_native_open() && host::window_take_escape()) {
     phob_native_close();   // Esc leaves the PhobGCC menu for the Controls tab
   } else if (host::window_take_escape() && state.rebind_action < 0) {
@@ -7337,7 +7589,9 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
             ImGui::TextDisabled("%s download", card.size);
             if (!s.message.empty()) ImGui::TextWrapped("%s", s.message.c_str());
           }
-#ifdef _WIN32
+          // Linux too (owner 11-24: the settings look the same as on Windows): the compat ShellExecuteA opens
+          // the page with xdg-open.
+#if defined(_WIN32) || defined(__linux__)
           if (settings_widgets::SmallButton("Authors' page")) ShellExecuteA(nullptr, "open", card.page, nullptr, nullptr, SW_SHOWNORMAL);
 #endif
           ImGui::PopID();
@@ -7491,7 +7745,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           restart_now_button("look_pack");
       }
       settings_widgets::InputText("Patch folder##exactlooks", patcher_folder, sizeof patcher_folder);
-#ifdef _WIN32
+      // Linux too: the compat GetOpenFileNameW is zenity's or kdialog's file picker.
+#if defined(_WIN32) || defined(__linux__)
       ImGui::SameLine();
       if (settings_widgets::Button("Browse...##lookpatch")) {
         wchar_t path[32768]{};
@@ -8835,6 +9090,11 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     // and the next start came back at the old one.
     if (settings_slider("Volume", &g_volume, 0, 100, "%d%%")) { host::audio_set_volume(g_volume); changed = true; }
     state.volume = g_volume;
+    if (media_plugin) {   // the SHFFL plugin's own rows (host/mu_plugin.h)
+      ImGui::Spacing();
+      media_plugin->settings_section();
+      if (media_plugin->panel_open()) state.open = false;   // one of its rows opened the panel
+    }
     const char* audio_modes[] = {"Auto: Windows shared (recommended)", "Low latency: Windows shared", "WASAPI exclusive", "ASIO\xC2\xAE (audio interface)"};
     static const int mode_at_start = options.audio_mode;
     if (settings_combo("Audio mode", &options.audio_mode, audio_modes, 4)) {
@@ -9212,7 +9472,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
             ImGui::TextWrapped("Put your Training Mode CE disc in Mods, turn it on above and restart.");
           ImGui::Spacing();
           ImGui::Separator();
-          ImGui::TextUnformatted("20XX Tournament Edition");
+          ImGui::TextUnformatted("20XX TE Training Pack");
           if (!mod_status.te_owned) {
             ImGui::TextWrapped("Put your 20XX TE save (.gci) in Mods and turn it on above "
                                "to use its native features here.");
@@ -10044,6 +10304,33 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
                             "CPU. Two CPU ports set to pros fight each other. Offline VS only: never online, in\n"
                             "Unranked or Ranked.");
       }
+      // The stronger policies were only offered in Training's Fight a pro, so VS pros stayed on the base one
+      // (owner 11-24). The same choice as Training's, one row.
+      {
+        // On: every stronger policy is downloaded once (kept in ProAI\\) and plays from then on. Off: the base
+        // ones. "Ask" (a settings file from before, Training's question not answered) shows as on once all are here.
+        static phillip_ai::StrongerStatus st;
+        static double st_at = -10.0;
+        if (ImGui::GetTime() - st_at > 1.0) { st = phillip_ai::stronger_status(-1); st_at = ImGui::GetTime(); }
+        const int choice = options.pro_ai_stronger;
+        bool on = choice == phillip_ai::kStrongerAlways || (choice == phillip_ai::kStrongerAsk && st.total > 0 && st.missing == 0);
+        if (settings_toggle("Stronger Pro AI", &on)) {
+          options.pro_ai_stronger = on ? phillip_ai::kStrongerAlways : phillip_ai::kStrongerNever;
+          phillip_ai::set_stronger_choice(options.pro_ai_stronger);
+          if (on) phillip_ai::download_stronger(-1);
+          st_at = -10.0;
+          changed = true;
+        }
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("The pros play Phillip's newest, much stronger AI, in VS Mode and Training.\n"
+                            "Downloaded once (about 90 MB each), kept, and used every match after that.\n"
+                            "A PC too slow for them keeps the regular ones.");
+        ImGui::SameLine();
+        if (!on) ImGui::TextDisabled("regular pros");
+        else if (st.downloading) ImGui::TextDisabled("downloading...");
+        else if (st.missing) ImGui::TextDisabled("%.0f MB to download", st.missing_mb);
+        else ImGui::TextDisabled("downloaded");
+      }
     }
     if (settings_toggle("Show results screen", &options.results_screen)) {
       RenderOptions::live_results_screen() = options.results_screen;
@@ -10089,8 +10376,10 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       for (int port = 0; port < 4; ++port) shield_row(ports[port], &options.shield_color[port], port);
       ImGui::Separator();
       shield_row("Online (you)", &options.shield_color_online, 0);
-      settings_hint("Your shield and KO blast colours. Online, \"Online (you)\" is yours (left empty, your P1 colour): players"
-                    " on Melee Unlocked see it, players on Slippi Dolphin see your port colour. Team matches keep team colours.");
+      settings_hint("Your shield and KO blast colours, in every match, team matches included. Online, \"Online (you)\" is"
+                    " yours (left empty, your P1 colour): everyone on Melee Unlocked sees it, Slippi Dolphin players see the"
+                    " port colour. Players who never chose one show the usual port or team colour. On the Static Recomp,"
+                    " team matches keep team colours.");
       ImGui::Unindent(8.0f);
     }
     // Input delay, Online and Discord sit here, right below the game's own switches (owner, 0.9.201);
@@ -10129,6 +10418,15 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       if (online == 1)
         ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f),
                            "1 frame online can cause more rollbacks: fighters may jump or stutter.");
+      if (settings_toggle("Variable online delay", &options.online_late_read)) {
+        host::late_read::set_enabled(options.online_late_read);
+        changed = true;
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Off: every online match plays at the delay above, the same timing whatever the ping.\n"
+                          "On: in 1v1 with a low ping and a PC with room, the game plays one frame less than\n"
+                          "that delay, so presses show sooner; the delay can then differ from match to match.\n"
+                          "Takes effect from the next online match.");
 #endif
       ImGui::TextDisabled("Added input delay, not total controller-to-screen latency.");
     }
@@ -10157,6 +10455,74 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       if (slippi::online::is_online_match()) {
         ImGui::SameLine();
         settings_hint("(applies from the next match)");
+      }
+      {
+        // Chat (hle/chat.h): typed lines with everyone in the match or the room. Y or Enter opens a line
+        // to everyone, U one to the team; a controller's Z + D-pad Up opens its keyboard.
+        chat::Settings cs = chat::settings();
+        bool chat_changed = false;
+        static const char* const who[] = {"Everyone", "Friends and Lobby", "Off"};
+        static const char* const stamps[] = {"Off", "h:mm", "h:mm:ss"};
+        static const char* const sizes[] = {"Small", "Normal", "Large"};
+        static const char* const css_places[] = {"Under your name", "Side bar", "Bottom drawer"};
+        static const char* const match_places[] = {"Automatic", "Bottom right", "Side bar", "Top right", "Bottom drawer", "Where I dragged it"};
+        static const char* const keyboards[] = {"Wheel", "Grid"};
+        ImGui::SetNextItemWidth(220.0f);
+        chat_changed |= settings_combo("Chat", &cs.mode, who, 3);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Everyone: anyone you play or watch with. Friends and Lobby: only Direct, Teams, the Friends room\n"
+                            "and arena rooms or Lobbies. Off: no chat at all, nothing shown or sent.\n"
+                            "Y or Enter: chat to everyone. U: to your team. Esc closes, Tab switches All / Team,\n"
+                            "Ctrl+E emoji and fighter icons, Ctrl+M the mute list. Controllers: Z + D-pad Up.");
+        ImGui::SetNextItemWidth(220.0f);
+        chat_changed |= settings_combo("Chat timestamps", &cs.timestamps, stamps, 3);
+        chat_changed |= settings_toggle("Censor chat", &cs.hide_words);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("On: bad words in other players' lines show as asterisks. Off: uncensored.\nOnly changes what you see: everyone types what they like.");
+        ImGui::SetNextItemWidth(220.0f);
+        chat_changed |= settings_combo("Chat size", &cs.feed_size, sizes, 3);
+        {
+          static const char* const backs[] = {"None", "Panel"};
+          ImGui::SetNextItemWidth(220.0f);
+          chat_changed |= settings_combo("Chat background", &cs.feed_bg, backs, 2);
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("In a match: Panel puts a soft dark panel behind the chat lines so they read on any stage.\nNone: the lines alone, over the stage.");
+        }
+        if (chat::translator_available()) {   // Perfect Pivot is in Mods/Plugins
+          static const char* const langs[] = {"Off", "English", "Spanish"};
+          ImGui::SetNextItemWidth(220.0f);
+          chat_changed |= settings_combo("Translate chat (Perfect Pivot)", &cs.translate, langs, 3);
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip("Other players' Spanish or English lines show in the language picked here.\nTranslated offline on this PC by Perfect Pivot (Firefox's translation engine): nothing is sent anywhere.");
+        }
+        ImGui::SetNextItemWidth(220.0f);
+        chat_changed |= settings_toggle("Show chat on the select", &cs.css_show);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Off: nothing of chat shows on the online select, and Y and U do nothing there.\nOn the select, Ctrl+H or a controller's Z + D-pad Down hides and shows it too.\nIn matches chat stays as set above. Chat Off (above) turns it off everywhere.");
+        ImGui::SetNextItemWidth(220.0f);
+        chat_changed |= settings_combo("Chat on the select", &cs.css_place, css_places, 3);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Under your name: below your user name, the input at the foot of your card (with several\n"
+                            "players on this PC it goes to the side bar). Side bar: the bar beside the picture on a wide\n"
+                            "screen. Bottom drawer: a strip at the very bottom, only while typing.");
+        ImGui::SetNextItemWidth(220.0f);
+        chat_changed |= settings_combo("Chat in a match", &cs.feed_position, match_places, 6);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("In a match, drag the chat with the mouse to put it anywhere: it stays there (Where I dragged it).");
+        ImGui::SetNextItemWidth(220.0f);
+        chat_changed |= settings_combo("Controller keyboard", &cs.pad_layout, keyboards, 2);
+        static const char* const bubble_kinds[] = {"Off", "Emoji only", "Short lines and emoji"};
+        ImGui::SetNextItemWidth(220.0f);
+        chat_changed |= settings_combo("Chat over the fighter", &cs.bubbles, bubble_kinds, 3);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("In a match, a line of emoji or fighter icons (or, with Short lines, any line of 24 characters\n"
+                            "or fewer) also shows for 3 s over the player's fighter, in their port colour.");
+        if (!cs.muted.empty()) {
+          ImGui::TextDisabled("Muted in chat:");
+          for (size_t i = 0; i < cs.muted.size(); ++i) {
+            ImGui::PushID((int)i + 7000);
+            ImGui::TextUnformatted(cs.muted[i].name.c_str());
+            ImGui::SameLine();
+            if (settings_widgets::Button("Unmute")) { cs.muted.erase(cs.muted.begin() + (long)i); chat_changed = true; ImGui::PopID(); break; }
+            ImGui::PopID();
+          }
+        }
+        if (chat_changed) { chat::set_settings(cs); changed = true; }
       }
       bool direct_pause = slippi::online::config().direct_pause.load();
       if (settings_toggle("Pause in Direct Connect", &direct_pause)) {
@@ -10194,14 +10560,19 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           }
         }
         ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("Skip in Unranked");
+        ImGui::TextUnformatted("Blocklist");
         if (ImGui::IsItemHovered())
-          ImGui::SetTooltip("Up to three connect codes you do not want to play in Unranked. When the search finds one,\n"
-                            "Melee Unlocked turns the match down and keeps searching. Other modes are not affected.");
-        for (int i = 0; i < 3; ++i) {
+          ImGui::SetTooltip("Block these connect codes in Unranked.");
+        // Every code and one empty box after the last, four to a line.
+        auto& block_list = slippi::online::config().blocked_codes;
+        size_t used = 0;
+        for (size_t i = 0; i < block_list.size(); ++i) if (!block_list[i].empty()) used = i + 1;
+        if (block_list.size() < used + 1) block_list.resize(used + 1);
+        const int shown = (int)used + 1;
+        for (int i = 0; i < shown; ++i) {
           char buf[17];
-          std::snprintf(buf, sizeof buf, "%s", slippi::online::config().blocked_codes[i].c_str());
-          ImGui::SameLine();
+          std::snprintf(buf, sizeof buf, "%s", block_list[(size_t)i].c_str());
+          if (i == 0 || i % 4) ImGui::SameLine();   // beside the label, then four to a line
           ImGui::SetNextItemWidth(110.0f);
           char id[24]; std::snprintf(id, sizeof id, "##blockcode%d", i);
           if (settings_widgets::InputTextWithHint(id, "CODE#123", buf, sizeof buf, ImGuiInputTextFlags_CharsUppercase)) {
@@ -10418,10 +10789,11 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     if (options.discord_presence != discord_was) {
       changed = true;
       host::discord::configure(options.discord_app_id);
-      host::discord::enable(options.discord_presence);   // starts or stops one background thread
+      if (!g_settings_standalone) host::discord::enable(options.discord_presence);
     }
     if (options.discord_presence) {
-      ImGui::TextWrapped("%s", host::discord::status().c_str());
+      if (g_settings_standalone) settings_hint("Discord presence starts when you launch the game.");
+      else ImGui::TextWrapped("%s", host::discord::status().c_str());
       settings_hint("A new Application ID is picked up the next time you switch this off and on.");
 #ifdef MELEE_NO_SLIPPI
       ImGui::TextWrapped("Your IP address is never published. Who can see what you are playing depends on your Discord activity privacy settings.");
@@ -10612,6 +10984,29 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         ImGui::SetTooltip("The P1, P2, P3 and P4 markers over the fighters stay up for the whole match.\n"
                           "Display only, so it is yours alone online. Takes effect immediately.");
     }
+    // Five and six players (Triples, shim/mu_triples.c): the 5-6 player match helpers. Display only.
+    {
+      struct Tri { uint32_t bit; const char* name; const char* tip; };
+      static const Tri kTri[] = {
+        {MU_TRIPLES_OPTION_TAGS, "5-6 players: markers stay up",
+         "With five or six players alive, the P1-P6 markers stay over every fighter. When four are left\n"
+         "they flicker for two seconds and the game's own rules take over. Display only."},
+        {MU_TRIPLES_OPTION_HUD_FADE, "5-6 players: see-through HUD",
+         "In five- and six-player matches a player's damage and stocks turn see-through while a fighter\n"
+         "is behind them (UnclePunch's HUD Transparency). Display only."},
+        {MU_TRIPLES_OPTION_WIDE_CAMERA, "5-6 players: wider camera",
+         "Offline five- and six-player matches: the camera may pull further out, so the whole fight fits.\n"
+         "Takes effect immediately."},
+      };
+      for (const Tri& t : kTri) {
+        bool on = ((uint32_t)options.triples_flags & t.bit) != 0;
+        if (settings_toggle(t.name, &on)) {
+          options.triples_flags = (int)(on ? ((uint32_t)options.triples_flags | t.bit) : ((uint32_t)options.triples_flags & ~t.bit));
+          changed = true;
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t.tip);
+      }
+    }
     {
       // Screenshot tooling (MELEE_SETTINGS_SCROLL_TO=screenshake): bring the shake settings into view once.
       static int scroll_frames = 0;
@@ -10750,6 +11145,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     }
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("Turn off vibration for GameCube adapters and Xbox controllers, including online play.");
+    ImGui::Spacing();
+    changed |= draw_control_options();
     ImGui::Spacing();
 
     host::InputDebugSnapshot snap;
@@ -11111,8 +11508,11 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       ImGui::Spacing();
     }
     if (cur_family.fam == (int)host::PadFamily::Box)
-      settings_hint("Mod X and Mod Y work inside the box itself and are never bound here. A Frame1 plugged in "
-                    "normally shows up as a GameCube adapter: set it up under GameCube.");
+      // K-Dubb 11-24: "set it up under GameCube" sent a Frame1 owner looking for a section that does not exist; his box
+      // is set up in Box layouts, below.
+      settings_hint("Mod X and Mod Y work inside the box itself and are never bound here. This box's buttons, triggers "
+                    "included, are set under Box layouts below. A Frame1 in its GameCube mode shows up as a GameCube "
+                    "adapter instead: then choose GameCube with Change at the top.");
     if (cur_family.fam == (int)host::PadFamily::GameCube) {
       const double rate = host::gcadapter_poll_rate_hz();
       if (rate > 0.0) ImGui::Text("Adapter polling rate: %.0f Hz", rate);
@@ -11530,6 +11930,9 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
 #endif
     changed |= settings_toggle("Performance overlay", &options.performance_overlay);
     changed |= settings_toggle("FPS counter (top left)", &options.show_fps);
+    changed |= settings_toggle("Clock (under the FPS)", &options.show_clock);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("The time of day in the top left corner, as Slippi Dolphin's clock shows it.");
     // VRAM has its own line in the Video tab, right by the settings that move it; no overlay needed.
     {
       // One row (owner 11-24: no more rows): off, the ping held a second at a time, or every reading.
@@ -11926,7 +12329,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       draw->AddText(body_font, body_size, ImVec2(p.x + 20 * k, p.y + 41 * k), IM_COL32(183, 174, 190, 255),
                     "The current match will end.");
     const float gap = 10.0f * k;
-    const int count = state.menu_quit ? 2 : 3;
+    const bool media_row = media_plugin && media_plugin->menu_label;   // a plugin's row (SHFFL), when installed
+    const int count = state.menu_quit ? 2 : media_row ? 4 : 3;
     const float button_w = (width - 40.0f * k - gap * (count - 1)) / count;
     const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
     const ImGuiID nav_id = ImGui::GetCurrentContext()->NavId;
@@ -11986,12 +12390,17 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         state.open = true;
         reset_settings_home("Esc menu SETTINGS");
       }
-      if (action("##quit", "QUIT GAME", 2)) {
+      if (media_row && action("##media", media_plugin->menu_label, 2)) {
+        state.menu_open = false;
+        media_plugin->panel_open_at(0);
+      }
+      if (action("##quit", "QUIT GAME", media_row ? 3 : 2)) {
         state.menu_quit = true;
         state.menu_quit_focus_pending = true;
       }
+      const std::string media_hint = media_row && media_plugin->menu_hint ? std::string("     ") + media_plugin->menu_hint : std::string();
       draw->AddText(body_font, body_size, hint_at, hint_color,
-                    "ESC  BACK TO GAME     F1  SETTINGS");
+                    media_hint.empty() ? "ESC  BACK TO GAME     F1  SETTINGS" : ("ESC  BACK TO GAME     F1  SETTINGS" + media_hint).c_str());
     } else {
       if (action("##confirm_quit", "QUIT", 0)) { state.menu_open = false; state.menu_quit = false; host::request_user_exit(); }
       ImGui::SetItemDefaultFocus();
@@ -12022,6 +12431,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   }
 #ifndef MELEE_NO_SLIPPI
   if (!state.fill_window && !state.open && !state.menu_open && !replay_control::active()) draw_arena_panel(options, pads, pad, have_pad);
+  if (!state.fill_window && !state.open && !state.menu_open && !replay_control::active()) draw_chat(options);
+  if (chat::take_settings_changed()) state.dirty = true;   // a mute, the remembered controller keyboard
   if (!state.fill_window && !state.open && !state.menu_open && !replay_control::active()) draw_gecko_offer_panel();
 #endif
   if (!state.fill_window && !state.open && !state.menu_open && !replay_control::active() && walter_egg::active()) {
@@ -12141,12 +12552,12 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     if (test_readout) { options.show_fps = true; options.show_ping = true; options.performance_overlay = true; }
     const bool ping_line = options.show_ping && (slippi::online::is_online_match() || test_readout);
     const float line_h = ImGui::GetTextLineHeight() + 2.0f;
-    const float readout_h = 8.0f + line_h * 4;       // room for every line, so the graph never moves
+    const float readout_h = 8.0f + line_h * 5;       // room for every line, so the graph never moves
     const bool latency_line = options.reflex_stats && streamline::reflex_latency_ms() > 0.0f;
     float vram_used = 0, vram_total = 0;
     const bool vram_line = options.show_vram && vram_usage(&vram_used, &vram_total);
-    if ((options.show_fps || ping_line || latency_line || vram_line) && !clean_replay) {
-      char lines[4][40];
+    if ((options.show_fps || options.show_clock || ping_line || latency_line || vram_line) && !clean_replay) {
+      char lines[5][40];
       int n = 0;
       if (options.show_fps) {
         // Frames shown, and the game's own rate when it falls short of 60 (the frames shown can be many
@@ -12156,6 +12567,18 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           std::snprintf(lines[n++], sizeof lines[0], "FPS: %.0f (game %.0f Hz)", ImGui::GetIO().Framerate, game_hz);
         else
           std::snprintf(lines[n++], sizeof lines[0], "FPS: %.0f", ImGui::GetIO().Framerate);
+      }
+      if (options.show_clock) {
+        // Slippi Dolphin's OSD clock (RenderBase.cpp, bShowOSDClock): std::put_time(localtime, "%X"), which in
+        // the C locale is HH:MM:SS, on the cyan text right under the FPS.
+        const std::time_t now = std::time(nullptr);
+        std::tm local{};
+#ifdef _WIN32
+        localtime_s(&local, &now);
+#else
+        localtime_r(&now, &local);
+#endif
+        std::strftime(lines[n++], sizeof lines[0], "%H:%M:%S", &local);
       }
       if (ping_line) {
         // Teams: each other player's ping, in port order, as Slippi shows them. The numbers are read once a
@@ -12179,9 +12602,9 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           std::snprintf(lines[n++], sizeof lines[0], "Ping: %d ms", single_ping);
         }
       }
-      if (options.reflex_stats && streamline::reflex_latency_ms() > 0.0f && n < 3)
+      if (options.reflex_stats && streamline::reflex_latency_ms() > 0.0f && n < 4)
         std::snprintf(lines[n++], sizeof lines[0], "Render latency: %.1f ms", streamline::reflex_latency_ms());
-      if (vram_line) std::snprintf(lines[n++], sizeof lines[0], "VRAM: %.1f / %.1f GB", vram_used, vram_total);
+      if (vram_line && n < 5) std::snprintf(lines[n++], sizeof lines[0], "VRAM: %.1f / %.1f GB", vram_used, vram_total);
       const OverlayBounds bounds = overlay_bounds();
       ImVec2 at(bounds.left + 10, bounds.top + 8);
       float wide = 0;
@@ -12245,12 +12668,35 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   // Open/close actions above also apply to this frame's resulting state. The
   // neutral-release capture still prevents a closing A/B/Start reaching Melee.
   settings_input::navigation(ImGui::GetIO(), state.open || state.menu_open || state.practice_open ||
+      (media_plugin && media_plugin->panel_open() && !state.fill_window) ||
       practice.phase == slippi::native_practice::Phase::Failure || state.fill_window);
   if (!state.fill_window && !state.open && !state.menu_open && options.show_player_nicknames)
     draw_player_nicknames();
   if (!state.fill_window && !state.open && !state.menu_open) draw_combo_counter();
   if (!state.fill_window && !state.open && !state.menu_open) draw_pro_tag_robots();
   if (!state.fill_window && !state.open && !state.menu_open) draw_community_code_overlays();
+  if (media_plugin && !state.fill_window) {   // the plugin's panel (SHFFL), and its cards while closed
+    static bool media_was = false;
+    static const bool widgets_set = (mu_plugin::set_widgets(plugin_widgets()), true);
+    (void)widgets_set;
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    const float aspect = presented_aspect(options, (int)screen.x, (int)screen.y, true);
+    float gw = screen.x, gh = gw / std::max(aspect, 0.1f);
+    if (gh > screen.y) { gh = screen.y; gw = gh * aspect; }
+    const float gx0 = (screen.x - gw) * 0.5f, gy0 = (screen.y - gh) * 0.5f;
+    if (!state.open && !state.menu_open)
+      media_plugin->draw_overlay(gx0, gy0, gx0 + gw, gy0 + gh, settings_accent(0), settings_heading_font());
+    // Settings open: the mini player at the bottom left of the picture (Open shows the whole panel, Settings closes).
+    if (state.open && !settings_fills_window()) {
+      media_plugin->draw_mini(gx0, gy0, gx0 + gw, gy0 + gh);
+      if (media_plugin->panel_open()) state.open = false;
+    }
+    const bool media_now = media_plugin->panel_open();
+    if (media_was && !media_now) state.practice_release_capture = true;
+    media_was = media_now;
+    // Volume moved there: saved with the game's settings (Music saves itself from the jukebox's value).
+    if (media_plugin->take_settings_changed()) { if (host::audio_running()) g_volume = host::audio_volume(); state.dirty = true; }
+  }
   {
     // Menu sounds: a tick when the highlighted category or control changes, a brighter one when
     // a page opens or the panel opens, a lower one when a page or the panel closes.

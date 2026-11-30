@@ -36,6 +36,7 @@ void set_recording_codes(std::vector<uint8_t> codes);
 void set_viewer_launcher(std::function<void*(const std::string& path)> launch);
 
 // ---- simulation thread ----
+void send_chat(const std::vector<uint8_t>& payload);
 void tick();                                                   // once a frame, any scene
 void recording_event(const uint8_t* data, uint32_t size);     // the local recording, command byte first
 void shutdown();
@@ -57,6 +58,7 @@ struct View {
   Room room;
   std::array<int, kMaxMembers> ping_ms{};   // each member's ping to the host, -1 unknown, 0 the host
   bool watching_live = false;               // a viewer window is open on this game
+  std::string direct_opponent;
   std::string status;                       // one plain line: what this member's game is doing
   std::string notice;                       // a short-lived line beside the room tab (a full room), else empty
   uint16_t warming = 0;                     // who is warming up in Training (the warm-up room), a bit per member id
@@ -79,6 +81,9 @@ bool room_just_ended();
 // True while a Slippi search or a connected pair is up (any thread): then Z belongs to the game
 // ("Z to cancel") unless this game is in a room.
 bool search_busy();
+// The room's next game is a free-for-all (any thread): the Teams character select hides its team
+// toggle and Start locks in a random stage (the shim's arena reply, cmd 0xDD bit 2).
+bool css_ffa();
 // The online character select's pick (the game shim, cmd 0xEE): Slippi's external character id, or
 // kNone while no character is picked, and the costume. Shown as this member's portrait in the room.
 void set_css_pick(uint8_t character, uint8_t costume);
@@ -89,6 +94,7 @@ bool css_pick(uint8_t* character, uint8_t* costume);
 void set_css_hand(int16_t x10, int16_t y10);
 bool css_hand(float* x, float* y);   // false before the first report
 // The online select's mode with the hand (Matchmaking::OnlinePlayMode; -1 a game library that doesn't say).
+int css_mode();
 void set_css_mode(int mode);
 // The arena panel is available in Direct mode.
 bool css_ranked_or_unranked();
@@ -112,6 +118,7 @@ bool pip_active();   // the two windows are laid out now (a small window is up)
 // warmup_watch while away); on the select PICTURE IN PICTURE on it makes it small for that wait. The
 // side bar's button toggles it (any thread); watch_layout says how it shows now: 0 no match window,
 // 1 small, 2 big with this game small, 3 in its own window (this game as it is).
+void pip_and_warm_up();
 void toggle_watch_layout();
 int watch_layout();
 // The Arena panel's right side bar card on the select: its bottom, a share of the window's height

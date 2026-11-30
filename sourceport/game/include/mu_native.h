@@ -111,6 +111,29 @@ int mu_low_poly_fighters(void);
 /* "Always show player tags": the P1 / P2 markers stay up all match (if/ifnametag.c). */
 #define MU_DISPLAY_PLAYER_TAGS 0x2u
 int mu_player_tags_always(void);
+/* Triples: VS matches of five or six players (shim/mu_triples.c). MU_TRIPLES_* are the 5-6 player
+ * options (MuHostApi.triples_flags, values as MU_TRIPLES_OPTION_* in mu_host.h). */
+#define MU_TRIPLES_TAGS        0x1u   /* P1-P6 markers stay up while five or six are alive */
+#define MU_TRIPLES_HUD_FADE    0x2u   /* HUD Transparency in five- and six-player matches */
+#define MU_TRIPLES_WIDE_CAMERA 0x4u   /* the camera may pull further out (offline) */
+struct StartMeleeData;
+struct MatchEnd;
+unsigned int mu_triples_flags(void);
+int mu_triples_players(void);
+int mu_triples_active(void);
+void mu_triples_match_enter(const struct StartMeleeData* start);
+void mu_triples_match_exit(struct MatchEnd* end);
+int mu_triples_hud_layout(int kind);
+void mu_triples_indicators(unsigned int frame);
+int mu_triples_no_quake(void);
+int mu_triples_hud_fade(void);
+int mu_triples_spawn(int slot, int is_teams);
+void mu_triples_art_reset(void);
+void mu_triples_marker(int slot, void* marker_jobj);   /* if/ifnametag.c */
+void* mu_triples_digit(const void* image_desc, int digit);   /* "P5"/"P6" from a "P3" image (HSD_ImageDesc) */
+void mu_triples_tex_dump(void* root_jobj, const char* tag);   /* tests: MELEE_TEST_CSS_TEXDUMP */
+struct PADStatus;
+void mu_triples_pads(struct PADStatus* out);       /* pads 5 and 6, offline; unplugged otherwise */
 /* "Fountain of Dreams reflections": offline only; Lagless FoD stays on online (shim/mu_gecko.c). */
 #define MU_DISPLAY_FOD_REFLECTIONS 0x4u
 /* "Character select background plays through": the background is not sent back to its first frame. */
@@ -287,6 +310,33 @@ void mu_te_debug_menu_save(void);
 unsigned int mu_game_options2(void);
 int mu_te2(unsigned int feature);   /* a second-word 20XX TE feature is in effect */
 int mu_option2_offline(unsigned int bit);   /* a plain second-word option is in effect (offline, no TE master) */
+/* shim/mu_controls.c: tap jump off and tilt stick (port/runtime/abi/mu_controls.h). The host's per-slot
+ * bits are taken once as each match starts (gm/gmvs.c); mu_control says whether this fighter plays
+ * with that bit this match (a person's fighter only). */
+#include "mu_controls.h"
+struct Fighter;
+void mu_controls_match_start(void);
+int mu_control(const struct Fighter* fp, unsigned int bit);
+/* 20XX Melee 1.03 by Hax$ and Altimor, its netplay ruleset (shim/mu_20xx103.c); on per match (mu_controls.c). */
+int mu_20xx103_on(void);
+int mu_20xx103_selected(void);   /* Current CSS choice, before the next match freezes its controls. */
+void mu_20xx_input(struct Fighter* fp);
+void mu_20xx_record_pad(struct Fighter* fp);
+void mu_20xx_proc_update(struct Fighter* fp);
+void mu_20xx_damage_hitlag(struct Fighter* fp);
+void mu_20xx_guard_sdi(struct Fighter* fp);
+void mu_20xx_guard_800939B4_after(struct Fighter* fp);
+int mu_20xx_escape_blocked(struct Fighter* fp);
+int mu_20xx_squatrv_blocked(struct Fighter* fp);
+void mu_20xx_fall_enter(struct Fighter* fp);
+int mu_20xx_damagefall_wiggle(struct HSD_GObj* gobj);
+void mu_20xx_turn(struct Fighter* fp);
+void mu_20xx_nana_buffer(struct Fighter* popo, struct Fighter* nana);
+int mu_20xx_ground_accel(struct Fighter* fp, float accel_max, float target_max);
+void mu_controls_pad(struct Fighter* fp);       /* Fighter_procInput: Start + D-pad toggles */
+int mu_controls_pause_combo(int pad);           /* gmvs.c: that Start is a toggle, not a pause */
+int mu_controls_lcancel_off(int slot);          /* the host's automatic L-cancel, turned off mid-match */
+void mu_controls_hud_init(void);                /* ifStatus_802F665C: the toggle's line */
 /* "Freeze Pokemon Stadium (offline only)" (Game tab, Stages): Slippi's Frozen Pokemon
  * Stadium, offline. Never in playback: there the replay's own isFrozenPS counts. */
 int mu_stadium_frozen_option(void);
@@ -306,6 +356,10 @@ int mu_content_mode(int online_mode);   /* 0-4 = the Slippi mode picked, -1 = of
 int mu_content_vanilla(void);
 /* After the previous major unloads, before the next major loads any files. */
 void mu_content_begin_major(int mode);
+/* Before each state of a major preloads: a view the host changed inside an online major. */
+void mu_content_begin_state(int mode);
+/* The sound scripts and banks in audio memory follow the view served now (lb/lbaudio_ax.c). */
+void mu_audio_follow_view(void);
 
 /* m-ex content (shim/mu_mex.c): MxDt.dat read natively when the disc has it, active in the mod view. */
 void mu_mex_boot(void);

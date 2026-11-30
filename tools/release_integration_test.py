@@ -1,5 +1,6 @@
 """Static contract checks shared by the launcher, updater and release packager."""
 from pathlib import Path
+import re
 import unittest
 
 
@@ -31,6 +32,19 @@ class ReleaseIntegrationTests(unittest.TestCase):
     def test_releases_use_standalone_packaging(self):
         for packager in ("tools/package_release.py", "tools/package_linux_release.py", "port/mac/package_full.py"):
             self.assertNotIn("yougame-native.json", self.read(packager))
+
+    def test_standalone_runtime_has_no_provider_client(self):
+        # Scan all translation units, including ones discovered by the runtime build globs.
+        for directory in ("port/app", "port/runtime", "port/linux", "sourceport/game"):
+            for path in (ROOT / directory).rglob("*"):
+                if not path.is_file() or path.suffix not in {".cpp", ".h", ".c", ".inc", ".inl", ".cmake"}:
+                    continue
+                name = path.relative_to(ROOT)
+                self.assertNotIn("yougame", path.name.lower(), str(name))
+                code = path.read_text(encoding="utf-8", errors="replace").lower()
+                self.assertIsNone(re.search(r'^\s*#\s*include\s*[<"][^">]*yougame', code, re.M), str(name))
+                for marker in ("yougame.co", "yougame::", "yougame-native.json"):
+                    self.assertFalse(marker in code, f"{name}: {marker}")
 
 
 if __name__ == "__main__":

@@ -3,8 +3,12 @@
 // the match state each frame in the lobby, send local inputs and fetch remote ones each frame
 // in a match, and capture/load savestates around rollbacks.
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "../host/mu_plugin.h"
+#include "slippi_arena.h"
 #include "slippi_agent_lock.h"
+#include "phillip_ai.h"
 #include "test_env.h"
+#include "menu_label_art.h"
 #include "slippi_online.h"
 #include "slippi_stage_pool.h"
 #include "gecko_session.h"
@@ -30,8 +34,10 @@
 #include "gx_core.h"
 #include "cosmetic_mods.h"
 #include "net_trace.h"
+#include "chat.h"
 #include "netplay_state.h"
 #include "early_input.h"
+#include "late_read.h"
 #include "render_options.h"
 #include <algorithm>
 #include <cmath>
@@ -76,6 +82,9 @@ const char* local_matchmaking_error(int mode) {
 // past those comes from a build with more content (m-ex adds its fighters and stages after them).
 constexpr uint64_t kBuildWaitMs = 3000;   // how long a mod build waits for the opponent's build message
 static void (*g_plain_opponent_handler)(bool, const char*) = nullptr;   // see set_plain_opponent_handler
+// This Direct match's opponent sent no build (Slippi Dolphin): the match plays the retail game. Set where
+// the build wait ends, cleared by every new search. Game thread.
+static bool g_plain_opponent_match = false;
 
 // Command ids live in native_slippi_bridge.h, shared with the native game's call path.
 
@@ -188,7 +197,7 @@ struct SetupHashState {
   bool have = false, agreed = false;
   MuSetupHash local{};
   uint64_t since_ms = 0;   // when this setup was first built: the wait for every peer's hash
-  int logged[REMOTE_PLAYER_MAX] = {-1, -1, -1};   // the last decision logged per peer
+  int logged[REMOTE_PLAYER_MAX] = {-1, -1, -1, -1, -1};   // the last decision logged per peer
   uint64_t logged_setup[REMOTE_PLAYER_MAX] = {};
   MuSetupHashPending pending[REMOTE_PLAYER_MAX] = {};   // a mismatch that has not stood long enough yet
   MuSetupHashWait wait[REMOTE_PLAYER_MAX] = {};         // each peer's latest hash: the wait counts from it too
@@ -224,6 +233,9 @@ static void stop_early_inputs() {
 }
 static int g_match_delay = 0;
 bool g_in_online_match = false;
+// Tap jump off and tilt stick (controls.h): set at the online game's first frame; the next character
+// select frame after it is the end of that match (the select is never polled during one).
+namespace late_read { static void end(); }   // the late controller read (below): a game or its session is over
 // Warm-up room (warmup_park): the pair stays connected while the player is in Training.
 bool g_warmup_parked = false;
 // A kept search (native_practice.cpp, play while searching): the player chose to leave the search screen
@@ -273,8 +285,8 @@ uint32_t g_checksums_compared = 0, g_checksums_mismatched = 0;
 int32_t g_last_checksum_frame[REMOTE_PLAYER_MAX] = {};   // per remote: every peer's checksums are compared, not only the first to report a frame
 unsigned g_gone_ports = 0;
 int g_gone_own_frames = -1;   // -1 until the match's first leave, then whether every peer reads a player who left by their own frames
-static_assert(REMOTE_PLAYER_MAX == 3, "one entry each below");
-int32_t g_gone_last_frame[REMOTE_PLAYER_MAX] = {slippi::kNoFrame, slippi::kNoFrame, slippi::kNoFrame};   // per remote: its last frame, the first time it is read after leaving
+static_assert(REMOTE_PLAYER_MAX == 5, "one entry each below");
+int32_t g_gone_last_frame[REMOTE_PLAYER_MAX] = {slippi::kNoFrame, slippi::kNoFrame, slippi::kNoFrame, slippi::kNoFrame, slippi::kNoFrame};   // per remote: its last frame, the first time it is read after leaving
 
 // Real remote machines, bounded before indexing connection-scoped build and setup-hash arrays.
 uint8_t bounded_remote_machine_count() {
@@ -286,6 +298,36 @@ uint8_t bounded_remote_machine_count() {
 uint8_t bounded_remote_port_count() {
   return uint8_t(g_netplay ? std::min(g_netplay->RemotePortCount(), REMOTE_PLAYER_MAX) : bounded_remote_machine_count());
 }
+
+// Triples: P5 and P6's slot types (a human, or nobody past the players), then every port's costume
+// index (0x67) as mu_setup_ports gives the first four: same character and colour (or team) as an
+// earlier port counts up.
+void triples_setup_ports(std::vector<uint8_t>& block, size_t players, bool teams) {
+  if (block.size() < 0x60 + (size_t)PLAYER_COUNT_MAX * 0x24) return;
+  for (int i = SLIPPI_PLAYER_MAX; i < PLAYER_COUNT_MAX; ++i) block[0x61 + i * 0x24] = (size_t)i < players ? 0 : 3;
+  for (int i = 0; i < PLAYER_COUNT_MAX; ++i) {
+    const uint8_t* a = block.data() + 0x60 + i * 0x24;
+    uint8_t index = 0;
+    if (a[1] != 0) continue;
+    for (int j = 0; j < i; ++j) {
+      const uint8_t* b = block.data() + 0x60 + j * 0x24;
+      if (b[1] != 0) continue;
+      if ((a[0] == 0x13 ? 0x12 : a[0]) == (b[0] == 0x13 ? 0x12 : b[0]) && (teams ? a[9] == b[9] : a[3] == b[3])) ++index;
+    }
+    block[0x67 + i * 0x24] = index;
+  }
+}
+
+// A six-seat Friends room's match with 5 or 6 ports (people first, CPUs after: 4 people and 2 CPUs too).
+// Set with the match state from the room's frozen setup (prepare_online_match_state).
+static bool g_lobby_six = false;
+// A code match's team by port (its plan as played: Teams' colours included), -1 outside a team game. For the Arena's
+// report of a match of five or six, which is not recorded (slippi_arena plan_winners).
+static int g_match_teams6[6] = {-1, -1, -1, -1, -1, -1};
+// Triples: a match of 5 or 6 players. Its game gets the reply's Triples block and the match state's
+// Triples byte, and its setup hash covers six ports; any smaller match is exactly as before.
+bool triples_match() { return bounded_remote_port_count() > SLIPPI_REMOTE_MAX || g_lobby_six; }
+int setup_hash_ports() { return triples_match() ? PLAYER_COUNT_MAX : SLIPPI_PLAYER_MAX; }
 
 bool is_disconnected() { return !g_netplay || g_netplay->GetSlippiConnectStatus() != NetplayClient::ConnectStatus::CONNECTED; }
 bool chat_enabled() { return g_last_search.mode == Matchmaking::DIRECT ? (g_config.chat == 0 || g_config.chat == 1) : g_config.chat == 0; }
@@ -597,7 +639,7 @@ bool should_advance_online_frame(int32_t frame) {
 // game asks for it twice while a match is set up (CMD_GET_DELAY, then the match start block), so the
 // value is latched on the first ask and held until the match ends: both asks must agree.
 static int g_latched_delay = 0;
-static int effective_delay() {
+static int chosen_delay() {
   // MELEE_TEST_AUTO_DELAY=1 (hidden runs, which read no settings file) turns auto on.
   static const bool test_auto = [] { const char* v = host::test_env::getenv("MELEE_TEST_AUTO_DELAY"); return v && *v == '1'; }();
   if (!g_config.auto_delay && !test_auto) return g_config.delay;
@@ -625,6 +667,111 @@ static int effective_delay() {
   host::log("slippi: auto delay: %s ping %d ms, %d frames", match_ping > 0 ? "match" : "pre-match", ping, g_latched_delay);
   return g_latched_delay;
 }
+
+// ---------------------------------------------------------------- late controller read
+// host/late_read.h says what it is. Here: the game is given one frame less than the chosen delay when
+// the connection has room, and each frame of that match waits between sending its pad and reading
+// the other player's inputs. 1v1 on the Source Port only. Off unless the player turns on "Variable online
+// delay" (owner 11-24: optional, never the default); MELEE_ONLINE_LATE_READ=0/1 overrides it (tests).
+namespace late_read {
+using namespace host::late_read;
+struct Latch { const void* connection = nullptr; int base = 0; bool on = false; };
+static Latch latch;
+static const void* soured = nullptr;   // the connection a game played this way went badly on: not offered there again
+static bool engaged = false;
+static int base_delay = 0;
+static Control control;
+
+static bool enabled() { return host::late_read::enabled(); }   // the setting, or MELEE_ONLINE_LATE_READ
+// Tests: MELEE_TEST_LATE_READ=1 takes it whatever the ping, MELEE_TEST_LATE_HOLD_MS fixes the wait.
+static bool forced() {
+  static const bool on = [] { const char* v = host::test_env::getenv("MELEE_TEST_LATE_READ"); return v && *v == '1'; }();
+  return on;
+}
+static double fixed_hold() {
+  static const double ms = [] { const char* v = host::test_env::getenv("MELEE_TEST_LATE_HOLD_MS"); return v && *v ? std::atof(v) : -1.0; }();
+  return ms;
+}
+
+// The delay the game is given for a chosen delay of `chosen` frames.
+static int offer(int chosen) {
+  if (!enabled() || !host::game_image || chosen < 2 || !g_netplay) return chosen;
+  if (soured == g_netplay.get()) return chosen;
+  if (latch.connection == g_netplay.get() && latch.base == chosen) return latch.on ? chosen - 1 : chosen;
+  if (g_netplay->GetSlippiConnectStatus() != NetplayClient::ConnectStatus::CONNECTED) return chosen;
+  if (g_netplay->RemoteMachineCount() != 1 || g_netplay->RemotePortCount() != 1 || opponent_runahead()) return chosen;
+  const int match_ping = (int)g_netplay->LastPingMs();
+  const int prematch_ping = g_netplay->PreMatchPingMs();
+  const bool measured = match_ping > 0 || prematch_ping > 0;
+  const int ping = match_ping > 0 ? match_ping : prematch_ping > 0 ? prematch_ping : g_netplay->ConnectionPingMs();
+  bool on = forced();
+  const double work = host::recent_sim_frame_work_ms();
+  if (!on) {
+    if (ping <= 0) return chosen;   // no ping yet: the chosen delay as it is
+    on = has_room(chosen, ping, work) && host::recent_sim_frames_steady();
+    // A busy computer is not a final "no" either: the next ask looks again, the match takes one answer.
+    if (!on && has_room(chosen, ping)) {
+      static unsigned busy_logged = 0;
+      if (busy_logged++ % 300 == 0)
+        host::log("slippi: late controller read: not now, this computer's frames are %s (%.1f ms of work, ping %d ms)",
+                  host::recent_sim_frames_steady() ? "too busy for the wait" : "missing their 60 Hz place, or too few seen yet", work, ping);
+      return chosen;
+    }
+  }
+  // The connection's own estimate starts high and comes down: a "no" from it is not final, the next
+  // ask looks again (the game takes the delay once, when the match starts).
+  if (!on && !measured) return chosen;
+  latch = {g_netplay.get(), chosen, on};
+  host::log("slippi: late controller read: %s (chosen delay %d, ping %d ms)", on ? "on, the game runs one frame less and waits inside each frame" : "off, the connection has no room for it", chosen, ping);
+  return on ? chosen - 1 : chosen;
+}
+
+// Frame 1 of a game: `delay` is what the game took and `chosen` the delay chosen for it. Whenever the
+// game runs one frame less than the chosen delay it came from an answer above, whichever ask the game
+// took it from: the wait is on for that game. No game runs the lower delay without it.
+static void begin(int delay, int chosen) {
+  if (engaged && delay == base_delay - 1) return;   // frame 1 again, while the game waits for the other player
+  engaged = enabled() && host::game_image && g_netplay && chosen >= 2 && delay == chosen - 1;
+  base_delay = engaged ? chosen : 0;
+  control.reset();
+}
+static void end() {
+  if (engaged && control.frames())
+    host::log("slippi: late controller read: this game waited %.1f ms a frame on average, so presses showed %.1f ms sooner than with delay %d",
+              control.average_hold_ms(), control.saved_ms(), base_delay);
+  if (engaged && g_netplay && control.went_badly()) {
+    soured = g_netplay.get();
+    host::log("slippi: late controller read: not offered again to this opponent (%llu pads came after their frame had started, %llu of %llu frames had no room for the wait)",
+              (unsigned long long)control.late_arrivals(), (unsigned long long)control.short_frames(), (unsigned long long)control.frames());
+  }
+  engaged = false; base_delay = 0; latch = {};
+}
+
+// After this frame's pad went out, before the other player's inputs are read.
+static void hold(int32_t frame, bool advancing) {
+  if (!engaged || !g_netplay) return;
+  double early = 0.0;
+  const bool have_early = g_netplay->RemotePadEarlyMs(frame, &early);
+  const double wait = control.step(frame, have_early, early, host::last_sim_frame_work_ms(), host::last_sim_frame_late(), fixed_hold());
+  double waited = 0.0;
+  if (!advancing) waited = host::tick_hold(wait / 1000.0) * 1000.0;   // a frame run to catch up does not wait
+  control.note_waited(waited);
+  if (control.frames() % 600 == 0)
+    host::log("slippi: late controller read: wait %.1f ms now (%.1f waited this frame), %.1f on average; remote pads at least %.1f ms early without it; work %.1f ms; %.1f ms sooner than delay %d",
+              wait, waited, control.average_hold_ms(), control.least_early_ms(), control.work_ms(), control.saved_ms(), base_delay);
+}
+}  // namespace late_read
+
+// The delay the game is given: the chosen one, or one less with the late controller read. While a
+// game runs it is the delay that game took.
+static int effective_delay() {
+  if (g_in_online_match && late_read::engaged) return late_read::base_delay - 1;
+  return late_read::offer(chosen_delay());
+}
+
+// Slippi's reply has room for three remote players (RXB 0x22F); a Triples match's fourth and fifth
+// follow it.
+constexpr int kRxbRemotes = 3;
 
 void prepare_opponent_inputs(int32_t frame, bool should_skip, std::vector<uint8_t>& q) {
   q.clear();
@@ -662,54 +809,73 @@ void prepare_opponent_inputs(int32_t frame, bool should_skip, std::vector<uint8_
   // remap; the host retains which ports left.
   for (int i = 0; i < remote_count; ++i)
     if (results[i]->is_disconnected && results[i]->player_idx < PLAYER_COUNT_MAX) g_gone_ports |= 1u << results[i]->player_idx;
-  for (int i = 0; i < remote_count; ++i) {
+  for (int i = 0; i < remote_count && i < kRxbRemotes; ++i) {
     if (!results[i]->is_disconnected) { append_u32(q, (uint32_t)results[i]->checksum_frame); append_u32(q, results[i]->checksum); continue; }
     // A dropped player's checksums stop: the game gets someone else's current one to compare. Their
     // frames need no such trick, FillDroppedPlayerInputs keeps them current.
     append_u32(q, last_checksum_frame); append_u32(q, last_checksum);
   }
-  for (int i = remote_count; i < REMOTE_PLAYER_MAX; ++i) { append_u32(q, 0); append_u32(q, 0); }
+  for (int i = remote_count; i < kRxbRemotes; ++i) { append_u32(q, 0); append_u32(q, 0); }
   int offset[REMOTE_PLAYER_MAX] = {};
   int32_t latest_read[REMOTE_PLAYER_MAX] = {};
   for (int i = 0; i < remote_count; ++i) {
     offset[i] = std::max(0, (results[i]->latest_frame - frame) * PAD_FULL_SIZE);
     int32_t latest = std::min(results[i]->latest_frame, frame);
     latest_read[i] = latest;
-    append_u32(q, (uint32_t)latest);
+    if (i < kRxbRemotes) append_u32(q, (uint32_t)latest);
   }
-  for (int i = remote_count; i < REMOTE_PLAYER_MAX; ++i) { latest_read[i] = frame; append_u32(q, (uint32_t)frame); }
+  for (int i = remote_count; i < REMOTE_PLAYER_MAX; ++i) { latest_read[i] = frame; if (i < kRxbRemotes) append_u32(q, (uint32_t)frame); }
   append_u32(q, (uint32_t)*std::min_element(std::begin(latest_read), std::end(latest_read)));
+  // Per remote: its pads (oldest frame last), what the game loads when it has none for the frame
+  // (the latest), and the pads to predict each frame after its latest with: the latest input, or a
+  // newer input suggestion from that player. The game checks every prediction against the real
+  // input and rolls back if they differ.
   uint8_t latest_inputs[REMOTE_PLAYER_MAX][PAD_FULL_SIZE] = {};
+  std::vector<uint8_t> pads[REMOTE_PLAYER_MAX];
+  std::vector<uint8_t> predicted[REMOTE_PLAYER_MAX];
   for (int i = 0; i < REMOTE_PLAYER_MAX; ++i) {
-    std::vector<uint8_t> tx;
+    std::vector<uint8_t>& tx = pads[i];
     if (i < remote_count && offset[i] < (int)results[i]->data.size()) tx.assign(results[i]->data.begin() + offset[i], results[i]->data.end());
     tx.resize(PAD_FULL_SIZE * ROLLBACK_MAX_FRAMES, 0);
-    std::copy(tx.begin(), tx.begin() + PAD_FULL_SIZE, latest_inputs[i]);   // what the game loads when it has no input for the frame
-    q.insert(q.end(), tx.begin(), tx.end());
-  }
-  // Slippi 3.7.0. The frame each remote player's fighter despawns on, 0 if it does not: the game
-  // compares it with the frame it is processing, so it lands on the same frame for everyone, also in
-  // a rollback.
-  for (int i = 0; i < REMOTE_PLAYER_MAX; ++i) append_u32(q, i < remote_count ? (uint32_t)results[i]->despawn_frame : 0);
-  // The input to predict with for each of the frames after each player's latest: the latest input,
-  // or a newer input suggestion from that player. The game checks every prediction against the real
-  // input and rolls back if they differ.
-  for (int i = 0; i < REMOTE_PLAYER_MAX; ++i) {
+    std::copy(tx.begin(), tx.begin() + PAD_FULL_SIZE, latest_inputs[i]);
     uint8_t predictions[suggestions::kPredictedFrames][suggestions::kReportBytes];
     for (auto& p : predictions) std::memcpy(p, latest_inputs[i], PAD_FULL_SIZE);
     if (i < remote_count) suggestions::fill_predictions((size_t)i, latest_read[i], results[i]->is_disconnected, latest_inputs[i], predictions);
-    q.insert(q.end(), &predictions[0][0], &predictions[0][0] + sizeof predictions);
+    predicted[i].assign(&predictions[0][0], &predictions[0][0] + sizeof predictions);
   }
+  for (int i = 0; i < kRxbRemotes; ++i) q.insert(q.end(), pads[i].begin(), pads[i].end());
+  // Slippi 3.7.0. The frame each remote player's fighter despawns on, 0 if it does not: the game
+  // compares it with the frame it is processing, so it lands on the same frame for everyone, also in
+  // a rollback.
+  auto despawn = [&](int i) { return i < remote_count ? (uint32_t)results[i]->despawn_frame : 0u; };
+  for (int i = 0; i < kRxbRemotes; ++i) append_u32(q, despawn(i));
+  for (int i = 0; i < kRxbRemotes; ++i) q.insert(q.end(), predicted[i].begin(), predicted[i].end());
   // Random bits the game sends with its next pad and mixes into the RNG seed. Not from the match's
   // own generator: the opponent sees them and could work out that generator's state.
   { static std::random_device pad_rng_bits; q.push_back((uint8_t)(pad_rng_bits() & 0xFF)); }
+  // Triples (5 or 6 players, Source Port only): the early block at its full size with no entries
+  // (these matches take no early pads), then for remotes 4 and 5 their checksum pair, latest frame,
+  // pads, despawn frame and predicted pads, as Slippi's reply above has them for remotes 1 to 3.
+  if (host::game_image && triples_match()) {
+    q.insert(q.end(), (size_t)kRxbRemotes * (1 + host::early_input::kMaxEntries * (4 + PAD_FULL_SIZE)), 0);
+    for (int i = kRxbRemotes; i < REMOTE_PLAYER_MAX; ++i) {
+      if (i < remote_count && !results[i]->is_disconnected) { append_u32(q, (uint32_t)results[i]->checksum_frame); append_u32(q, results[i]->checksum); }
+      else if (i < remote_count) { append_u32(q, last_checksum_frame); append_u32(q, last_checksum); }
+      else { append_u32(q, 0); append_u32(q, 0); }
+      append_u32(q, (uint32_t)latest_read[i]);
+      q.insert(q.end(), pads[i].begin(), pads[i].end());
+      append_u32(q, despawn(i));
+      q.insert(q.end(), predicted[i].begin(), predicted[i].end());
+    }
+    return;
+  }
   // Early inputs, Source Port only (its online code is native and reads past Slippi's reply; the
   // Static Recomp's game code reads the fixed reply and must get exactly that): per remote, a count
   // and then entries of target pad frame + 12-byte pad, for frames after that remote's latest
   // confirmed one. The game predicts a not-yet-confirmed frame from the newest entry up to it.
   if (host::game_image && early_inputs_accept()) {
     std::vector<host::early_input::Entry> entries;
-    for (int i = 0; i < REMOTE_PLAYER_MAX; ++i) {
+    for (int i = 0; i < kRxbRemotes; ++i) {
       entries.clear();
       if (i < remote_count && !results[i]->is_disconnected) g_netplay->EarlyPads(i, latest_read[i], entries);
       if (entries.size() > (size_t)host::early_input::kMaxEntries) entries.resize(host::early_input::kMaxEntries);
@@ -783,7 +949,9 @@ void handle_online_inputs(const uint8_t* payload, uint32_t size, std::vector<uin
     }
     if (g_netplay) { g_netplay->GetAndResetAvgPingMs(); g_netplay->StartSlippiGame(); }
     host::log("slippi: online game starts, delay %d frames, direct peer to peer", (int)delay);
+    const int chosen_for_game = chosen_delay();
     g_latched_delay = (int)delay;   // the delay the game took: every later answer this match agrees with it
+    late_read::begin((int)delay, chosen_for_game);
     g_in_online_match = true;
     gecko_session::match_started();   // the agreed Gecko codes, decided from both locks
     if (g_user) g_user->ResetOnlineCompatibility();  // the next game needs its own fresh check
@@ -796,7 +964,8 @@ void handle_online_inputs(const uint8_t* payload, uint32_t size, std::vector<uin
     if (g_matchmaking) for (const auto& player : g_matchmaking->GetPlayerInfo()) bot_in_game |= player.is_bot;
     const bool suggest = early_inputs_enabled() && !bot_in_game;
     suggestions::start_game(suggest, bounded_remote_port_count());
-    if (early_inputs_enabled()) host::early_input::start(send_early_pad, suggest ? send_suggestion : nullptr);
+    // Triples matches take no early pads (the game reply has no room for five remotes' early pads).
+    if (early_inputs_enabled() && !triples_match()) host::early_input::start(send_early_pad, suggest ? send_suggestion : nullptr);
     g_local_checksums.clear(); g_checksums_compared = 0; g_checksums_mismatched = 0; g_trace_desync_pending = false; std::fill(std::begin(g_last_checksum_frame), std::end(g_last_checksum_frame), 0);
     g_gone_ports = 0;
     g_gone_own_frames = -1;
@@ -837,6 +1006,7 @@ void handle_online_inputs(const uint8_t* payload, uint32_t size, std::vector<uin
     g_netplay->SendSlippiPad(std::make_unique<Pad>(frame + delay, finalized, finalized_checksum, inputs));
     host::early_input::note_sent_pad(frame + delay, inputs);
     host::input_note_pad_frame(frame);
+    late_read::hold(frame, g_currently_advancing || g_frames_to_advance > 0);
   }
   prepare_opponent_inputs(frame, skip, q);
   host::early_input::note_frame_done(skip, !q.empty() && q[0] == 4, inputs);
@@ -916,6 +1086,7 @@ void handle_load_savestate(const uint8_t* payload) {
 }
 
 // ---------------------------------------------------------------- lobby
+bool g_arena_ffa_next = false;
 void start_find_match(const uint8_t* payload) {
   Matchmaking::MatchSearchSettings search;
   search.mode = (Matchmaking::OnlinePlayMode)payload[0];
@@ -935,8 +1106,11 @@ void start_find_match(const uint8_t* payload) {
     if (search.mode == Matchmaking::DIRECT) g_direct_codes->AddOrUpdateCode(shiftjis_to_utf8(sj));
     else if (search.mode == Matchmaking::TEAMS) g_teams_codes->AddOrUpdateCode(shiftjis_to_utf8(sj));
   search.connect_code = sj;
+  search.arena_ffa = g_arena_ffa_next;
+  g_arena_ffa_next = false;
   g_last_search = search;
   // A new search: whoever answers may be on this build with the same mod, so the mod shows again.
+  g_plain_opponent_match = false;
   if (g_plain_opponent_handler) g_plain_opponent_handler(false, nullptr);
   if (Matchmaking::IsFixedRulesMode(search.mode)) {
     if (g_local_selections.character_id >= 26) { g_forced_error = "The character you selected is not allowed in this mode"; return; }
@@ -1061,6 +1235,16 @@ int build_verdict(uint8_t remote_count, std::string* why) {
 
   for (int i = 0; i < remote_count; ++i) {
     const auto rb = g_netplay->GetRemoteBuild(i);
+    if (g_last_search.arena_ffa && !rb.arena_ffa) {
+      // A free-for-all: a peer whose build has none would start a teams game (desync at best). A
+      // build message still on its way gets the usual wait.
+      const uint64_t since = g_netplay->ConnectedAtMs();
+      const uint64_t now = (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count();
+      if (!rb.received && !(since != 0 && now - since >= kBuildWaitMs)) { waiting = true; continue; }
+      *why = "A player's game can't play a free-for-all. Everyone needs the latest Melee Unlocked.";
+      return -1;
+    }
     if (!rb.received) {
       if (g_local_build.mod_view && direct && !g_local_build.allow_unverified) waiting = true;
       continue;
@@ -1102,6 +1286,7 @@ int build_verdict(uint8_t remote_count, std::string* why) {
   // in). Slippi Dolphin plays the retail game unless the player says it has the same mod, so the
   // match starts on the retail game: the host switches this side's files before any are loaded for it.
   static uint64_t logged_for = 0;
+  g_plain_opponent_match = true;
   if (logged_for != since) {
     logged_for = since;
     host::log("slippi: the opponent sent no build (Slippi Dolphin); this Direct match plays the retail game without %s",
@@ -1143,7 +1328,7 @@ uint64_t setup_inputs_hash(const std::vector<PlayerSelections>& sent, const int*
   }
   h = mu_fnv64_u8(h, room_teams_used);
   if (room_teams_used)
-    for (int i = 0; i < PLAYER_COUNT_MAX; ++i) h = mu_fnv64_u8(h, (unsigned)(room_teams[i] + 1));
+    for (int i = 0; i < setup_hash_ports(); ++i) h = mu_fnv64_u8(h, (unsigned)(room_teams[i] + 1));
   return mu_fnv64_bytes(h, squad.data(), squad.size());
 }
 
@@ -1163,7 +1348,7 @@ uint64_t setup_inputs_hash(const std::vector<PlayerSelections>& sent, const int*
 // hold different setups for one match refuse it.
 uint64_t setup_block_hash(std::vector<uint8_t> block, unsigned players, uint32_t rng, uint16_t alt_stage,
                           const std::vector<uint8_t>& squad, const std::string& squad_budget, uint64_t lobby = 0) {
-  for (int i = 0; i < PLAYER_COUNT_MAX; ++i) {
+  for (int i = 0; i < setup_hash_ports(); ++i) {
     const size_t record = 0x60 + (size_t)i * 0x24;
     if (record + 0x24 > block.size() || mu_setup_record_hashed(block[record + 1])) continue;   // 0x61: 0 human, 1 CPU
     const uint8_t type = block[record + 1];
@@ -1173,7 +1358,7 @@ uint64_t setup_block_hash(std::vector<uint8_t> block, unsigned players, uint32_t
   uint64_t h = mu_fnv64_bytes(MU_FNV64_OFFSET, "mu-setup-1", 10);
   h = mu_fnv64_u8(h, (unsigned)g_last_search.mode);
   h = mu_fnv64_u8(h, players);
-  for (int i = 0; i < PLAYER_COUNT_MAX; ++i) {
+  for (int i = 0; i < setup_hash_ports(); ++i) {
     h = mu_fnv64_u8(h, (unsigned)i);
     for (int field : {0x61, 0x60, 0x63, 0x67, 0x69}) h = mu_fnv64_u8(h, block[field + i * 0x24]);
   }
@@ -1263,6 +1448,8 @@ int setup_hash_gate(uint8_t remote_count, uint64_t inputs, uint64_t setup, std::
 // so it is the signal for "the player is in the online menus right now".
 uint32_t g_last_match_state_retrace = 0;
 std::atomic<bool> g_online_menu_visible{false};
+
+
 
 void prepare_online_match_state(std::vector<uint8_t>& q) {
   g_last_match_state_retrace = host::retrace_count();
@@ -1485,20 +1672,32 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
       }
     }
     rng_offset = decider ? lps.rng_offset : rps[0].rng_offset;
+    // An arena free-for-all: a Teams search played with teams off (every fighter their own team) on a
+    // stage from the doubles list, drawn from the seed every peer agrees on (no stage select).
+    const bool arena_ffa = g_last_search.arena_ffa;
+    if (arena_ffa) {
+      stage_id = stage_pool::agreed_stage(rng_offset, true);
+      alt_stage_mode = 0;
+    }
     uint8_t first_team = ordered[0]->team_id;
     bool all_same_team = true;
     for (auto* s : ordered) if (s->team_id != first_team) all_same_team = false;
     static const uint8_t perms[6][4] = {{0, 0, 1, 1}, {1, 1, 0, 0}, {0, 1, 1, 0}, {1, 0, 0, 1}, {0, 1, 0, 1}, {1, 0, 1, 0}};
-    const uint8_t* team_assign = perms[rng_offset % 6];
-    bool teams = g_last_search.mode == Matchmaking::TEAMS;
+    // Triples: 3 against 3 (or 3 against 2), dealt the same way from the match's RNG offset.
+    static const uint8_t perms6[6][6] = {{0, 0, 0, 1, 1, 1}, {1, 1, 1, 0, 0, 0}, {0, 1, 0, 1, 0, 1},
+                                         {1, 0, 1, 0, 1, 0}, {0, 1, 1, 0, 0, 1}, {1, 0, 0, 1, 1, 0}};
+    const bool triples = ordered.size() > (size_t)SLIPPI_PLAYER_MAX;
+    const uint8_t* team_assign = triples ? perms6[rng_offset % 6] : perms[rng_offset % 6];
+    bool teams = g_last_search.mode == Matchmaking::TEAMS && !arena_ffa;
     std::array<int, PLAYER_COUNT_MAX> room_teams;
     room_teams.fill(-1);
     setup_inputs = setup_inputs_hash(sent_selections, room_teams.data(), false, setup_squad);
+    if (arena_ffa) setup_inputs = mu_fnv64_u8(setup_inputs, 0xFA);
     // The block is kept between matches, and a Friends lobby setup writes bytes no other match does
     // (P1/P2 slot types, CPU kind and level, the rules bit): back to the shipped block's first. They
     // are hashed, so two machines with different pasts would otherwise refuse the match.
-    for (int i = 0; i < 4; ++i) {
-      if (i < 2) block[0x61 + i * 0x24] = shipped[0x61 + i * 0x24];
+    for (int i = 0; i < PLAYER_COUNT_MAX; ++i) {
+      if (i < 2 || i >= SLIPPI_PLAYER_MAX) block[0x61 + i * 0x24] = shipped[0x61 + i * 0x24];
       block[0x6E + i * 0x24] = shipped[0x6E + i * 0x24];
       block[0x6F + i * 0x24] = shipped[0x6F + i * 0x24];
     }
@@ -1509,11 +1708,30 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
       if (teams && all_same_team) team = team_assign[s->player_idx];
       block[0x60 + s->player_idx * 0x24] = s->character_id;
       block[0x63 + s->player_idx * 0x24] = s->character_color;
+      // Direct against Slippi Dolphin plays the retail game (build_verdict), but the select showed the
+      // mod's costumes: ACE and Akaneia add two per fighter (Fox's 5th is PlFxYe.dat), a file the
+      // retail game does not have, and loading it stopped the game ("Cannot open file", lbfile.c,
+      // 11-27 reports). Dolphin's game has only Melee's own costumes: the default one is worn.
+      static constexpr uint8_t retail_costumes[] = {6,5,4,4,6,4,5,4,5,5,4,4,5,4,4,5,5,6,5,5,4,5,5,5,4,5};
+      if (g_plain_opponent_match && s->character_id < sizeof retail_costumes) {
+        const int own = retail_costumes[s->character_id];
+        if (own > 0 && s->character_color >= own) {
+          block[0x63 + s->player_idx * 0x24] = 0;
+          host::log("slippi: P%d colour %u is a costume only the mod has; the retail game wears the default",
+                    s->player_idx + 1, (unsigned)s->character_color);
+        }
+      }
       block[0x67 + s->player_idx * 0x24] = 0;
       block[0x69 + s->player_idx * 0x24] = team;
     }
     // P3/P4's slot types, then the costume indices over this match's human ports (mu_setup_hash.h).
     mu_setup_ports(block.data(), block.size(), uint8_t(ordered.size() - 1), teams ? 1 : 0);
+    // Triples: P5/P6's slot types, and the costume indices over all six ports by the same rule.
+    if (triples) triples_setup_ports(block, ordered.size(), teams);
+    // Any other match: P5 and P6 as shipped (a Triples match before this one wrote them).
+    else if (block.size() >= 0x60 + (size_t)PLAYER_COUNT_MAX * 0x24 && shipped.size() == block.size())
+      std::copy(shipped.begin() + 0x60 + SLIPPI_PLAYER_MAX * 0x24, shipped.begin() + 0x60 + PLAYER_COUNT_MAX * 0x24,
+                block.begin() + 0x60 + SLIPPI_PLAYER_MAX * 0x24);
     block[0x8] = teams ? 1 : 0;
     block[0xE] = (uint8_t)(stage_id >> 8); block[0xF] = (uint8_t)stage_id;
     // Direct pauses (Slippi's rule) unless a player turned it off and every build reads that (PauseOff).
@@ -1539,8 +1757,9 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
     // One line per distinct match setup (this runs every frame both sides are ready), so multi-
     // instance test logs show the teams, characters and stage every peer agreed on.
     {
-      char setup[160];
-      int len = std::snprintf(setup, sizeof setup, "teams %d stage %u rng %08X:", teams ? 1 : 0, (unsigned)stage_id, rng_offset);
+      char setup[260];
+      int len = std::snprintf(setup, sizeof setup, "%steams %d stage %u rng %08X:", arena_ffa ? "free-for-all " : "", teams ? 1 : 0,
+                              (unsigned)stage_id, rng_offset);
       for (int i = 0; i < PLAYER_COUNT_MAX && len > 0 && len < (int)sizeof setup; ++i)
         if (block[0x61 + i * 0x24] == 0)
           len += std::snprintf(setup + len, sizeof setup - len, " P%d char %u color %u team %u", i + 1, block[0x60 + i * 0x24],
@@ -1572,6 +1791,10 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
   // setup hash has sent the same one; a different one refuses the match, before any frame runs.
   if (setup_built) {
     std::string why;
+    // The exchange moves here too, not only on character select frames: a match set up without the
+    // select on screen still settles instead of waiting out its 10 seconds.
+    // Tap jump off and tilt stick (controls.h): the decision joins the inputs, so machines that decided
+    // differently wait for each other's next message and never start one match on two decisions.
     const int gate = setup_hash_gate(bounded_remote_machine_count(), setup_inputs,
                                      setup_block_hash(block, bounded_remote_port_count() + 1u, rng_offset, alt_stage_mode,
                                                       setup_squad, setup_budget, setup_lobby), &why);
@@ -1582,7 +1805,9 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
       prepare_online_match_state(q);
       return;
     }
-    if (gate == 0) q[2] = 0;   // MSRB_REMOTE_READY: the game keeps waiting for the opponent
+    if (gate == 0) {
+      q[2] = 0;   // MSRB_REMOTE_READY: the game keeps waiting for the opponent
+    }
   } else if (g_setup_hash.have) {
     g_setup_hash = {};   // a new setup (a rematch, a changed pick) starts a new wait
   }
@@ -1629,8 +1854,8 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
   // raw: the native HUD and replay metadata consume those identity fields.
   opp_name = convert_string_for_game(opp_text, 15);
   q.insert(q.end(), opp_name.begin(), opp_name.end());
-  std::array<UserInfo, PLAYER_COUNT_MAX> identities;
-  for (const auto& player : players) if (player.port >= 1 && player.port <= PLAYER_COUNT_MAX) identities[player.port - 1] = player;
+  std::array<UserInfo, SLIPPI_PLAYER_MAX> identities;
+  for (const auto& player : players) if (player.port >= 1 && player.port <= SLIPPI_PLAYER_MAX) identities[player.port - 1] = player;
   for (const auto& player : identities) { std::string c = convert_connect_code_for_game(player.connect_code); q.insert(q.end(), c.begin(), c.end()); }
   for (const auto& player : identities) { std::string uid = player.uid; uid.resize(29); q.insert(q.end(), uid.begin(), uid.end()); }
   std::string err = convert_string_for_game(!g_forced_error.empty() ? g_forced_error : g_matchmaking->GetErrorMessage(), 120);
@@ -1730,6 +1955,7 @@ void handle_report_game(const uint8_t* p) {
   }
   stop_early_inputs();
   g_latched_delay = 0;   // the next match picks its delay from its own ping
+  late_read::end();
   trace_end_match();
   if (!host::game_image || end_method == 1 || end_method == 7) host::publish_lobby_result(winner, end_method, lras);
   {
@@ -1816,6 +2042,84 @@ static bool p2p_session_up() { return !slippi_session_up() && host::netplay::ses
 // a connection to one opponent is up and its build message came (or did not, within the wait), and
 // its messages move both ways; when the codes are agreed, this side's selection goes again with the
 // new lock.
+// Chat (chat.h), every frame in any scene: the session it may talk to (who is in the match connection,
+// their names from this side's own connection, the teams), the lines that came in, and the ones to send.
+// A connection whose peers never said they take chat gives chat nobody to talk to.
+void chat_pump() {
+  static const NetplayClient* seen = nullptr;
+  static uint32_t serial = 0;
+  static int refresh = 0;
+  const bool up = g_netplay && g_netplay->GetSlippiConnectStatus() == NetplayClient::ConnectStatus::CONNECTED;
+  if (!up) {
+    if (seen) { chat::end_session(); seen = nullptr; }
+  } else {
+    const bool fresh = seen != g_netplay.get();
+    if (fresh) { seen = g_netplay.get(); ++serial; refresh = 0; }
+    if (refresh-- <= 0) {
+      refresh = 30;   // names and teams can come after the connection: twice a second
+      chat::Session cs;
+      cs.serial = serial;
+      cs.match = true;
+      const auto mode = g_last_search.mode;
+      cs.friendly = mode == Matchmaking::DIRECT || mode == Matchmaking::TEAMS || slippi::arena::in_room();
+      cs.teams = mode == Matchmaking::TEAMS;
+      cs.local_port = g_netplay->LocalPlayerPort();
+      cs.main_socket = std::clamp(native_practice::snapshot().controller_port, 0, 3);
+      const MatchInfo mi = g_netplay->GetMatchInfo();
+      if (cs.teams && mi.local.is_character_selected) cs.local_team = mi.local.team_id;
+      if (mi.local.is_character_selected) cs.local_character = mi.local.character_id;
+      const auto code_key = [](std::string c) {
+        std::string k;
+        for (char ch : c) if (ch != ' ' && ch != '-') k += (char)std::toupper((unsigned char)ch);
+        return k;
+      };
+      const auto info = g_matchmaking ? g_matchmaking->GetPlayerInfo() : std::vector<UserInfo>{};
+      for (const auto& u : info) {
+        const int port = u.port - 1;
+        if (port < 0 || port >= 6) continue;
+        if (port == cs.local_port) { cs.local_name = u.display_name.empty() ? u.connect_code : u.display_name; continue; }
+        chat::Player p;
+        p.port = (uint8_t)port;
+        p.name = !u.display_name.empty() ? u.display_name : g_matchmaking->GetPlayerName((uint8_t)port);
+        if (p.name.empty()) p.name = u.connect_code;
+        p.key = !u.uid.empty() ? "id:" + u.uid : !u.connect_code.empty() ? "code:" + u.connect_code : std::string();
+        for (int i = 0; i < REMOTE_PLAYER_MAX; ++i)
+          if (mi.remote[i].player_idx == port && mi.remote[i].is_character_selected) {
+            if (cs.teams) p.team = mi.remote[i].team_id;
+            p.character = mi.remote[i].character_id;   // the fighter picked now: each line keeps the one it was sent with
+          }
+        // On the Blocklist (a Friends lobby can still seat them): their lines read "Blocked player".
+        if (!u.connect_code.empty())
+          for (const auto& b : config().blocked_codes)
+            if (!b.empty() && code_key(b) == code_key(u.connect_code)) p.blocked = true;
+        if (p.local && cs.teams) p.team = cs.local_team;
+        if (p.local) p.blocked = false;
+        cs.players.push_back(std::move(p));
+      }
+      if (cs.local_name.empty()) local_identity(nullptr, &cs.local_name);
+      const int machines = bounded_remote_machine_count();
+      for (int i = 0; i < machines; ++i) {
+        const auto rb = g_netplay->GetRemoteBuild(i);
+        for (auto& p : cs.players)
+          if (p.port == rb.port) p.takes_chat = rb.received && rb.chat;
+      }
+      chat::set_session(cs);
+    }
+    std::vector<uint8_t> message;
+    int machine = -1;
+    for (int n = 0; n < 16 && g_netplay->PopChat(message, &machine); ++n) chat::receive_match(machine, message.data(), message.size());
+  }
+  {
+    const auto scene = native_practice::snapshot();
+    chat::set_scene(scene.scene_major == 0x08 && scene.scene_minor == 0x02);   // an online match is on
+  }
+  chat::test_tick();
+  for (auto& [via, bytes] : chat::take_outgoing()) {
+    if (via == chat::Via::Room) slippi::arena::send_chat(bytes);
+    else if (up) g_netplay->SendChat(bytes);
+  }
+}
+
 void gecko_pump() {
   static const NetplayClient* started = nullptr;
   const bool up = g_netplay && g_netplay->GetSlippiConnectStatus() == NetplayClient::ConnectStatus::CONNECTED;
@@ -1848,6 +2152,14 @@ std::array<std::string, 4> player_names_for_overlay() {
   if (g_user && g_local_player_index < 4 && names[g_local_player_index].empty())
     names[g_local_player_index] = g_user->GetUserInfo().display_name;
   return names;
+}
+// Each port's connect code from the matchmaking server's ticket, empty where none: what a
+// badge may trust. A direct peer session (no server ticket) names none.
+std::array<std::string, 4> player_codes_from_server() {
+  std::array<std::string, 4> codes{};
+  if (p2p_session_up() || !g_in_online_match || !g_matchmaking) return codes;
+  for (int i = 0; i < 4; ++i) codes[i] = g_matchmaking->GetPlayerCode((uint8_t)i);
+  return codes;
 }
 std::vector<int> remote_pings_ms() {
   std::vector<int> out;
@@ -2013,7 +2325,7 @@ WarmupLink warmup_link() {
   const MatchInfo mi = g_netplay->GetMatchInfo();
   // Remote i is the i-th port other than this player's, in port order (PlayerIdxFromPort).
   int remote = 0;
-  for (int port = 0; port < 4 && remote < n; ++port) {
+  for (int port = 0; port < PLAYER_COUNT_MAX && remote < n; ++port) {
     if (port == (int)g_local_player_index) continue;
     WarmupPeer& p = out.peer[remote];
     p.name = g_matchmaking->GetPlayerName((uint8_t)port);
@@ -2098,6 +2410,11 @@ void native_cleanup_match() {
 }
 
 GameFacts last_game_facts() { return g_game_facts; }
+bool match_port_teams(int out[6]) {
+  bool any = false;
+  for (int i = 0; i < 6; ++i) { out[i] = g_match_teams6[i]; any = any || out[i] >= 0; }
+  return any;
+}
 unsigned disconnected_ports() { return g_gone_ports; }
 
 bool native_ranked_next_game(uint8_t character, uint8_t color) {
@@ -2126,8 +2443,10 @@ ArenaMatchStatus arena_match_status() {
 }
 
 bool arena_start_search(int mode, const std::string& code, bool locked, uint8_t character, uint8_t color,
-                        uint8_t team, std::string* error) {
+                        uint8_t team, bool ffa, std::string* error) {
+  host::log("slippi: arena search: mode %d, code %s, locked %d, ffa %d", mode, code.c_str(), locked ? 1 : 0, ffa ? 1 : 0);
   if (mode != Matchmaking::DIRECT && mode != Matchmaking::TEAMS) return false;
+  if (ffa && mode != Matchmaking::TEAMS) return false;
   if (!g_user) init();
   if (session_mode() >= 0 || g_warmup_parked) {
     if (error) *error = g_warmup_parked ? "Warming up: go back to your match first" : "An online session is already active";
@@ -2147,7 +2466,9 @@ bool arena_start_search(int mode, const std::string& code, bool locked, uint8_t 
   find[0] = (uint8_t)mode;
   const std::string sjis = utf8_to_shiftjis(code);
   std::memcpy(find + 1, sjis.data(), std::min<size_t>(18, sjis.size()));
+  g_arena_ffa_next = ffa;
   start_find_match(find);
+  g_arena_ffa_next = false;   // refused before the search read it: never carried to the player's next search
   if (!g_forced_error.empty()) {
     if (error) *error = g_forced_error;
     return false;
@@ -2169,17 +2490,27 @@ std::unique_ptr<Matchmaking> arena_matchmaking() {
   // Room links search on their own (not through start_find_match): they need this game's own hold on
   // Windows networking (the spectator server lets go of its own when it cannot open its port).
   if (!enet_ready()) return nullptr;
-  return g_user ? std::make_unique<Matchmaking>(g_user.get()) : nullptr;
+  if (!g_user) return nullptr;
+  auto mm = std::make_unique<Matchmaking>(g_user.get());
+  mm->SetRoomLink(true);
+  return mm;
 }
 
 bool arena_pop_from_match(std::vector<uint8_t>& out) { return g_netplay && g_netplay->PopArena(out); }
 
-bool arena_lock_in(uint8_t character, uint8_t color, bool random_stage) {
+bool arena_lock_in(uint8_t character, uint8_t color, bool random_stage, int team) {
   if (!g_user || !g_matchmaking || !g_netplay) return false;
   if (g_last_search.mode != Matchmaking::DIRECT && g_last_search.mode != Matchmaking::TEAMS) return false;
   if (g_matchmaking->GetMatchmakeState() != Matchmaking::CONNECTION_SUCCESS || g_local_selections.is_character_selected) return false;
-  uint8_t selections[9] = {g_local_selections.team_id, character, color, 1, 0, 0, (uint8_t)(random_stage ? 3 : 0),
-                           (uint8_t)g_last_search.mode, 0};   // a random legal stage, or none yet
+  uint8_t selections[9] = {team >= 0 && team <= 2 ? (uint8_t)team : g_local_selections.team_id, character, color, 1, 0, 0,
+                           (uint8_t)(random_stage ? 3 : 0), (uint8_t)g_last_search.mode, 0};   // a random legal stage, or none yet
+  // Tests (hidden runs): MELEE_TEST_ARENA_STAGE=<id> locks in with that stage picked, as a person's stage select does.
+  static const int test_stage = [] { const char* v = host::test_env::getenv("MELEE_TEST_ARENA_STAGE"); return v && *v ? std::atoi(v) : -1; }();
+  if (test_stage >= 2 && test_stage <= 32) { selections[4] = 0; selections[5] = (uint8_t)test_stage; selections[6] = 1; }
+  // Tests: MELEE_TEST_ARENA_STAGE_ALT=<mode> picks that alt stage mode with it (1: frozen Pokemon Stadium), as the
+  // stage select's toggle does.
+  static const int test_alt = [] { const char* v = host::test_env::getenv("MELEE_TEST_ARENA_STAGE_ALT"); return v && *v ? std::atoi(v) : 0; }();
+  if (test_stage >= 2 && test_alt > 0) selections[8] = (uint8_t)test_alt;
   set_match_selections(selections);
   return true;
 }
@@ -2420,5 +2751,27 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
     default: return false;
   }
 }
+
+namespace {
+// Together (the SHFFL plugin, host/mu_plugin.h) over the Direct / Friends connection: up while a peer whose
+// build takes it is connected, from the character select on. Game thread (where g_netplay lives).
+int media_link_up(uint8_t* self) {
+  const bool up = g_netplay && g_netplay->GetSlippiConnectStatus() == NetplayClient::ConnectStatus::CONNECTED &&
+                  g_netplay->AnyMediaPeer() && !arena::in_room();
+  if (up && self) *self = g_netplay->LocalPlayerPort();
+  return up ? 1 : 0;
+}
+void media_link_send(const uint8_t* data, size_t size) { if (g_netplay) g_netplay->SendMedia(data, size); }
+int media_link_name(uint8_t port, char* out, size_t cap) {
+  std::string name;
+  if (g_matchmaking)
+    for (const auto& p : g_matchmaking->GetPlayerInfo())
+      if (p.port >= 1 && (uint8_t)(p.port - 1) == port) { name = p.display_name.empty() ? p.connect_code : p.display_name; break; }
+  if (name.empty()) name = "P" + std::to_string(port + 1);
+  std::snprintf(out, cap, "%s", name.c_str());
+  return 1;
+}
+const bool g_media_link_registered = (mu_plugin::set_link(1, &media_link_up, &media_link_send, &media_link_name), true);
+}  // namespace
 
 }  // namespace slippi::online

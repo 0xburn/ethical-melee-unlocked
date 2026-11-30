@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <memory>
 #include <vector>
 
 namespace host::cosmetics {
@@ -374,6 +375,9 @@ bool stage_gameplay_matches(const std::vector<uint8_t>& clean, const std::vector
 // false when neither form is safe.
 bool stage_online_form(const std::vector<uint8_t>& clean, const std::vector<uint8_t>& skin,
                        std::vector<uint8_t>* online, std::string* detail, const std::string& stage_file = "");
+// An effect file skin (Ef..Data.dat) that changes only how its effects look: the same particle programs,
+// effect lengths, particle joints and animation events as the disc's file, so it is served online as it is.
+bool effect_draws_only(const std::vector<uint8_t>& clean, const std::vector<uint8_t>& skin, std::string* why);
 // The skin serving this disc file now, or empty for the disc's own file.
 std::string applied_asset(uint32_t vanilla_file_start);
 
@@ -397,6 +401,10 @@ void set_online_probe(OnlineProbe probe);
 bool online_active();
 // False when this disc file has an override that must not be used online (not proven visual-only).
 bool online_allowed(uint32_t vanilla_file_start);
+// While online play (or a replay of it) runs the disc's own costume `file_name` ("PlFxNr.dat"), the
+// selected skin's own file for the game to draw over those bones (shim/mu_skin_visual.c); null when
+// that costume has no skin, the skin cannot be drawn, or play is offline (the skin is the costume).
+std::shared_ptr<const std::vector<uint8_t>> costume_visual(const std::string& file_name);
 // How many applied costumes show the standard costume online (each costume counts once, also when
 // two disc files serve it). *stages gets the same count for stage choices.
 uint32_t swapped_online_count(uint32_t* stages = nullptr);
@@ -414,6 +422,15 @@ bool costume_skeleton_matches(const std::vector<uint8_t>& clean, const std::vect
 // Whether the game can draw the costume at all: false when a blended (envelope) mesh names a joint
 // that has no inverse bind matrix, which stops the game on any machine. *detail names the bone.
 bool costume_draw_safe(const std::vector<uint8_t>& candidate, std::string* detail);
+// How a costume's bones fill the fighter's parts table, counted the way the game's part walk counts
+// them (ftParts_SetupParts: child first unless the bone is an instance, then the next one). The game
+// stops when the count is not the disc costume's ("fighter parts num not match!", ftparts.c:458).
+// Same: as many bones. AddsBones: the disc costume's bones in the same tree shape, then more after
+// them (drawn over the disc costume's bones, the extra ones resting on theirs). Differ: anything
+// else (fewer bones, or bones that do not line up). Unknown: a file without a readable skeleton.
+enum class CostumeParts { Same, AddsBones, Differ, Unknown };
+CostumeParts costume_parts_fit(const std::vector<uint8_t>& clean, const std::vector<uint8_t>& candidate,
+                               uint32_t* standard_bones, uint32_t* costume_bones);
 // The first texture the disc's costume animates and the candidate does not, or -1 (cosmetic_mods.cpp).
 int costume_missing_texture_anim(const std::vector<uint8_t>& clean, const std::vector<uint8_t>& candidate);
 // True while a mod's own code runs the game's costume texture setup (the Static Recomp sets it): then a
@@ -438,6 +455,13 @@ std::string choose_portrait_file();
 // A copy of any game file whose only changes are texture and palette bytes, in the same layout (a
 // pack's recoloured items or menu pictures): drawing only, so it is served online too.
 bool file_textures_only(const std::vector<uint8_t>& clean, const std::vector<uint8_t>& candidate, std::string* detail);
+
+// A pack's fighter file ("PlCa.dat"): `merged` is the disc's own file with only the pack's move sounds
+// taken (hit sounds, sound commands), every other byte the disc's. True when the pack changes any sound;
+// `detail` is "sounds only" when `merged` is the pack's file itself. Online the merged file plays, so a
+// mod's sounds are heard against players who do not have it, and its moves stay the standard ones.
+bool fighter_sounds_merged(const std::string& path, const std::vector<uint8_t>& clean, const std::vector<uint8_t>& pack,
+                           std::vector<uint8_t>* merged, std::string* detail);
 
 namespace testing {
 struct DatInspection {

@@ -24,6 +24,7 @@ struct Snapshot {
   int matchmaking_state = 0;
   uint32_t generation = 0;
   uint32_t search_elapsed_ms = 0;
+  uint32_t search_ticks = 0;
   std::string connect_code;
   std::string status;
   std::string detail;
@@ -93,6 +94,11 @@ void submit_acknowledge_failure();
 // Warm-up room: go to Training from the online character select (the button), or back to the select.
 void submit_warmup();
 void submit_warmup_return();
+// Picture in picture + warm up (a Lobby's match, owner 11-28): the warm-up straight into Training against Fight a
+// pro's Fox specialist, playing, with the Fight a pro menu open over it (the pro for the last opponent's character when its
+// AI is missing). take_open_fight_a_pro: true once when that menu should open (the overlay opens it).
+void submit_warmup_pro();
+bool take_open_fight_a_pro();
 // The main menu's cleanup came (the online select was left, or the player is passing through): true
 // when a search the player chose to keep goes on (slippi_online.cpp skips that cleanup then).
 bool keep_search_at_menu();

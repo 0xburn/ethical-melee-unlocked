@@ -420,7 +420,9 @@ static HSD_Text* text_create(MuRankedWidgets* w, float x, float y, float scale)
         return NULL;
     }
     t->pos_x=x; t->pos_y=y; t->pos_z=0; t->box_size_x=t->box_size_y=20;
-    t->default_kerning=1; t->x34.x=t->x34.y=scale;
+    t->default_kerning=1; t->x34.y=scale;
+    /* True widescreen stretches this flat layer: glyphs keep their shape (header_text). */
+    { float mu_picture_widen(void); t->x34.x=scale/mu_picture_widen(); }
     HSD_SisLib_803A6B98(t,0,0,"%s","");
     return t;
 }
@@ -428,7 +430,12 @@ static void text_set(HSD_Text* t, unsigned sub, const char* value)
 {
     if (t) HSD_SisLib_803A70A0(t,sub,"%s",value);
 }
-/* This scene owns a pixel-space canvas, unlike CSS/HUD world-space text. */
+/* This scene owns a pixel-space canvas, unlike CSS/HUD world-space text. True widescreen widens the
+ * perspective scene (the timer bar) but not this flat layer, so a pixel x is brought toward the centre
+ * by the picture's widening (above 1 in True widescreen: 16:9 over 4:3): the names and badges stay over the bar, not at the
+ * screen edges. 1 in 4:3 and with Slippi's widescreen code. */
+float mu_picture_widen(void);
+static float widen_x(float x) { return 320.f + (x - 320.f) / mu_picture_widen(); }
 static void header_text(MuRankedWidgets* w, const MuRankedSetupModel* m, const MuMatchState* ms)
 {
     unsigned i;
@@ -438,28 +445,32 @@ static void header_text(MuRankedWidgets* w, const MuRankedSetupModel* m, const M
     if (!HSD_SisLib_804D1124[0])
         HSD_SisLib_803A62A0(0,"SdSlChr.usd","SIS_SelCharData");
     w->canvas=HSD_SisLib_803A611C(0,NULL,9,18,0,3,0,19);
-    w->text=text_create(w,320,45,.7f);
+    /* The timer (line 0) centred on the turn arrows (y 57: captured 8 below them at y 45, 11-25); the
+     * other lines keep their pixel places through T (their offsets were measured from y 45). */
+#define T 8.0f
+    w->text=text_create(w,320,45-T,.7f);
     if (w->text) {
         w->text->default_alignment=1;
         HSD_SisLib_803A746C(w->text,0,0,-13);
-        HSD_SisLib_803A6B98(w->text,0,130,"%s","");
-        HSD_SisLib_803A6B98(w->text,0,190,"%s","");
-        HSD_SisLib_803A6B98(w->text,0,240,"%s","");
-        HSD_SisLib_803A6B98(w->text,0,295,"%s","");
-        for (i=1; i<5; ++i) HSD_SisLib_803A7548(w->text,i,.5f,.5f);
+        HSD_SisLib_803A6B98(w->text,0,130+T,"%s","");
+        HSD_SisLib_803A6B98(w->text,0,190+T,"%s","");
+        HSD_SisLib_803A6B98(w->text,0,240+T,"%s","");
+        HSD_SisLib_803A6B98(w->text,0,295+T,"%s","");
+        for (i=1; i<5; ++i) HSD_SisLib_803A7548(w->text,i,.5f/mu_picture_widen(),.5f);
         /* The SIS glyphs start below their anchors. Keep both lines inside the top panel. */
-        HSD_SisLib_803A6B98(w->text,0,15,"%s","");
-        HSD_SisLib_803A7548(w->text,5,.45f,.45f);
+        HSD_SisLib_803A6B98(w->text,0,15+T,"%s","");
+        HSD_SisLib_803A7548(w->text,5,.45f/mu_picture_widen(),.45f);
         /* 6-8: the winner's lines in DISCONNECTED's place when the opponent left (CTO 11-01).
          * Glyph tops at about y 165, 195 and 218, above "Press A" at about y 262 (build 31). */
-        HSD_SisLib_803A6B98(w->text,0,101,"%s","");
-        HSD_SisLib_803A6B98(w->text,0,135,"%s","");
-        HSD_SisLib_803A6B98(w->text,0,158,"%s","");
-        HSD_SisLib_803A7548(w->text,6,.55f,.55f);
-        for (i=7; i<9; ++i) HSD_SisLib_803A7548(w->text,i,.45f,.45f);
+        HSD_SisLib_803A6B98(w->text,0,101+T,"%s","");
+        HSD_SisLib_803A6B98(w->text,0,135+T,"%s","");
+        HSD_SisLib_803A6B98(w->text,0,158+T,"%s","");
+        HSD_SisLib_803A7548(w->text,6,.55f/mu_picture_widen(),.55f);
+        for (i=7; i<9; ++i) HSD_SisLib_803A7548(w->text,i,.45f/mu_picture_widen(),.45f);
     }
+#undef T
     for (i=0; i<2; ++i) {
-        w->names[i]=text_create(w,i ? 575 : 65,25,.35f);
+        w->names[i]=text_create(w,widen_x(i ? 575 : 65),25,.35f);
         if (w->names[i]) {
             unsigned player=i ? !m->local_player : m->local_player;
             char name[31], code[sizeof(ms->codes[player])+1];
@@ -471,10 +482,10 @@ static void header_text(MuRankedWidgets* w, const MuRankedSetupModel* m, const M
             float width=(float)strlen(name)*20.5f;
             if (width*.35f>156.0f) {
                 float scale=156.0f/width;
-                HSD_SisLib_803A7548(w->names[i],0,scale,scale);
+                HSD_SisLib_803A7548(w->names[i],0,scale/mu_picture_widen(),scale);
             }
             HSD_SisLib_803A6B98(w->names[i],0,25,"%s",code);
-            HSD_SisLib_803A7548(w->names[i],1,.30f,.30f);
+            HSD_SisLib_803A7548(w->names[i],1,.30f/mu_picture_widen(),.30f);
         }
     }
 }
@@ -496,7 +507,7 @@ static void header_ranks(MuRankedWidgets* w, const MuRankedSetupModel* m)
     r[m->local_player]=&ranks.self; r[!m->local_player]=&ranks.opponent;
     for (seat=0; seat<2; ++seat) {
         unsigned side=seat == m->local_player ? 0 : 1;
-        if (!w->badges[seat]) w->badges[seat]=mu_rank_badge_create(NULL,side ? 584 : 28,32,1.4f,r[seat]);
+        if (!w->badges[seat]) w->badges[seat]=mu_rank_badge_create(NULL,widen_x(side ? 584 : 28),32,1.4f,r[seat]);
         else mu_rank_badge_set(w->badges[seat],r[seat]);
     }
 }
@@ -639,6 +650,11 @@ void mu_ranked_widgets_draw(MuRankedWidgets* w, const MuRankedSetupModel* m, con
         int visible=active && local && v->confirming && !v->dialog && (i == 0 || s->type != MU_SETUP_COLOR);
         visibility(&w->buttons[i],visible);
         state(&w->buttons[i],visible && v->button == i ? 1 : 0,0);
+        /* The button's child joint is its yellow highlight frame: the selected button's blink fades it in and
+         * out, but the static pose holds it solid, so the unselected button looked selected (OK and Redo
+         * seemed swapped). Only the selected button shows it, as in Slippi. */
+        if (visible && v->button != i && w->buttons[i].root && w->buttons[i].root->child && w->buttons[i].root->child->child)
+            HSD_JObjSetFlagsAll(w->buttons[i].root->child->child,JOBJ_HIDDEN);
         if (!i) position(&w->buttons[i],s && s->type == MU_SETUP_COLOR ? 0 : -4.8f,-3);
         state(&w->turn[i],active && s->player == (i ? !m->local_player : m->local_player) ? local ? 3 : 1 : 0,0);
     }

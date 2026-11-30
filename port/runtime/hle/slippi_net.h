@@ -34,7 +34,11 @@ constexpr int ROLLBACK_MAX_FRAMES = 7;
 // waits for every peer's setup hash before that peer counts as disconnected.
 constexpr uint64_t kConnectTimeoutMs = 8000;
 constexpr int ONLINE_LOCKSTEP_INTERVAL = 30;
-constexpr int REMOTE_PLAYER_MAX = 3;
+// Five remote players: Triples (6 players, Melee Unlocked only). Slippi's own layouts (the game's
+// reply, the match state) keep their room for 3 remotes and 4 players; Triples adds to them.
+constexpr int REMOTE_PLAYER_MAX = 5;
+constexpr int SLIPPI_REMOTE_MAX = 3;
+constexpr int SLIPPI_PLAYER_MAX = SLIPPI_REMOTE_MAX + 1;
 constexpr int PLAYER_COUNT_MAX = REMOTE_PLAYER_MAX + 1;
 constexpr int PAD_FULL_SIZE = 0xC;
 constexpr int PAD_DATA_SIZE = 0x8;   // buttons, sticks and triggers
@@ -86,6 +90,12 @@ enum NetMsg : uint8_t {
   // pads), so between builds with the third capability byte it rides 0xE9 and
   // caps3 bit 0x10, and toward those two releases 0xE5 (NP_MSG_MU_WARMUP_UPSTREAM).
   NP_MSG_MU_WARMUP = 0xE9,
+  // Melee Unlocked only, with the SHFFL plugin (host/mu_plugin.h): Together, what the room watches or hears and
+  // where: an id and a position, never media. Sent only to a peer whose build message carried MU_BUILD_CAPS4_MEDIA.
+  NP_MSG_MU_MEDIA = 0xEB,
+  // Melee Unlocked only: a chat line (port/runtime/hle/chat_wire.h), sent only to a peer whose build
+  // message carried MU_BUILD_CAPS4_CHAT. Reliable, on the control channel; never part of the game.
+  NP_MSG_MU_CHAT = 0xEC,
 };
 static_assert(NP_MSG_MU_SETUP_HASH == MU_SETUP_HASH_MSG, "one setup hash id");
 // The warm-up message's id on the wire toward (and from) Melee Unlocked 0.9.215 and 0.9.216, which have
@@ -99,8 +109,16 @@ constexpr uint8_t MU_BUILD_CAPS3_WARMUP = 0x10;
 // pausing goes off only when every peer sends 0x20 (and the setup hash covers the pause bit anyway).
 constexpr uint8_t MU_BUILD_CAPS3_PAUSE_RULE = 0x20;
 constexpr uint8_t MU_BUILD_CAPS3_NO_PAUSE = 0x40;
+// 0x80: this build plays an arena free-for-all (a Teams match made with teams off, slippi_arena.h). A
+// free-for-all is refused unless every peer sends it: a build without it would start a teams game.
+constexpr uint8_t MU_BUILD_CAPS3_ARENA_FFA = 0x80;
+// 0x40 this game shows and sends chat lines (NP_MSG_MU_CHAT, chat.h). A peer without it is never sent one.
+constexpr uint8_t MU_BUILD_CAPS4_CHAT = 0x40;
 // First capability byte bit Melee Unlocked 0.9.215 and 0.9.216 read as warm-up (their 0xE5 messages).
 constexpr uint8_t MU_BUILD_CAPS_UPSTREAM_WARMUP = 0x80;
+// MU_BUILD fourth capability byte: takes and sends Together messages (NP_MSG_MU_MEDIA). Announced only while the Music &
+// Video plugin is loaded (host/mu_plugin.h).
+constexpr uint8_t MU_BUILD_CAPS4_MEDIA = 0x10;
 
 // sf::Packet wire format: integers big-endian, bool as one byte, strings as u32 length + bytes.
 class Packet {
@@ -281,6 +299,10 @@ class NetplayClient {
   PlayerSelections GetSlippiRemoteChatMessage(bool chat_enabled);
   uint8_t GetSlippiRemoteSentChatMessage(bool chat_enabled);
   int32_t CalcTimeOffsetUs();
+  // Late controller read: how many ms before now the remote pad for `frame` arrived, taken from the
+  // newest pad received and the 59.94 Hz the pads are sent at (negative: it is still on its way). The
+  // least over the remote players; false before any pad of this game has arrived.
+  bool RemotePadEarlyMs(int32_t frame, double* early_ms);
   double GetAndResetAvgPingMs();
   // Once a dropped player's last input is settled it repeats up to `frame` (Slippi 3.7.0).
   void FillDroppedPlayerInputs(int32_t frame);
@@ -292,6 +314,11 @@ class NetplayClient {
   int RemoteCount() const { return (int)remote_count_seen_.load(std::memory_order_relaxed); }
   // The median of the last pre-match pings (NP_MSG_MU_PING) to the first opponent, 0 if none yet.
   int PreMatchPingMs() const { return (int)(prematch_ping_ms_.load(std::memory_order_relaxed)); }
+  // The connection's own round trip estimate (ENet's, from its reliable packets and keep-alive pings),
+  // the longest over the opponents; 0 before there is one. It starts high and settles over the first
+  // seconds of a connection, so early on it reads longer than the truth, never shorter. It is the only
+  // ping there is before the first game against Slippi Dolphin, which answers no pre-match ping.
+  int ConnectionPingMs() const { return (int)(connection_ping_ms_.load(std::memory_order_relaxed)); }
   void SendChatMessage(int message_id);
   void SendSyncedGameState(const SyncedGameState&);
   DesyncRecoveryResp GetDesyncRecoveryState();
@@ -318,11 +345,23 @@ class NetplayClient {
                        bool gecko = false;            // takes Gecko code messages (NP_MSG_MU_GECKO)
                        bool warmup = false;           // takes and sends warm-up messages (NP_MSG_MU_WARMUP)
                        bool pause_rule = false, no_pause = false;   // MU_BUILD_CAPS3_PAUSE_RULE / _NO_PAUSE
+                       bool arena_ffa = false;        // MU_BUILD_CAPS3_ARENA_FFA
+                       bool media = false;            // MU_BUILD_CAPS4_MEDIA: takes Together messages (a plugin)
+                       bool chat = false;             // MU_BUILD_CAPS4_CHAT (NP_MSG_MU_CHAT)
                        int8_t port_colour[2] = {-1, -1}; };   // their port colour choices (1.0.2 on), -1 none
   // Warm-up (slippi_warmup.h): tell every opponent whose build takes it that this player is warming up
   // in Training (true) or on the character select (false), and the character picked there (Slippi's
   // external id and costume, 0xFF none: Slippi itself sends a pick only at the lock-in). Any thread.
   void SendWarmup(bool warming, uint8_t character = 0xFF, uint8_t costume = 0);
+  // Together (the SHFFL plugin): a message to every peer whose build takes it. Any thread.
+  void SendMedia(const uint8_t* bytes, size_t size);
+  // A peer whose build takes Together messages is connected.
+  bool AnyMediaPeer();
+  // Ends this connection at once, without the goodbye handshake (the peers are reset): the thread stops
+  // and the destructor then closes the socket without waiting. For a pairing connection whose only job
+  // was to meet the peer (an arena free-for-all of three): its port is wanted again right away, and
+  // ENet's sockets share a port while an old one still lingers, taking the new one's packets.
+  void Abandon();
   // Remote `index`'s pick as its last warm-up message said: character << 8 | costume, -1 none.
   int RemotePick(int index) const {
     return index >= 0 && index < REMOTE_PLAYER_MAX ? (int)remote_pick_[index].load(std::memory_order_relaxed) : -1;
@@ -371,6 +410,11 @@ class NetplayClient {
   // takes them (false otherwise); PopGecko takes the oldest received.
   bool SendGecko(const std::vector<uint8_t>& message);
   bool PopGecko(std::vector<uint8_t>& out);
+  // Chat (chat.h): SendChat queues one chat_wire message for every peer whose build takes chat and
+  // whose port is in the message's to-mask (the send loop drops it for the rest); PopChat takes the
+  // oldest received with the port of the connection it came on (-1 when that is not known).
+  bool SendChat(const std::vector<uint8_t>& message);
+  bool PopChat(std::vector<uint8_t>& out, int* machine_port);
 
  private:
   struct FrameTiming { int32_t frame = 0; uint64_t time_us = 0; };
@@ -416,6 +460,8 @@ class NetplayClient {
   // async_mutex_ is never held while taking another, so no two are ever taken in opposite orders.
   // SetMatchSelections also queues a lock-in's pick preview under selection_mutex_; that takes the
   // leaves build_mutex_ and pick_mutex_ one at a time, never selection_mutex_ under them.
+  std::mutex mu_chat_mutex_;
+  std::deque<std::pair<int, std::vector<uint8_t>>> mu_chat_inbox_;
   std::mutex timing_mutex_, chat_mutex_, selection_mutex_;
   std::deque<std::unique_ptr<Packet>> async_queue_;
   _ENetHost* client_ = nullptr;
@@ -443,11 +489,13 @@ class NetplayClient {
   std::atomic<uint32_t> remote_ping_ms_[REMOTE_PLAYER_MAX] = {};
   std::atomic<uint8_t> remote_count_seen_{0};
   std::atomic<uint32_t> prematch_ping_ms_{0};
+  std::atomic<uint32_t> connection_ping_ms_{0};
   std::deque<uint32_t> prematch_samples_;   // network thread only
   void SendPrematchPing();
   int32_t last_frame_acked_[REMOTE_PLAYER_MAX] = {};
   FrameOffsetData frame_offset_data_[REMOTE_PLAYER_MAX];
   FrameTiming last_frame_timing_[REMOTE_PLAYER_MAX];
+  FrameTiming remote_arrival_[REMOTE_PLAYER_MAX];   // timing_mutex_: the newest pad frame received and when
   std::deque<FrameTiming> ack_timers_[REMOTE_PLAYER_MAX];
   std::atomic<ConnectStatus> status_{ConnectStatus::UNSET};
   std::atomic<uint32_t> pending_disconnect_reason_{0}, disconnect_reason_{0};
@@ -485,6 +533,7 @@ class Matchmaking {
   enum OnlinePlayMode { RANKED = 0, UNRANKED = 1, DIRECT = 2, TEAMS = 3, PARTY = 4 };
   enum ProcessState { IDLE, INITIALIZING, MATCHMAKING, OPPONENT_CONNECTING, CONNECTION_SUCCESS, ERROR_ENCOUNTERED };
   struct MatchSearchSettings { OnlinePlayMode mode = UNRANKED; std::string connect_code; std::vector<std::string> blocked_codes;
+    bool arena_ffa = false;
   };
   // True when an opponent in the match is on the Unranked block list (codes compared ignoring case
   // and spaces). Public for the unit test.
@@ -517,6 +566,13 @@ class Matchmaking {
     uint16_t local_port = 0;
     std::vector<std::string> remotes;
     int test_stage = -1;  // deterministic stage selection for local regression runs only
+    // The remotes' names and connect codes (an arena free-for-all of three, slippi_arena.cpp mesh), one
+    // per remote; empty: the harness's "Peer n".
+    std::vector<std::string> names, codes;
+    // Each machine's game port, in the order above (this machine at local_index): a match with Pro AI
+    // seats leaves each owner's next port to its AI (0 and 2 for two people, 1 and 3 their AIs). Empty:
+    // the machines take ports 0 to n-1.
+    std::vector<int> ports;
   };
 
   explicit Matchmaking(User* user);
@@ -524,6 +580,9 @@ class Matchmaking {
   void FindMatch(MatchSearchSettings settings);
   // This search's own local port (arena room links), instead of forced_port or a random one.
   void SetLocalPort(uint16_t port) { port_override_ = port; }
+  // An arena room's link or pair search (slippi_online arena_matchmaking): never the match a room's frozen
+  // setup is for, so its connection is a plain one.
+  void SetRoomLink(bool on) { room_link_ = on; }
   ProcessState GetMatchmakeState() const { return state_; }
   std::string GetErrorMessage() const { std::lock_guard<std::mutex> lk(result_mutex_); return error_msg_; }
   bool IsSearching() const { return state_ == INITIALIZING || state_ == MATCHMAKING || state_ == OPPONENT_CONNECTING; }
@@ -531,6 +590,9 @@ class Matchmaking {
   int LocalPlayerIndex() const { std::lock_guard<std::mutex> lk(result_mutex_); return local_player_index_; }
   std::vector<UserInfo> GetPlayerInfo() const { std::lock_guard<std::mutex> lk(result_mutex_); return player_info_; }
   std::string GetPlayerName(uint8_t port) const;
+  // The port's connect code as the matchmaking server's ticket names it (never what a peer says of itself).
+  std::vector<std::string> RemoteAddresses() const { std::lock_guard<std::mutex> lk(result_mutex_); return remote_ips_found_; }
+  std::string GetPlayerCode(uint8_t port) const;
   std::vector<uint16_t> GetStages() const { std::lock_guard<std::mutex> lk(result_mutex_); return allowed_stages_; }
   // Never more than REMOTE_PLAYER_MAX: callers index fixed per-remote arrays with it.
   uint8_t RemotePlayerCount() const {
@@ -600,8 +662,10 @@ class Matchmaking {
   std::unique_ptr<NetplayClient> netplay_client_;
   // Matchmaking thread only.
   int host_port_ = 0;
+  bool room_link_ = false;
   uint16_t port_override_ = 0;
   std::vector<std::string> remote_ips_;
+  std::vector<std::string> remote_ips_found_;   // the same, under result_mutex_ (RemoteAddresses)
   std::vector<std::string> public_fallbacks_;
   bool is_host_ = false;
 };

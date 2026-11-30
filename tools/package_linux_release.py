@@ -91,7 +91,10 @@ Music packs
 
 Updates
 
-  The launcher and the game's settings panel offer each new version and install it in place.
+  The launcher offers each new version when it starts, and Check for updates on its Play page asks
+  again. Update and restart downloads the new release, checks it against the SHA-256 GitHub lists
+  for it, puts it over this folder and starts the launcher again. Your settings, saves, replays and
+  mods are kept. From a terminal (or over SSH): ./MeleeUnlocked --update does the same.
 
 Saves, settings and logs
 
@@ -424,6 +427,7 @@ def main():
     shutil.copy2(ROOT / 'docs/training-mods.md', folder / 'TrainingMods.md')
     shutil.copy2(UDEV, folder / UDEV.name)
     (folder / 'README.txt').write_text(README.format(version=version), encoding='utf-8')
+    shutil.copy2(ROOT / 'recomplauncher.json', folder / 'recomplauncher.json')   # RecompLauncher's file, top level
     for src, dst in ((ROOT / 'LICENSE', 'COPYING.txt'), (ROOT / 'NOTICE', 'NOTICE.txt'),
                      (ROOT / 'port/third_party/dht/LICENCE', 'dht.txt'),
                      (ROOT / 'port/third_party/monocypher/LICENCE.md', 'monocypher.md'),

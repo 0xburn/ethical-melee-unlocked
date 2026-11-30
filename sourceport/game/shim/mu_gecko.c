@@ -73,6 +73,8 @@ int mu_lagless_fod_begin(void)
 {
     lagless_fod = mu_general_codes() &&
                   (mu_online_active() || (mu_display_options() & MU_DISPLAY_FOD_REFLECTIONS) == 0);
+    /* Triples: five or six fighters always play Lagless FoD (the reflection draws every fighter twice). */
+    if (mu_triples_active()) lagless_fod = 1;
     return lagless_fod;
 }
 int mu_lagless_fod(void)
@@ -133,7 +135,8 @@ int mu_language_override(void)
  * replays need it to play as they were played), or 0. A replay runs only the version it carries. */
 static int ucf_version(void)
 {
-    if (!mu_general_codes())
+    int mu_20xx103_on(void);
+    if (!mu_general_codes() || mu_20xx103_on())   /* 20XX Melee 1.03's controller fix replaces UCF */
         return 0;
     if (mu_replay_allows(MU_RC_UCF084))
         return 84;

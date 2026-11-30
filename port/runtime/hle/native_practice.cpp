@@ -49,7 +49,7 @@ constexpr uint32_t kPlayerSlots = 0x80453080;
 constexpr uint32_t kPlayerStride = 0xE90;
 constexpr uint32_t kMatchStage = 0x8046B6A0 + 0x24C8 + 0x0E;
 
-enum class CommandKind { StartRanked, StartUnranked, StartDirect, StartTeams, Cancel, AcknowledgeFailure, TrainAgainst, Warmup, WarmupReturn,
+enum class CommandKind { StartRanked, StartUnranked, StartDirect, StartTeams, Cancel, AcknowledgeFailure, TrainAgainst, Warmup, WarmupPro, WarmupReturn,
                          TestTraining };
 struct Command { CommandKind kind; std::string text; };
 
@@ -128,6 +128,10 @@ bool g_warmup_cpu_saved = false;      // the player's own practice CPU, put back
 MuPcConfig g_warmup_saved_cpu{};
 bool g_warmup_cpu_applied = false;    // the sparring partner was set for this stay
 int g_warmup_cpu_char = -1;
+// Picture in picture + warm up (owner 11-28): the warm-up's sparring partner is this pro (Fight a pro's Fox, kWarmupPro), -1 the pro for
+// the CPU's character as before; and the Fight a pro menu opens over the match once it plays.
+int g_warmup_force_pro = -1;
+std::atomic<bool> g_open_fight_pro{false};
 uint8_t g_warmup_cpu_costume = 0;
 std::string g_warmup_sparring;
 uint32_t g_warmup_match_ticks = 0;
@@ -514,6 +518,7 @@ void start_search(MatchMode mode, const std::string& connect_code) {
 bool warmup_enter(int port);
 bool warmup_request_back(const char* why);
 int warmup_button_port();
+int pro_for_character(int css_kind);
 bool wait_practice_possible(MatchMode* mode, std::string* code);
 void wait_practice_go(int port, MatchMode mode, const std::string& code);
 bool kept_possible();
@@ -534,6 +539,18 @@ void process_command(Command command) {
       if (kept_possible()) kept_go_training(port, "WARM UP on the select while searching");
       else if (wait_practice_possible(&mode, &code)) wait_practice_go(port, mode, code);
       else warmup_enter(port);
+      break;
+    }
+    case CommandKind::WarmupPro: {
+      // Picture in picture + warm up from a Lobby's match: Training against the Fox specialist's AI (kWarmupPro, its own green), playing
+      // at once, the Fight a pro menu open over it. The pro for the last opponent's character only when that AI
+      // is missing.
+      constexpr int kWarmupPro = 3;   // practice_ghosts' Fox specialist
+      const bool named = practice_ghosts::kReleased[kWarmupPro] && ghost_ai::specialist_available((unsigned)kWarmupPro);
+      g_warmup_force_pro = named ? kWarmupPro : (g_last_opponent >= 0 ? pro_for_character(g_last_opponent) : -1);
+      host::log("native practice: warm-up with a pro: %s%s", named ? practice_ghosts::kGhosts[kWarmupPro].name : "",
+                named ? "'s AI" : g_warmup_force_pro >= 0 ? "the Fox AI is missing: the pro for the last opponent's character" : "no pro AI here: Training's CPU");
+      if (!warmup_enter(warmup_button_port())) g_warmup_force_pro = -1;
       break;
     }
     case CommandKind::WarmupReturn: warmup_request_back(command.text.empty() ? "the player asked" : command.text.c_str()); break;
@@ -644,7 +661,10 @@ void publish_snapshot() {
   out.controller_port = g_practice.valid ? g_practice.controller_port : 0;
   out.matchmaking_state = g_matchmaking_state;
   out.generation = g_generation;
-  if (out.phase == Phase::Searching) out.search_elapsed_ms = slippi::online::search_elapsed_ms();
+  if (out.phase == Phase::Searching) {
+    out.search_elapsed_ms = slippi::online::search_elapsed_ms();
+    out.search_ticks = (uint64_t)out.search_elapsed_ms * 60 / 1000;
+  }
   out.connect_code = g_connect_code;
   out.opponent = g_opponent;
   if (g_offer_shown && g_offer_mode != MatchMode::None)
@@ -935,7 +955,11 @@ bool warmup_enter(int port) {
   // they played last game; in a room, whoever fights next is unknown, so the last opponent.
   int cpu = -1;
   uint8_t cpu_costume = 0;
-  if (!arena) {
+  if (g_warmup_force_pro >= 0) {   // Picture in picture + warm up: the pro's own character and colours
+    cpu = css_kind_named(practice_ghosts::kGhosts[g_warmup_force_pro].character);
+    cpu_costume = practice_ghosts::kPreferredCostume[g_warmup_force_pro];
+  }
+  if (!arena && cpu < 0) {
     const slippi::online::WarmupLink link = slippi::online::warmup_link();
     for (int i = 0; i < link.peers && cpu < 0; ++i)
       if (link.peer[i].character >= 0) { cpu = link.peer[i].character; cpu_costume = (uint8_t)link.peer[i].costume; }
@@ -994,6 +1018,7 @@ void warmup_restore_cpu() {
   }
   g_warmup_cpu_saved = false;
   g_warmup_cpu_applied = false;
+  g_warmup_force_pro = -1;
 }
 
 // The way back: the select again with the connection as it is.
@@ -1310,7 +1335,7 @@ void warmup_tick() {
       int cpu_kind = -1;
       for (const SavedPlayer& p : now_cfg.players)
         if (p.active && p.player_kind == 1 && p.character < 26) { cpu_kind = (int)p.character; break; }
-      const int pro = cpu_kind >= 0 ? pro_for_character(cpu_kind) : -1;
+      const int pro = g_warmup_force_pro >= 0 ? g_warmup_force_pro : cpu_kind >= 0 ? pro_for_character(cpu_kind) : -1;
       MuPcConfig c{};
       if (!g_warmup_cpu_applied && pro >= 0 && practice_cpu::ghost(pro, c)) {
         c.enabled = 1;
@@ -1320,6 +1345,10 @@ void warmup_tick() {
         g_warmup_sparring = std::string(practice_ghosts::kGhosts[pro].name) + " AI";   // the player's AI, not the player
         host::log("native practice: warm-up: %s's AI plays the CPU (%s)", practice_ghosts::kGhosts[pro].name,
                   practice_ghosts::kGhosts[pro].character);
+        if (g_warmup_force_pro >= 0) {
+          g_open_fight_pro.store(true);
+          host::log("native practice: warm-up: Fight a pro opens over the match (%s playing)", practice_ghosts::kGhosts[pro].name);
+        }
       } else if (g_warmup_sparring.empty()) {
         const MuPcConfig live = practice_cpu::config();
         const int live_pro = (live.preset & 0x80) && live.preset != MU_PC_PRESET_AI ? (int)(live.preset & 0x7F) : -1;
@@ -1780,6 +1809,11 @@ void submit_warmup() {
   std::lock_guard<std::mutex> lock(g_mutex);
   g_commands.push_back({CommandKind::Warmup, {}});
 }
+void submit_warmup_pro() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_commands.push_back({CommandKind::WarmupPro, {}});
+}
+bool take_open_fight_a_pro() { return g_open_fight_pro.exchange(false); }
 
 bool keep_search_squad() { return false; }
 
@@ -1810,6 +1844,24 @@ void submit_warmup_return() {
 }
 
 void tick() {
+  slippi::online::chat_pump();
+  static bool opened_mode = false;
+  static unsigned main_menu_ticks = 0;
+  if (!opened_mode && g_bridge && (host::options.open_mode == "ranked" || host::options.open_mode == "unranked")) {
+    if (current_major() != kMainMenuMajor) main_menu_ticks = 0;
+    else if (++main_menu_ticks >= 120 && slippi::online::local_identity(nullptr, nullptr)) {
+      opened_mode = true;
+      clear_search_metadata();
+      set_online_mode(host::options.open_mode == "ranked" ? 0 : 1);
+      g_practice = {};
+      g_practice.valid = true;
+      g_practice.players[0].active = true;
+      write_event_backup();
+      if (g_content_bridge) g_content_bridge(2, true);
+      request_major(kOnlineMajor);
+      return;
+    }
+  }
   // Launcher matches start only once the title/main-menu scene is initialized. Both players have
   // explicitly agreed already; the first main supplies an initial fighter to Slippi's normal CSS.
   // This coordinator runs only for static recomp; native uses its game-side online scene bridge.

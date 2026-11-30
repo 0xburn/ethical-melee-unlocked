@@ -52,6 +52,11 @@ def main():
             sys.exit(f'Missing on-disk input: {needed}')
     generate(['python3', 'tools/generate_fobj_host.py'], BUILD/'gen/FObjHost.cpp')
     generate(['python3', 'tools/native_recording_codes.py'], BUILD/'gen/native_recording_codes.h')
+    words = (ROOT/'port/runtime/hle/chat_hidden_words.txt').read_text()
+    hidden = BUILD/'gen/chat_hidden_words.h'
+    text = '#pragma once\nnamespace chat { inline constexpr const char* kHiddenWords = R"WORDS(' + words + ')WORDS"; }\n'
+    if not hidden.exists() or hidden.read_text() != text:
+        hidden.write_text(text)
     sources = []
     for directory in ['ppc', 'hle', 'host', 'gx']:
         sources += sorted(Path('port/runtime', directory).glob('*.cpp'))

@@ -45,6 +45,12 @@ std::string place_error(const std::string& what, const std::filesystem::path& di
 // `show_failure` opens a console window with the reason when the update cannot be put in place.
 std::string install_script(const std::string& batch_dir, unsigned long self, const std::vector<unsigned long>& others,
                            const std::string& relaunch, bool show_failure);
+#ifndef _WIN32
+// Linux: the same steps as a POSIX shell script (update.sh), run by sh from the game folder. `relaunch` is a
+// shell command line; `show_failure` says why in a desktop dialog when it can (zenity, kdialog, notify-send).
+std::string install_script_sh(const std::string& dir, unsigned long self, const std::vector<unsigned long>& others,
+                              const std::string& relaunch, bool show_failure);
+#endif
 // Game processes from this installation that must close before replacement.
 std::vector<unsigned long> install_processes(const std::string& install_root_utf8);
 

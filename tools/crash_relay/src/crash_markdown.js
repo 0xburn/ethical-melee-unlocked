@@ -15,6 +15,8 @@ const TEXT_FILES = new Map([
   ["update.log", 64 * 1024],
   ["lobby.log", 128 * 1024],
   ["launcher.log", 64 * 1024],
+  // The SHFFL mod's media window: which player it used and whether a picture was drawn.
+  ["media_window.log", 64 * 1024],
 ]);
 // A "Send logs" report may add the newest session trace (frame rows of inputs and checksums). It is
 // stored beside the report for pulling, never put in the Markdown.

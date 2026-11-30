@@ -962,14 +962,19 @@ static void splash_prep(GameModeState* state)
     sp->x00 = is_teams;   /* the announcer says "Team ..." */
 
     local = last_match.local_index;
-    local_team = gi[0x60 + 0x24 * (local & 3) + 9];
-    for (i = 0; i < 4; i++) {
+    /* Triples: six players, this machine's on any of them. The splash has three places a side: this
+     * player (and its team) on the left, the first others on the right, as many as fit. */
+    local_team = gi[0x60 + 0x24 * (local % 6) + 9];
+    for (i = 0; i < 6; i++) {
         PlayerInitData* p = &start->players[i];
         int go_left;
         if (p->slot_type >= 3) {
             continue;
         }
         go_left = i == local || (is_teams && p->team == local_team);
+        if ((go_left && left >= 3) || (!go_left && right >= 3)) {
+            continue;
+        }
         /* The splash poses each fighter with its Classic intro motion, and the intro archive
          * (IrAls.dat) has those for the retail characters only: a mod's added fighter (ACE,
          * Akaneia) had none and the splash stopped the game as it built the model. Its place on

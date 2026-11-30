@@ -315,6 +315,9 @@ bool css_background_free_active();
 // markers over the fighters stay up for the whole match. Display only, both engines.
 void set_player_tags_always(bool on);
 bool player_tags_always_active();
+// Five and six players (RenderOptions::triples_flags, MU_TRIPLES_OPTION_*), published the same way.
+void set_triples_flags(uint32_t flags);
+uint32_t triples_flags_active();
 // "Shield colours" (VIDEO): the shield bubble and the KO blast of each in-game slot in a colour of the
 // player's choosing (0 the port's own, else 0x1000000 | RGB). Offline each port's own setting; in an
 // online match the player's "Online" colour on their own slot and, on an opponent's slot, the colour that
@@ -566,6 +569,8 @@ inline std::atomic<uint8_t>& arcade_backdrop_slot() { static std::atomic<uint8_t
 // farthest fighter. Melee plays on the z = 0 plane: platforms, ledges and walls sit within a few
 // units of it, scenery is tens to thousands of units back.
 constexpr float kLightweightBackgroundDepth = 60.0f;
+// The Arcade look's grid (mu_arcade.c, stage map tag 0x7F, which no real map gets): never hidden.
+constexpr uint8_t kStageMapGrid = 0x7F;
 
 // The view-space z of a vertex: row 2 of its position matrix (GX keeps model-view matrices).
 inline float lightweight_view_z(const DrawCall& d, const Vertex& v) {
@@ -649,6 +654,7 @@ inline LightweightFilter lightweight_filter(const Frame& f, int level) {
 // (they have an owner or are skinned) never count, nor does anything off the world camera. With no
 // fighter in view (a cut-in, the results walk-off) nothing is skipped.
 inline bool lightweight_background(const LightweightFilter& e, const Frame& f, const DrawCall& d) {
+  if (d.stage_map == kStageMapGrid) return false;
   // Scenery the game itself names (Whispy, Fountain of Dreams' trees, Yoshi's Story's clouds): off
   // whatever its depth, which on those stages is the fighters' own.
   if (e.backdrop_off && e.have_fighters && d.stage_map != 0xFF && (d.stage_map & 0x80) && lightweight_world_draw(e, d)) return true;
@@ -781,6 +787,12 @@ struct Backend {
   virtual bool display_lag(double& seconds, uint64_t& serial) const { (void)seconds; (void)serial; return false; }
   // Tests (MELEE_TEST_SHOWN_TRACE): the moment of the game the next submitted frame shows, host seconds.
   virtual void note_shown_moment(double) {}
+  // The kind of the next submitted frame (0: the first present of a game frame, 1: a repeated one), and
+  // for the latest measured shown frame how long after the moment it shows it reached the screen
+  // (seconds), with its kind and a serial that changes with every measurement. The presentation loop
+  // levels the two kinds with it. False where it is not measured.
+  virtual void note_shown_kind(int) {}
+  virtual bool shown_lag(double& seconds, int& kind, uint64_t& serial) const { (void)seconds; (void)kind; (void)serial; return false; }
   // What the display side reported since the last call (D3D12: DXGI frame statistics), for the
   // "pacing:" line. Called on the render thread.
   virtual std::string display_timing_line() { return "display statistics not available"; }

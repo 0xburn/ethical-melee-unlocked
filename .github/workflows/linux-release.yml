@@ -30,3 +30,23 @@ jobs:
           name: Melee-Unlocked-Linux-x86_64
           path: release/*-linux-x86_64.tar.gz
           if-no-files-found: error
+
+  mac-game-library:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare native sources
+        run: |
+          git submodule update --init --depth 1 sourceport/extern/melee
+          python3 tools/prepare_native_sources.py
+      - name: Build guest for the macOS ELF loader
+        run: |
+          cmake -S sourceport/game -B game -G Ninja -DCMAKE_C_COMPILER=gcc-14 -DCMAKE_CXX_COMPILER=g++-14 -DCMAKE_C_FLAGS=-fno-stack-protector -DCMAKE_CXX_FLAGS=-fno-stack-protector -DCMAKE_BUILD_TYPE=Release -DMELEE_SQUAD_STRIKE=ON
+          cmake --build game --target melee_game --parallel 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mac-game
+          path: |
+            game/melee_game.so
+            game/melee_game.snapexcl
+          if-no-files-found: error

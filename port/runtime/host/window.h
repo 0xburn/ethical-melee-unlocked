@@ -43,6 +43,9 @@ void window_set_dpi_callback(DpiCallback cb);
 void window_pump();
 void window_set_fullscreen(bool enabled);
 bool window_is_fullscreen();
+// Before the game window is made: it opens where it was last closed (Windows; window-place.ini in the
+// settings file's folder). Only a visible game window uses it, never a hidden test window.
+void window_remember_place(const std::string& settings_path);
 // Windows: the game window (an HWND); and picture in picture for the warm-up room's two windows
 // (hle/slippi_arena.cpp): mode 1 small (borderless, on top, dragged and sized with the mouse, never
 // taking the focus), 2 big (borderless, filling what it is given), 0 back exactly as it was; mute
@@ -112,6 +115,8 @@ bool window_take_legacy_settings_toggle(); // true once per F11 press (auto-repe
 int window_take_trace_mark();             // once per mark key press, its kind: 1 plain (F8), 2 looked wrong (F6), 3 input wrong (F7), 4 sounded wrong (F9); else 0
 int window_take_settings_controller_port(); // adapter port that last opened settings with Z+Start, or -1
 bool window_take_practice_toggle();     // true once per Tab press (auto-repeat ignored)
+unsigned window_take_media_key();          // a D-pad Left / Right press in a match for the plugin's player (VK_MEDIA_PREV/NEXT_TRACK | MU_MEDIA_KEY_PAD), else 0
+bool window_take_media_toggle();        // true once per F3 or Start + D-pad Right + Z while a plugin's panel is loaded
 double window_refresh_rate();
 void window_destroy();
 void window_set_title(const wchar_t* title);

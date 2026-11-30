@@ -29,6 +29,8 @@ class SetupTextTest(unittest.TestCase):
 #include <string>
 #include <vector>
 #define CHECK(v) do { if (!(v)) { std::fprintf(stderr,"line %d: %s\n",__LINE__,#v); std::exit(1); } } while (0)
+static float picture_width = 1.f;
+float mu_picture_widen() { return picture_width; }
 static unsigned char slot;
 static unsigned char* HSD_SisLib_804D1124[5];
 struct HSD_GObj { void (*user_data_remove_func)(void*) = nullptr; };
@@ -124,7 +126,7 @@ int main() {
             text_set(w.text,row,"");
         }
         CHECK(w.text->rows[6].sx==.55f && w.text->rows[7].sx==.45f && w.text->rows[8].sx==.45f);
-        CHECK(w.text->pos_x==320 && w.text->pos_y==45 && w.text->rows[0].sx==.7f);
+        CHECK(w.text->pos_x==320 && w.text->pos_y==37 && w.text->rows[0].sx==.7f);
         CHECK(w.names[0]->rows[0].value==ms.names[local]);
         CHECK(w.names[1]->rows[0].value==ms.names[!local]);
         CHECK(w.names[0]->rows[1].value==codes[local]);
@@ -144,6 +146,14 @@ int main() {
         CHECK(allocated==0 && logs.empty());
     }
     CHECK(loads==2 && clears==2);
+    picture_width=4.f/3.f;
+    MuRankedWidgets wide;header_text(&wide,&model,&ms);
+    for(unsigned side:{0u,1u}) {
+        auto* name=wide.names[side];
+        CHECK(std::fabs((name->pos_x-320)*picture_width-(side?255.f:-255.f))<.01f);
+        CHECK(std::fabs(name->rows[0].sx*picture_width-name->rows[0].sy)<.001f);
+    }
+    for(auto* t:{wide.text,wide.names[0],wide.names[1]})HSD_SisLib_803A5CC4(t);
     MuRankedWidgets w;header_text(&w,&model,&ms);CHECK(loads==2); // no redundant archive load
     for(auto* t:{w.text,w.names[0],w.names[1]})HSD_SisLib_803A5CC4(t);
     for(failure=0;failure<=7;++failure) {

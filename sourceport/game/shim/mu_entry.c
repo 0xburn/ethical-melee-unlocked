@@ -55,6 +55,59 @@ unsigned int mu_game_options(void)
 #endif
 }
 
+/* Version 34: tap jump off and tilt stick (mu_controls.h), one byte per player slot; 0 from an older host.
+ * Asked once as each match starts (shim/mu_controls.c). */
+unsigned int mu_control_flags(void)
+{
+    return mu_host && mu_host->version >= 34 && mu_host->control_flags ? mu_host->control_flags() : 0;
+}
+
+/* Version 35: the 5-6 player (Triples) options, MU_TRIPLES_*; without a host, the defaults. */
+unsigned int mu_triples_flags(void)
+{
+    return mu_host && mu_host->version >= 35 && mu_host->triples_flags ? mu_host->triples_flags()
+                                                                       : (MU_TRIPLES_TAGS | MU_TRIPLES_HUD_FADE);
+}
+
+/* Version 35: pads 5 and 6 (the player slots past the console's four ports), read with the pad queue's
+ * four (sysdolphin/baselib/controller.c); err nonzero when unplugged. Offline only: a network match and
+ * a replay bring every pad through their own queue, so a live read here would differ on a re-run frame. */
+void mu_triples_pads(struct PADStatus* out_pads)
+{
+    MuPadStatus* out = (MuPadStatus*) out_pads;   /* laid out as the game's PADStatus */
+    if (mu_host && mu_host->version >= 35 && mu_host->pad_read_extra && !mu_online_active() &&
+        !mu_online_pending()) {
+        mu_host->pad_read_extra(out);
+    } else {
+        static const MuPadStatus unplugged = { 0, 0, 0, 0, 0, 0, 0, 0, 0, -1 };
+        out[0] = unplugged;
+        out[1] = unplugged;
+    }
+}
+
+/* Version 36: skins drawn online (shim/mu_skin_visual.c). The skin file's game address and length for
+ * a costume the disc's own file is played for, 0 when there is none or the host is older. */
+unsigned int mu_costume_visual(const char* dat_name, unsigned int* size)
+{
+    uint32_t n = 0, at;
+    *size = 0;
+    if (!mu_host || mu_host->version < 36 || !mu_host->costume_visual) return 0;
+    at = mu_host->costume_visual(dat_name, &n);
+    *size = n;
+    return at;
+}
+
+void mu_costume_visual_reset(void)
+{
+    if (mu_host && mu_host->version >= 36 && mu_host->costume_visual_reset) mu_host->costume_visual_reset();
+}
+
+/* Version 37: the badge on a slot's name tag (MuHostApi.player_badge), 0 from an older host. Display only. */
+int mu_player_badge(int slot)
+{
+    return mu_host && mu_host->version >= 37 && mu_host->player_badge ? (int) mu_host->player_badge(slot) : 0;
+}
+
 unsigned int mu_game_options2(void)
 {
     return mu_host && mu_host->version >= 14 && mu_host->game_options2 ? mu_host->game_options2() : 0;

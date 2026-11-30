@@ -31,7 +31,7 @@ struct Config {
   int port_colour[2] = {-1, -1};
   // Up to three connect codes never to play in Unranked: a match with one is turned down and the
   // search goes on. Not in Ranked, Direct, Teams or Party.
-  std::string blocked_codes[3];
+  std::vector<std::string> blocked_codes;
 };
 Config& config();
 // This online 1v1's port colours as bits 28-31 of the display options (MU_DISPLAY_OPTION_PORT_COLOURS), 0 none.
@@ -81,6 +81,7 @@ void note_rollback(int32_t to_frame = kRollbackFrameUnknown);
 bool is_online_match();
 // Gecko codes agreed for the match (gecko_session.h): call every character select frame.
 void gecko_pump();
+void chat_pump();
 // A raw event emitted by either engine, including its command byte.
 void record_report_event(const uint8_t* data, uint32_t size);
 // The in-game slot the local player occupies in the running online match (0-3).
@@ -89,6 +90,7 @@ int local_player_slot();
 uint32_t remote_shield_color(int slot);
 // Simulation-thread snapshot for local display; names never enter the synchronized game state.
 std::array<std::string, 4> player_names_for_overlay();
+std::array<std::string, 4> player_codes_from_server();   // per port, from the server's ticket only
 // Most recent measured round trip to the opponent, in milliseconds; 0 when not connected.
 int ping_ms();
 // Every other player's ping in a Slippi match (Teams: up to three), empty when there is none.
@@ -128,7 +130,7 @@ struct WarmupLink {
   bool link_up = false;    // connected, with every opponent still there
   int mode = -1;           // Matchmaking::OnlinePlayMode
   int peers = 0;
-  WarmupPeer peer[3];
+  WarmupPeer peer[5];   // every other player of a Triples match (slippi_net.h REMOTE_PLAYER_MAX); the warm-up strip shows 3
 };
 // Whether the player can warm up now; `why` says why not (shown under the button).
 bool warmup_possible(std::string* why = nullptr);
@@ -187,6 +189,8 @@ struct GameFacts {
   int64_t rng = -1;   // the match's rng offset: the same on both players' games
 };
 GameFacts last_game_facts();
+// A code match's team by port as played (an Arena room's Teams colours too); false outside a team game.
+bool match_port_teams(int out[6]);
 // Ports (bit per 0-based port) the netcode marked disconnected in the current or last match.
 unsigned disconnected_ports();
 // The character (and costume) the local player has picked on the online character select, false
@@ -214,9 +218,10 @@ ArenaMatchStatus arena_match_status();
 // character with a random legal stage (the test harness); otherwise the player picks and presses
 // Start as usual once connected.
 // mode: Matchmaking::DIRECT for a singles pair, TEAMS for a doubles four (everyone searches the
-// same code; team 0 red, 1 blue).
+// same code; team 0 red, 1 blue) or, with `ffa`, a free-for-all of three or four (the same Teams
+// search; the match is made with teams off and a stage from the doubles list).
 bool arena_start_search(int mode, const std::string& code, bool locked, uint8_t character, uint8_t color,
-                        uint8_t team, std::string* error);
+                        uint8_t team, bool ffa, std::string* error);
 // The Slippi account's connect code and display name; false when not logged in.
 bool local_identity(std::string* code, std::string* name);
 // A matchmaking client of its own for an arena room link (the game's own search is untouched).
@@ -228,7 +233,8 @@ bool arena_pop_from_match(std::vector<uint8_t>& out);
 // not locked in (the arena test harness only, where nobody presses Start). True if it did.
 // random_stage false: the character only, the stage left to the stage select (a rematch's loser
 // counterpicks there; the warm-up tests play it so).
-bool arena_lock_in(uint8_t character, uint8_t color, bool random_stage = true);
+// team: the team colour to lock in with (0 red, 1 blue, 2 green; tests and an Arena room's Teams), -1 the select's own.
+bool arena_lock_in(uint8_t character, uint8_t color, bool random_stage = true, int team = -1);
 // Counts arena pairings: the room bumps it each time it starts a search for a new opponent, and the
 // online character select gives the first game's stage pick to player 1, as a peer-to-peer session
 // does (a fresh pair has no previous winner). 0 outside a room.

@@ -3787,6 +3787,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   launcher::yglobby::init(hwnd, {[](int what) {
     static const char* modes[3] = {"unranked", "ranked", "doubles"};
     if (what >= 0 && what < 3) g_open_mode_args = std::string(" --open-mode ") + modes[what];
+    if (what == 5) { const std::string code = launcher::yglobby::take_join_lobby(); if (!code.empty()) g_open_mode_args = " --join-lobby " + code; }
     start_game();
   },[] { save_ini(); }, std::string(MELEE_PORT_VERSION)});
   launcher::room::init({room_available,
@@ -3795,9 +3796,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
       },
       [hwnd] { PostMessageW(hwnd, WM_APP+57, 0, 0); },
       std::string(MELEE_PORT_VERSION), g_dir});
-  launcher::skin::set_play_listed(play_yougame_on);
-  launcher::skin::set_busy([] { return g_playing || g_building || g_launch_after_compat; });   // its Play buttons dark meanwhile   // YouGame has not listed this release: its button
+  launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
+  launcher::skin::set_busy([] { return g_playing || g_building || g_launch_after_compat; });   // its Play buttons dark meanwhile
   launcher::yglobby::set_playing_probe(playing_now_character);   // "playing now" beside you in everyone's list
+  launcher::yglobby::set_board_file(widen(active_dir() + "\\User\\lobby-board.txt"));   // the game writes it: the public lobbies board
   launcher::egg::init(hwnd);   // the character select's easter egg, over the launcher
   launcher::melee_assets::set_disc(g_iso);   // Melee's hand, frames and font, read from the player's own disc
   if (g_launcher_test && std::getenv("MELEE_LAUNCHER_TEST_ASSETS")) launcher::melee_assets::dump(g_dir);

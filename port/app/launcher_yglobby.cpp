@@ -313,6 +313,116 @@ bool visit_mains_world(bool staging, const std::string& version) {
   WinHttpCloseHandle(s);
   return ok;
 }
+// ---------------------------------------------------------------------------------------------- the lobby board
+// The game's public lobbies (its online menu's Lobbies page) are listed on one YouGame room, "the board", where
+// each host sends a listing every 3 s: what it plays, how many are in, its code, its name, its room. The launcher
+// reads the same board so both show the same lobbies with the same names (owner 11-29: "it needs to be the same
+// info on all pages, launcher, in game"). The board takes the game's own key, which the game writes beside itself
+// (User/lobby-board.txt) the first time it goes online; until then the launcher has no board to read.
+std::mutex g_board_mx;
+std::wstring g_board_file;
+std::string g_join_lobby;          // the board lobby Join was pressed on (the host's code)
+std::vector<Room> g_board;          // the last read
+ULONGLONG g_board_next = 0;
+std::string board_room() {          // slippi::arena::arena_by_code_room("MU#PUBLIC")
+  uint64_t h = 1469598103934665603ull;
+  for (char c : std::string("MU#PUBLIC")) { h ^= (uint8_t)std::toupper((unsigned char)c); h *= 1099511628211ull; }
+  static const char kDigits[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+  std::string room = "mu";
+  for (int i = 0; i < 10; ++i) { room += kDigits[h % 36]; h /= 36; }
+  return room;
+}
+std::string b64_decode(const std::string& in) {
+  static const std::string k = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out; uint32_t acc = 0; int bits = 0;
+  for (char c : in) { const size_t v = k.find(c); if (v == std::string::npos) continue; acc = acc << 6 | (uint32_t)v; bits += 6; if (bits >= 8) { bits -= 8; out.push_back((char)(acc >> bits)); } }
+  return out;
+}
+// The board's listing message (slippi_arena.cpp kListing = 21): want, players, then code, name and room, each a
+// length byte and its text. A Room as the launcher lists it, or false.
+bool board_listing(const std::string& b, Room* x) {
+  if (b.size() < 3 || (uint8_t)b[0] != 21) return false;
+  const int want = (uint8_t)b[1], players = (uint8_t)b[2];
+  size_t at = 3; std::string f[3];
+  for (auto& s : f) { if (at >= b.size()) return false; const size_t k = (uint8_t)b[at++]; if (at + k > b.size()) return false; s = b.substr(at, k); at += k; }
+  const int size = want == 1 ? 2 : want == 2 ? 3 : want == 3 ? 6 : 0;   // slippi_arena.cpp team_size
+  if (!size || f[0].empty()) return false;
+  x->code = wide(f[0]);                                                  // the host's code: Join goes to them
+  x->name = wide((f[1].empty() ? f[0] : f[1]) + "'s lobby");            // as the game's Lobbies page says it
+  x->host = wide(f[1]); x->rules = wide(want == 1 ? "2v2" : want == 2 ? "3v3" : "Free-for-all");
+  x->mode = want == 3 ? 2 : 1; x->size = size; x->players = players;
+  return true;
+}
+// One read: about 4 s on the board (a listing comes every 3 s from each lobby), then away.
+std::vector<Room> read_board(const std::string& version) {
+  std::vector<Room> out;
+  std::wstring file; { std::lock_guard<std::mutex> lk(g_board_mx); file = g_board_file; }
+  std::string key;
+  if (!file.empty()) if (FILE* f = _wfopen(file.c_str(), L"rb")) { char buf[128] = {}; if (std::fgets(buf, sizeof buf, f)) key = buf; std::fclose(f); }
+  while (!key.empty() && (key.back() == '\n' || key.back() == '\r')) key.pop_back();
+  if (key.empty() || key.size() > 64) { trace("board: no key yet"); return out; }
+  const std::string room = board_room();
+  const json ask = {{"type", "mpTicket"}, {"queue", "private"}, {"room", room}, {"players", 8},
+                    {"lobby", {{"version", 1}, {"minPlayers", 2}, {"maxLocalPlayers", 1}, {"compatibility", key}}}};
+  json t;
+  try { t = json::parse(launcher::yougame::sdk_request(ask.dump(), version, 10000), nullptr, false); }
+  catch (const std::exception&) { trace("board: ticket refused"); return out; }
+  const std::string url = str(t, "url"), ticket = str(t, "ticket");
+  if (url.rfind("https://", 0) != 0 || ticket.empty()) { trace("board: no ticket"); return out; }
+  std::string host = url.substr(8); if (const size_t sl = host.find('/'); sl != std::string::npos) host.resize(sl);
+  const std::wstring path = wide("/room/" + room + "?ticket=" + url_part(ticket));
+  HINTERNET s = WinHttpOpen(L"MeleeUnlocked launcher", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+  if (!s) return out;
+  WinHttpSetTimeouts(s, 5000, 5000, 5000, 1500);
+  HINTERNET c = WinHttpConnect(s, wide(host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
+  HINTERNET r = c ? WinHttpOpenRequest(c, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
+  HINTERNET ws = nullptr;
+  if (r && WinHttpSetOption(r, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, nullptr, 0) &&
+      WinHttpSendRequest(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr))
+    ws = WinHttpWebSocketCompleteUpgrade(r, 0);
+  if (r) WinHttpCloseHandle(r);
+  if (ws) {
+    const ULONGLONG until = GetTickCount64() + 4000;
+    std::vector<char> buf(64 * 1024); std::string msg;
+    while (GetTickCount64() < until) {
+      DWORD n = 0; WINHTTP_WEB_SOCKET_BUFFER_TYPE type{};
+      if (WinHttpWebSocketReceive(ws, buf.data(), (DWORD)buf.size(), &n, &type) != NO_ERROR) break;
+      if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) break;
+      msg.append(buf.data(), n);
+      if (type != WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE && type != WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) continue;
+      const json m = json::parse(msg, nullptr, false); msg.clear();
+      if (!m.is_object() || str(m, "t") != "msg" || !m.count("d") || !m["d"].is_object() || str(m["d"], "kind") != "mu-arena") continue;
+      const std::string raw = b64_decode(str(m["d"], "b"));
+      if (raw.size() < 5) continue;
+      const size_t len = ((size_t)(uint8_t)raw[0] << 8) | (uint8_t)raw[1];
+      Room x;
+      if (!board_listing(raw.substr(2, len), &x)) continue;
+      bool known = false;
+      for (Room& k : out) if (k.code == x.code) { k = x; known = true; }
+      if (!known) out.push_back(x);
+    }
+    WinHttpWebSocketClose(ws, WINHTTP_WEB_SOCKET_SUCCESS_CLOSE_STATUS, nullptr, 0);
+    WinHttpCloseHandle(ws);
+  }
+  if (c) WinHttpCloseHandle(c);
+  WinHttpCloseHandle(s);
+  trace("board: %d lobbies", (int)out.size());
+  return out;
+}
+// Every round: the board's lobbies listed first, at most one read every 20 s. YouGame's own list names no host,
+// so its nameless rooms are left out once the board answers (they are not lobbies the game can show).
+void merge_board(Data& d, const std::string& version) {
+  const ULONGLONG now = GetTickCount64();
+  if (now >= g_board_next) {
+    g_board_next = now + 20000;
+    std::vector<Room> got = read_board(version);
+    std::lock_guard<std::mutex> lk(g_board_mx); g_board = std::move(got);
+  }
+  std::lock_guard<std::mutex> lk(g_board_mx);
+  if (g_board.empty()) return;
+  d.rooms.erase(std::remove_if(d.rooms.begin(), d.rooms.end(), [](const Room& r) { return r.host.empty() && r.name.rfind(L"Room ", 0) == 0; }), d.rooms.end());
+  d.rooms.insert(d.rooms.begin(), g_board.begin(), g_board.end());
+}
 void publish_view();
 // From the worker, every round: a visit when due (first open, every 5 minutes, or your mains changed), never blocking it.
 void maybe_visit_mains(bool staging, const std::string& version) {
@@ -738,6 +848,7 @@ void work(std::string version) {
       if (!any) next_app = now + (retry_s ? (ULONGLONG)retry_s * 1000 : kBackoff);
       if (!any && retry_s) next_round = std::min(next_round, next_app);
     }
+    merge_board(l.data, version);
     trace("round: publish lobby %d", l.lobby);
     publish(l);
     maybe_visit_mains(staging, version);
@@ -1342,6 +1453,13 @@ void act(int a, int arg) {
     case A_CODE_JOIN: case A_ROOM: {   // YouGame's own invite link: YouGame starts the game into that room
       std::wstring code;
       if (a == A_ROOM && arg >= 0 && arg < (int)d.rooms.size()) code = d.rooms[arg].code;
+      // A lobby from the board (its code is the host's, NAME#123): the game goes to it, as its Lobbies page does.
+      if (a == A_ROOM && code.find(L'#') != std::wstring::npos) {
+        if (repeat_press()) return;
+        { std::lock_guard<std::mutex> lk(g_board_mx); g_join_lobby = std::string(code.begin(), code.end()); }
+        if (g_cb.play) g_cb.play(5);
+        toast(L"Starting the game..."); return;
+      }
       if (a == A_CODE_JOIN && g_code) { wchar_t b[32] = {}; GetWindowTextW(g_code, b, 31); code = b; }
       if (code.empty()) { toast(L"Type a room code first."); return; }
       code = room_code(code);
@@ -1709,6 +1827,11 @@ bool repeat_press() {
 }
 void refresh() { publish_view(); }
 void join(const std::wstring& code_in) {
+  if (code_in.find(L'#') != std::wstring::npos) {   // a lobby from the board (the host's code): the game goes to it
+    { std::lock_guard<std::mutex> lk(g_board_mx); g_join_lobby = std::string(code_in.begin(), code_in.end()); }
+    if (g_cb.play) g_cb.play(5);
+    return;
+  }
   const std::wstring code = room_code(code_in);
   if (!code.empty()) {
     launcher::room::open(std::string(code.begin(), code.end()), 0, false);
@@ -1736,6 +1859,8 @@ bool preview() { return g_preview; }
 void set_elo(bool on) { g_elo = on; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 void set_seen_mains(std::map<std::string, int> seen) { std::lock_guard<std::mutex> lock(g_mains_mx); g_seen_mains = std::move(seen); }
 void set_playing_probe(std::function<int()> probe) { g_playing_probe = std::move(probe); }
+std::string take_join_lobby() { std::lock_guard<std::mutex> lk(g_board_mx); return std::exchange(g_join_lobby, std::string()); }
+void set_board_file(const std::wstring& path) { std::lock_guard<std::mutex> lk(g_board_mx); g_board_file = path; }
 void set_my_main(int character, bool picked) {
   if (picked) { launcher::lobby::save_mains(character >= 0 && character < 26 ? std::vector<int>{character} : std::vector<int>{}); g_mains_dirty = true; }
   else { const int was = g_my_main; g_my_main = character >= 0 && character < 26 ? character : -1; if (was != g_my_main) g_mains_dirty = true; }

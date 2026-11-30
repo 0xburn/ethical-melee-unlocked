@@ -77,6 +77,8 @@ void set_seen_mains(std::map<std::string, int> seen);   // other players' last c
 // What you are playing right now (a character 0-25, -1 none), asked by the worker at most every few seconds: shared
 // as playing:<username> in the player-mains world, so everyone's list shows it beside you while you are in a match.
 void set_playing_probe(std::function<int()> probe);
+std::string take_join_lobby();   // play(5): the host code of the board lobby to join
+void set_board_file(const std::wstring& path);   // the game User/lobby-board.txt: the key of the public lobbies board
 void set_my_main(int character, bool picked = false);   // main=N in launcher.ini when picked (-1: none); else a guess from your replays
 bool main_picked();
 int my_main();

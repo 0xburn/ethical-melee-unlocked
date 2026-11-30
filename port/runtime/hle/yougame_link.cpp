@@ -6714,10 +6714,20 @@ ArenaLink& a = g_arena_link;
 std::string arena_key() {
   const auto& build = slippi::online::local_build();
   const std::string tag = compat_tag_with_test_timer(compat_tag, std::getenv("MELEE_ONLINE_TEST_TIMER"));
-  return lobby::arena_compatibility(room_version(), [&](const std::string& version) {
+  const std::string key = lobby::arena_compatibility(room_version(), [&](const std::string& version) {
     return compatibility_key(version, build.mod_view, build.fingerprint, build.static_engine,
                              slippi::online::ranked_rules_digest(1), tag);
   });
+  // The launcher lists the same public lobbies as the game's Lobbies page (owner 11-29: "same info on all pages"):
+  // it reads the same board, which takes this key. Written beside the game when it changes; nothing private in it.
+  static std::string written;
+  if (!key.empty() && key != written && !build.mod_view) {
+    written = key;
+    std::error_code ec;
+    std::filesystem::create_directories("User", ec);
+    if (FILE* f = std::fopen("User/lobby-board.txt", "wb")) { std::fprintf(f, "%s\n", key.c_str()); std::fclose(f); }
+  }
+  return key;
 }
 // Rooms closes a socket that sends more than 120 messages or 256 KB a second (16 KB a message). The sender
 // stays well inside that: about every 50 ms each connection with something waiting gets one message, from a

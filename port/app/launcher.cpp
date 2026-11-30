@@ -3706,7 +3706,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
                                 s.mods = s.mods_on ? widen(m.rfind("Mods: ", 0) == 0 ? m.substr(6) : m) : launcher::lang::txw(L"none");
                                 // The version Play starts: an older one picked in Choose version shows here (11-29 report: picking one
                                 // seemed to do nothing, the line kept this launcher's version).
-                                s.version = widen(g_active_version.empty() ? std::string(MELEE_PORT_VERSION) : g_active_version);
+                                // The folder's "-legacy" read as a fault (11-29 report): the number and "older copy" instead.
+                                s.version = g_active_version.empty() ? widen(MELEE_PORT_VERSION)
+                                    : widen(g_active_version.substr(0, g_active_version.find('-'))) + L" " + launcher::lang::txw(L"(older copy)");
                                 s.extension = launcher::yougame::extension();
                                 if (host::updater::state() == host::updater::State::UpdateAvailable) s.update = launcher::lang::txw(L"Update to") + L" " + widen(host::updater::latest_version());
                                 else if (host::updater::state() == host::updater::State::Checking) s.update = launcher::lang::txw(L"Checking for updates...");

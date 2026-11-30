@@ -7,6 +7,7 @@
 // What still differs from the recompiled build is listed where it happens: no memory card yet
 // (M10), Slippi's game side not present (M12).
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "render_dump.h"   // slp2mp4: the frame lines
 #include "controls.h"   // tap jump off and tilt stick (MuHostApi.control_flags)
 #include "../runtime/host/mu_plugin.h"
 #include "test_env.h"
@@ -5353,6 +5354,13 @@ uint8_t replay_gate(int32_t frame, uint8_t phase) {
   if (!g_replay) return 0;
   if (phase == 0) {
     replay_hold_for_live_frame(frame);
+    // slp2mp4 (--cout): the last frame once, then each frame as it plays, as Slippi Dolphin prints them.
+    if (render_dump::g_cout.load()) {
+      static bool told_end = false;
+      if (!told_end && g_replay->IsProcessingComplete()) { told_end = true; std::printf("[GAME_END_FRAME] %d\n", (int)g_replay->GetLatestIndex()); }
+      std::printf("[CURRENT_FRAME] %d\n", (int)frame);
+      std::fflush(stdout);
+    }
     // A recording still being written plays as close to live as it can: a viewer that opened late
     // (an arena watcher's window starts after the game does) runs unpaced and unheard until it is
     // within a frame of the newest one, then plays at normal speed again.
@@ -5894,6 +5902,7 @@ void h_replay_finished() {
     h_replay_event(0x39, g_replay_game_end.data(), (uint32_t)g_replay_game_end.size());
   write_replay_recording();
   host::set_replay_viewing(false);   // played to its end: the launcher may start the next queued replay
+  render_dump::finish();   // slp2mp4: framedump0.avi complete (its index and counts) before the game exits
   host::request_exit(0);
 }
 #endif

@@ -238,6 +238,7 @@ launcher::VanillaChoice g_vanilla;
 bool g_install_requested = false;
 bool g_warm_cache_on_play = false;
 bool g_dlss5_asked = false;   // launcher.ini dlss5asked=1: the DLSS 5 download was offered once already
+ULONGLONG g_start_pressed_until = 0;   // a Play press darkens the buttons until then (or until the game runs)
 bool g_launch_after_compat = false;   // a start waits for the build for this processor (compat_build_download)
 std::filesystem::path g_replay_after_compat;
 int g_replay_after_compat_place = 0, g_replay_after_compat_count = 0;
@@ -2322,7 +2323,10 @@ void start_game() {
   // A press while a start is under way (the cache warm-up runs 15 to 30 s first, or the processor's build is still
   // coming) starts nothing more: each press used to start one more warm-up and each warm-up one more game (11-29
   // report: "I keep pressing it thinking nothing is happening and then I have like 4 games booted").
-  if (g_playing || g_building || g_launch_after_compat || g_iso.empty()) { log_line("play: a start is already under way, press ignored"); return; }
+  if (g_playing || g_building || g_launch_after_compat || g_iso.empty() || GetTickCount64() < g_start_pressed_until) { log_line("play: a start is already under way, press ignored"); return; }
+  // Dark from the press itself (owner 11-30: "pressed down and darkened"), not only once the game process exists: a
+  // YouGame start waits on its sign-in and ticket first. 20 s at most; a start that fails clears it at once.
+  g_start_pressed_until = GetTickCount64() + 20000; launcher::skin::repaint();
   if (yougame_sign_in_for_play()) return;   // the launcher's own sign-in first, once; the game starts when it closes
   if (const std::wstring problem = base_disc_problem(g_iso); !problem.empty()) {
     if (problem == kMexDiscProblem) {   // the mod disc goes where it plays, as a dropped one does
@@ -2522,6 +2526,7 @@ void launch_game_now() {
 #ifdef MELEE_NO_SLIPPI
     launcher::lobby::restart_after_match();   // no game took the lobby's port after all
 #endif
+    g_start_pressed_until = 0; launcher::skin::repaint();
     report_launch_error(error, exe, cwd);
     return;
   }
@@ -2635,6 +2640,8 @@ void offer_dlss5() {
 }
 
 void refresh_updater() {
+  { static bool dark = false; const bool now_dark = GetTickCount64() < g_start_pressed_until;   // the press's darkening ends
+    if (dark && !now_dark) launcher::skin::repaint(); dark = now_dark; }
   using host::updater::State;
   auto st = host::updater::state();
   if (!g_rollback_consumed && host::updater::rollback_state() == host::updater::RollbackState::Ready) {
@@ -3403,7 +3410,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
 #endif
     case WM_APP_GAME_DONE:
-      g_playing = false;
+      g_playing = false; g_start_pressed_until = 0;
       launcher::skin::repaint();
       guess_main_from_replays();   // the picture follows the character just played (until you pick your mains)
       if (g_yg_reopen && !launcher::yougame::account().signed_in) { g_yg_reopen = false; g_yg_again = true; yougame_connect(); g_yg_again = false; }
@@ -3798,7 +3805,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
       [hwnd] { PostMessageW(hwnd, WM_APP+57, 0, 0); },
       std::string(MELEE_PORT_VERSION), g_dir});
   launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
-  launcher::skin::set_busy([] { return g_playing || g_building || g_launch_after_compat; });   // its Play buttons dark meanwhile
+  launcher::skin::set_busy([] { return g_playing || g_building || g_launch_after_compat || GetTickCount64() < g_start_pressed_until; });   // its Play buttons dark meanwhile
   launcher::yglobby::set_playing_probe(playing_now_character);   // "playing now" beside you in everyone's list
   launcher::yglobby::set_sign_in([] { yougame_connect(); });   // Add a friend while signed out: no browser
   launcher::yglobby::set_board_file(widen(active_dir() + "\\User\\lobby-board.txt"));   // the game writes it: the public lobbies board

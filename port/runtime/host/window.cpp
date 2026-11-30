@@ -3261,6 +3261,18 @@ void input_debug_snapshot(InputDebugSnapshot& snapshot) {
         break;
       case DeviceKind::None: default: break;
     }
+    // Controls' "Invert stick" toggles, for a pad read by any other reader too (11-29 report: a rectangle over USB
+    // that identifies as another kind of pad had up and down reversed, and the toggles did nothing). The generic
+    // HID reader applies them itself.
+    if (src.kind != DeviceKind::HidPad && src.kind != DeviceKind::None && g_hid_stick_invert[port]) {
+      PadState& p = snapshot.ports[port];
+      const uint8_t inv = g_hid_stick_invert[port];
+      auto flip = [](int8_t v) { return (int8_t)std::clamp(-(int)v, -128, 127); };
+      if (inv & HID_INVERT_STICK_X) p.stick_x = flip(p.stick_x);
+      if (inv & HID_INVERT_STICK_Y) p.stick_y = flip(p.stick_y);
+      if (inv & HID_INVERT_CSTICK_X) p.sub_x = flip(p.sub_x);
+      if (inv & HID_INVERT_CSTICK_Y) p.sub_y = flip(p.sub_y);
+    }
   }
 }
 

@@ -173,10 +173,12 @@ void parse_rooms(const json& rooms, Data& d) {
     if (!r.is_object() || str(r, "code").empty()) continue;
     Room x; x.code = wide(str(r, "code"));
     if (str(r, "mode") != "mu-launcher") continue;
-    x.name = wide(str(r, "name")); if (x.name.empty()) x.name = L"Room " + x.code;
+    x.name = wide(str(r, "name"));
     x.host = wide(str(r, "host")); x.rules = wide(str(r, "rules"));
     const std::string mode = str(r, "mode"); x.size = num(r, "size", 2); x.players = num(r, "players", 1);
     x.mode = mode.find("team") != std::string::npos ? 1 : (x.size > 2 && mode.find("single") == std::string::npos) ? 2 : 0;
+    // YouGame lists no name for a room (11-29 report: "Room m0g9pgxv8tfs"): the host's, else what it plays. Never the code.
+    if (x.name.empty()) x.name = !x.host.empty() ? x.host + L"'s room" : x.mode == 2 ? L"Free-for-all room" : x.mode == 1 ? L"Teams room" : L"1v1 room";
     x.in_game = str(r, "state") == "in_game"; x.viewers = num(r, "viewers"); x.build = build_of(r);
     const std::string code = str(r, "code");
     if (code.size() == 12 && code[0] == 'm' && code[1] >= '0' && code[1] <= '3') x.build = code[1]-'0';

@@ -362,7 +362,12 @@ void load_ini() {
       if (line.rfind("cpubuild=", 0) == 0) {
         const int v = std::atoi(line.c_str() + 9);
         if (v >= CPU_AUTO && v <= CPU_COMPAT) g_cpu_build = v;
-      } else if (line.rfind("activeversion=", 0) == 0 && safe_version_folder(line.substr(14))) g_active_version = line.substr(14);
+      } else if (line.rfind("activeversion=", 0) == 0 && safe_version_folder(line.substr(14))) {
+        g_active_version = line.substr(14);
+        // 0.9.220 as the active copy only ever came from the YouGame panel removed in 1.0.48 (a stale tag, never
+        // the player's own pick): back to this install, which YouGame lists.
+        if (g_active_version.rfind("0.9.220", 0) == 0) g_active_version.clear();
+      }
       else if (line == "warmcache=1") g_warm_cache_on_play = true;
       else if (line == "autoupdate=1") g_auto_update = true;
       else if (line.rfind("notesseen=", 0) == 0) g_notes_seen = line.substr(10);
@@ -2698,6 +2703,10 @@ void refresh_updater() {
   }
   std::string line = "Version " MELEE_PORT_VERSION ". " + host::updater::message() + " | " + launcher::lang::tx("What's new");
   if (st == State::Checking) line = "Version " MELEE_PORT_VERSION ". Checking for updates...";
+  // An older copy picked in Choose version is what Play and Settings start: said first, so "Up to date" is never
+  // read as the game's version (owner 11-30: 0.9.220 ran while this line said 1.0.47).
+  if (!g_active_version.empty())
+    line = "Playing " + g_active_version.substr(0, g_active_version.find('-')) + " (older copy). " + line;
   // A check that could not reach GitHub is not an error with this copy (it plays as it is): a faint dot, not red.
   COLORREF d = st == State::Checking ? C_FAINT : st == State::UpdateAvailable ? C_WARN
              : st == State::Failed ? (host::updater::check_failed() ? C_FAINT : C_BAD) : C_OK;
@@ -3021,6 +3030,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (line.empty() || line[0] == '#') continue;
             std::istringstream ss(line); std::string op; ss >> op; log("> " + line);
             if (op == "wait") { int ms = 0; ss >> ms; Sleep(ms); }
+            else if (op == "press" || op == "release") {   // a held press (marked 0x4000: held though no real button is down)
+              int x = 0, y = 0; ss >> x >> y; POINT p{}; HWND w = at(x, y, &p); const LPARAM xy = MAKELPARAM(p.x, p.y);
+              PostMessageW(w, WM_MOUSEMOVE, 0x4000, xy);
+              PostMessageW(w, op == "press" ? WM_LBUTTONDOWN : WM_LBUTTONUP, op == "press" ? (MK_LBUTTON | 0x4000) : 0, xy); Sleep(30);
+            }
             else if (op == "move" || op == "click") {
               int x = 0, y = 0; ss >> x >> y; POINT p{}; HWND w = at(x, y, &p); const LPARAM xy = MAKELPARAM(p.x, p.y);
               wchar_t cls[64] = {}; GetClassNameW(w, cls, 63); char c8[64] = {}; WideCharToMultiByte(CP_UTF8, 0, cls, -1, c8, 63, nullptr, nullptr); log(std::string("  at ") + c8);

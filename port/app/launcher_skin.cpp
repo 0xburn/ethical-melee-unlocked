@@ -14,6 +14,7 @@
 #include "launcher_melee_look.h"
 #include "launcher_yglobby.h"
 #include "launcher_yougame.h"
+#include <shellapi.h>
 #include "launcher_room.h"
 #include "launcher_lang.h"
 
@@ -444,7 +445,10 @@ void status_line_bar(HDC dc, double bottom) {
   const double y = bottom - 31, h = 24;   // centred on the side bar's tool icons (bottom - 19), owner 11-29
   const std::wstring extension = launcher::lang::txw(L"Launch with YouGame extension");
   const double language_width = (g_status_style == 0 ? mw(dc, s.language, kStatusFont) : text_w(dc, g_f12, s.language)) * 96.0 / dpi();
-  const double language_x = 960 - language_width;
+  // Check for updates (or Update to X) at the right edge, after the language (owner 11-29: "Ch..." cut off beside
+  // the version looked terrible): it always has its room there.
+  const double update_w = s.update.empty() ? 0.0 : (g_status_style == 1 ? text_w(dc, g_f13b, s.update) : mw(dc, s.update, g_status_style == 2 ? 17 : kStatusFont)) * 96.0 / dpi();
+  const double language_x = 960 - language_width - (update_w > 0 ? update_w + 16 : 0);
   const double extension_width = (g_status_style == 0 ? mw(dc, extension, kStatusFont) : text_w(dc, g_f12, extension)) * 96.0 / dpi() + 20;
   const double extension_x = language_x - 34 - extension_width;
   const double content_right = extension_x - 12;
@@ -485,7 +489,7 @@ void status_line_bar(HDC dc, double bottom) {
   const double value_size = g_status_style == 2 ? 17 : kStatusFont;
   const double version_width = (g_status_style == 1 ? text_w(dc,g_f13b,s.version) : mw(dc,s.version,value_size))*96.0/dpi()+12;
   // Check for updates (or Update to X) always has its room: the mods' list shortens for it, never the other way.
-  const double update_width = s.update.empty() ? 0.0 : (g_status_style == 1 ? text_w(dc,g_f13b,s.update) : mw(dc,s.update,value_size))*96.0/dpi()+14;
+  const double update_width = 0.0;   // drawn after the language now
   // The list never shows cut off (owner 11-29: "this looks terrible"): when it does not fit, the number of mods on.
   const double mods_limit = std::max(0.0, content_right-x-version_width-update_width);
   const auto width_of = [&](const std::wstring& w) {
@@ -500,7 +504,6 @@ void status_line_bar(HDC dc, double bottom) {
   }
   part(2, true, s.mods_on ? kOk : P.dim, L"Mods", mods, P.text2, mods_limit);
   part(3, false, 0, L"", s.version, P.text2);
-  if (!s.update.empty()) part(4, false, 0, L"", s.update, P.accent);
   const bool extension_hot = is_hot(A_STATUS, 6);
   line_box(dc, extension_x, y + h / 2 - 6, 12, 12, 3, extension_hot ? P.accent : P.dim);
   if (s.extension) {
@@ -517,6 +520,16 @@ void status_line_bar(HDC dc, double bottom) {
     if (g_status_style == 0) mt(dc, s.language, lx, y + (h - kStatusFont * 0.78) / 2, kStatusFont, hot ? RGB(255, 255, 255) : P.text2);
     else tx(dc, s.language, lx, y + 4, g_f12, hot ? RGB(255, 255, 255) : P.text2);
     hit(R(lx - 24, y, lw + 28, h), A_STATUS, 5);
+  }
+  if (!s.update.empty()) {   // the update link, last on the row
+    const double ux = lx + lw + 16;
+    const bool hot = is_hot(A_STATUS, 4);
+    const COLORREF c = hot ? RGB(255, 255, 255) : P.accent;
+    if (g_status_style == 0) mt(dc, s.update, ux, y + (h - kStatusFont * 0.78) / 2, kStatusFont, c);
+    else if (g_status_style == 2) mt(dc, s.update, ux, y + 5.6, 17, c);
+    else tx(dc, s.update, ux, y + 3.5, g_f13b, c);
+    if (hot) hline(dc, ux, y + 20, update_w, P.dim);
+    hit(R(ux - 4, y, update_w + 8, h), A_STATUS, 4);
   }
 }
 
@@ -778,12 +791,21 @@ void act(int a, int arg) {
         const auto& pl = d.players[arg]; const std::string user(pl.code.begin(), pl.code.end());
         HMENU m = CreatePopupMenu();
         AppendMenuW(m, MF_STRING, 3, L10(L"Challenge in a YouGame room").c_str());
+        // A message through YouGame itself (owner 11-29: anyone can message anyone from the launcher): their YouGame
+        // page, whose Message button opens YouGame's own chat with them. Only a real username (a YouGame handle).
+        const bool can_message = !user.empty() && user.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") == std::string::npos;
+        if (can_message) AppendMenuW(m, MF_STRING, 4, fill(L"Message {} on YouGame", pl.name).c_str());
         if (pl.link == 1) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, fill(L"You and {} are friends", pl.name).c_str());
         else if (pl.link == 2) AppendMenuW(m, MF_STRING | MF_GRAYED, 0, L10(L"Friend request sent").c_str());
         else if (pl.link == 3) AppendMenuW(m, MF_STRING, 2, fill(L"Accept {}'s friend request", pl.name).c_str());
         else AppendMenuW(m, MF_STRING, 1, fill(L"Add {} as a friend", pl.name).c_str());
         POINT p{}; GetCursorPos(&p);
         const int pick = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, g_window, nullptr); DestroyMenu(m);
+        if (pick == 4 && can_message) {
+          const std::wstring url = L"https://yougame.co/u/" + std::wstring(user.begin(), user.end());
+          ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+          toast(fill(L"Opening {}'s YouGame page: press Message there.", pl.name));
+        }
         if (pick == 3) {
           launcher::yglobby::create_room(false);
           launcher::room::invite();

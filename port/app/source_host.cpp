@@ -4810,6 +4810,18 @@ bool set_replay(const char* path) {
     static const char* const kNames[26] = {"Captain Falcon", "Donkey Kong", "Fox", "Mr. Game & Watch", "Kirby", "Bowser",
         "Link", "Luigi", "Mario", "Marth", "Mewtwo", "Ness", "Peach", "Pikachu", "Ice Climbers", "Jigglypuff", "Samus",
         "Yoshi", "Zelda", "Sheik", "Falco", "Young Link", "Dr. Mario", "Roy", "Pichu", "Ganondorf"};
+    auto normalize_code = [](std::string code) {
+      if (const size_t at = code.find("\xEF\xBC\x83"); at != std::string::npos) code.replace(at, 3, "#");
+      std::string out;
+      out.reserve(code.size());
+      for (unsigned char ch : code) {
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') continue;
+        out += (char)(ch >= 'a' && ch <= 'z' ? ch - 'a' + 'A' : ch);
+      }
+      return out;
+    };
+    const std::string my_code = normalize_code(slippi::online::local_connect_code());
+    int default_port = -1;
     std::string names[4];
     uint32_t ports = 0;
     for (int i = 0; i < 4; ++i) {
@@ -4817,8 +4829,15 @@ bool set_replay(const char* path) {
       ports |= 1u << i;
       const uint8_t c = s->players[(uint8_t)i].characterId;
       names[i] = "P" + std::to_string(i + 1) + " " + (c < 26 ? kNames[c] : "Fighter");
+      if (default_port < 0 && !my_code.empty()) {
+        const auto& p = s->players[(uint8_t)i];
+        const std::string pcode = normalize_code(lab::name_from_sjis(p.connectCode.data(), p.connectCode.size()));
+        if (pcode == my_code) default_port = i;
+      }
     }
-    replay_control::set_players(ports, names);
+    if (default_port >= 0)
+      host::log("replay: default takeover port P%d (matched Slippi code %s)", default_port + 1, my_code.c_str());
+    replay_control::set_players(ports, names, default_port);
     // The Lab view's HUD names the players as Slippi Lab does: the display name, else the connect code.
     std::string lab_names[4];
     for (int i = 0; i < 4; ++i) {

@@ -10,6 +10,7 @@
 #include "test_env.h"
 #include "menu_label_art.h"
 #include "slippi_online.h"
+#include "slippi_account.h"
 #include "slippi_stage_pool.h"
 #include "gecko_session.h"
 #include "slippi_ranked_policy.h"
@@ -2351,6 +2352,15 @@ WarmupLink warmup_link() {
 }
 uint32_t remote_shield_color(int slot) { return g_netplay ? g_netplay->RemoteShieldColor(slot) : 0u; }
 int local_player_index() { return p2p_session_up() ? host::netplay::local_player_slot() : (int)g_local_player_index; }
+std::string local_connect_code() {
+  if (g_user && g_user->IsLoggedIn()) {
+    const std::string code = g_user->GetUserInfo().connect_code;
+    if (!code.empty()) return code;
+  }
+  if (auto profile = slippi::account::resolve(std::filesystem::path(g_config.user_dir)))
+    return slippi::account::text(profile.data, "connectCode");
+  return {};
+}
 bool online_status_visible() {
   return !is_online_match() && (g_online_menu_visible.load() || in_online_menus());
 }

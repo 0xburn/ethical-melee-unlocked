@@ -111,9 +111,10 @@ void analyze();
 bool analyzing();
 bool analyzed();                 // a full pass was made for this replay
 float analyze_progress();        // 0..1
-// The replay's players, for the menus: bit per port present, and a short name each.
-void set_players(uint32_t ports, const std::string names[4]);
+// The replay's players, for the menus: bit per port present, a short name each, and optional preferred port.
+void set_players(uint32_t ports, const std::string names[4], int default_port = -1);
 uint32_t player_ports();
+int default_port();
 std::string player_name(int port);
 
 }  // namespace replay_control

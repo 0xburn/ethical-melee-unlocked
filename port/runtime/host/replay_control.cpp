@@ -55,6 +55,7 @@ std::atomic<int> g_an_phase{0};
 int32_t g_an_origin = 0;
 double g_an_started = 0.0;
 std::atomic<uint32_t> g_players{0};
+std::atomic<int> g_default_port{-1};
 std::mutex g_names_mutex;
 std::string g_names[4];
 
@@ -583,12 +584,14 @@ int takeover_port() { return g_take_port.load(std::memory_order_relaxed); }
 bool took_over() { return g_took_over.load(); }
 void forget_takeovers() { g_took_over.store(false); }
 int32_t takeover_frame() { return g_take_frame.load(std::memory_order_relaxed); }
-void set_players(uint32_t ports, const std::string names[4]) {
+void set_players(uint32_t ports, const std::string names[4], int default_port) {
   std::lock_guard<std::mutex> lock(g_names_mutex);
   for (int i = 0; i < 4; ++i) g_names[i] = names[i];
+  g_default_port.store(default_port, std::memory_order_relaxed);
   g_players.store(ports);
 }
 uint32_t player_ports() { return g_players.load(); }
+int default_port() { return g_default_port.load(std::memory_order_relaxed); }
 std::string player_name(int port) {
   std::lock_guard<std::mutex> lock(g_names_mutex);
   return port >= 0 && port < 4 ? g_names[port] : std::string();

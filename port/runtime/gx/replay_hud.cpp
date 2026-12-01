@@ -229,7 +229,10 @@ void frame(int style, const practice_menu::Frame& f) {
   const float u = (f.game_y1 - f.game_y0) / 720.0f;
   const double now = f.time;
   const uint32_t ports = replay_control::player_ports();
-  if (g.port < 0 || !(ports >> g.port & 1)) g.port = first_port(ports);
+  if (g.port < 0 || !(ports >> g.port & 1)) {
+    const int preferred = replay_control::default_port();
+    g.port = (preferred >= 0 && preferred < 4 && (ports >> preferred & 1)) ? preferred : first_port(ports);
+  }
   const int live = replay_control::takeover_port();
   {
     // Tests: MELEE_TEST_REPLAY_LENGTH=<0..3> sets how a try ends (practice_menu::ReplaySettings::length).

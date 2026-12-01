@@ -103,6 +103,8 @@ std::vector<int> remote_pings_ms();
 int session_mode();
 // In-game player slot of the local player in an online match (0..3).
 int local_player_index();
+// Signed-in Slippi account connect code (e.g. "DEAD#342"), or empty if none is configured.
+std::string local_connect_code();
 // True while the game is polling the online menus (mode select, the online character select screen,
 // waiting for an opponent) and not running a match.
 bool in_online_menus();

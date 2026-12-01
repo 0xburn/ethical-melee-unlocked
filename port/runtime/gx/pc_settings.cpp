@@ -497,9 +497,22 @@ static void draw_community_code_overlays() {
                                 ImVec2(cx, top + s * 1.3f + 2.0f), IM_COL32(0, 0, 0, 200));
         draw->AddTriangleFilled(ImVec2(cx - s, top), ImVec2(cx + s, top), ImVec2(cx, top + s * 1.3f), colors[slot]);
       } else if (mine) {
+        // Melee-style nametag: dark rounded plate, crisp white text, and a port-colored arrow underneath.
         const char* label = own_text.empty() ? "YOU" : own_text.c_str();
         const float w = practice_menu::text_width(px, label);
-        practice_menu::text(draw, cx - w * 0.5f, y, px, colors[slot], label, 0.0f, true);
+        const float pad_x = px * 0.42f, pad_y = px * 0.12f;
+        const float bx0 = cx - w * 0.5f - pad_x, by0 = y - pad_y;
+        const float bx1 = cx + w * 0.5f + pad_x, by1 = y + px + pad_y;
+        const float radius = px * 0.28f;
+        const float border = std::max(1.5f, px * 0.08f);
+        draw->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx1, by1), IM_COL32(8, 10, 16, 215), radius);
+        draw->AddRect(ImVec2(bx0, by0), ImVec2(bx1, by1), colors[slot], radius, 0, border);
+        const float aw = px * 0.36f, ah = px * 0.36f, atop = by1 + 1.0f;
+        draw->AddTriangleFilled(ImVec2(cx - aw - 1.5f, atop - 1.0f), ImVec2(cx + aw + 1.5f, atop - 1.0f),
+                                ImVec2(cx, atop + ah + 2.0f), IM_COL32(0, 0, 0, 220));
+        draw->AddTriangleFilled(ImVec2(cx - aw, atop), ImVec2(cx + aw, atop),
+                                ImVec2(cx, atop + ah), colors[slot]);
+        practice_menu::text(draw, cx - w * 0.5f, y, px, IM_COL32(255, 255, 255, 255), label, 0.0f, true);
       } else {   // a heart: two circles over a point
         const float r = px * 0.26f, cy = y + px * 0.45f;
         for (int pass = 0; pass < 2; ++pass) {

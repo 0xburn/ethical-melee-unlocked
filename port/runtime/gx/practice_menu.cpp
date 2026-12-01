@@ -12,6 +12,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "user_texture.h"
 #include "practice_menu.h"
+#include "../hle/ranked_day.h"
 
 #include "host.h"
 #include "practice_cpu.h"
@@ -368,7 +369,7 @@ bool cpu_page(Page p) {
 
 enum class Kind { Page, Toggle, Percent, Number, Choice, Odds, Flag, Action, Info };
 enum Action : int {
-  kActNone, kActUnranked, kActRanked, kActCancel, kActWindow, kActDefaults, kActPreset = 100, kActLoad = 200, kActSave = 300, kActGhost = 400,
+  kActNone, kActUnranked, kActRanked, kActParty, kActCancel, kActWindow, kActDefaults, kActPreset = 100, kActLoad = 200, kActSave = 300, kActGhost = 400,
   kActTeams = 500, kActBlocked = 600, kActWarmupBack = 650, kActWarmupAdjust = 651, kActGhostOff = 652,
   // "Stronger Pro AI (Requires additional download)": the question after picking a pro, and the
   // Fight a pro page's own download row.
@@ -619,9 +620,17 @@ std::vector<Row> rows_for(Page p) {
       } else {
         rows.push_back(action_row("Unranked", kActUnranked, "", s.can_start ? "Search now. Keep training; the match starts by itself."
                                                                            : "Search from Training or an event match.", s.can_start));
-        rows.push_back(action_row("Ranked", kActRanked, "", "Search for a Ranked set.", s.can_start));
+        {
+          const auto rd = slippi::ranked_day::now();
+          rows.push_back(action_row("Ranked", kActRanked, slippi::ranked_day::short_label(rd),
+                                    rd.active ? "Search for a Ranked set. Free Ranked Day is active now."
+                                              : "Search for a Ranked set.",
+                                    s.can_start));
+        }
         rows.push_back(page_row("Direct", Page::Code, g_last_direct, "Play someone by their connect code."));
         rows.push_back(action_row("Teams", kActTeams, g_last_teams, "Two against two: all four enter the same connect code."));
+        rows.push_back(action_row("Party", kActParty, "", s.can_start ? "Search for a Party match while you train."
+                                                                      : "Search from Training or an event match.", s.can_start));
         int n = 0;
         for (const std::string& code : slippi::online::config().blocked_codes) n += code.empty() ? 0 : 1;
         char b[24]; std::snprintf(b, sizeof b, n ? "%d codes" : "None", n);
@@ -1035,6 +1044,7 @@ void press(Page p, Row& r, Result& out) {
   if (r.action == kActWarmupAdjust) { adjust_begin(); return; }
   if (r.action == kActRanked) { out.start_ranked = true; return; }
   if (r.action == kActUnranked) { out.start_unranked = true; return; }
+  if (r.action == kActParty) { out.start_party = true; return; }
   if (r.action == kActCancel) { out.cancel_search = true; return; }
   if (r.action == kActWindow) { out.open_window = true; return; }
   if (r.action == kActDefaults) {

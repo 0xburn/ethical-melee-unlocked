@@ -49,7 +49,7 @@ constexpr uint32_t kPlayerSlots = 0x80453080;
 constexpr uint32_t kPlayerStride = 0xE90;
 constexpr uint32_t kMatchStage = 0x8046B6A0 + 0x24C8 + 0x0E;
 
-enum class CommandKind { StartRanked, StartUnranked, StartDirect, StartTeams, Cancel, AcknowledgeFailure, TrainAgainst, Warmup, WarmupPro, WarmupReturn,
+enum class CommandKind { StartRanked, StartUnranked, StartDirect, StartTeams, StartParty, Cancel, AcknowledgeFailure, TrainAgainst, Warmup, WarmupPro, WarmupReturn,
                          TestTraining };
 struct Command { CommandKind kind; std::string text; };
 
@@ -591,6 +591,9 @@ void process_command(Command command) {
       start_search(MatchMode::Teams, code);
       break;
     }
+    case CommandKind::StartParty:
+      start_search(MatchMode::Party, {});
+      break;
     case CommandKind::Cancel: {
       if (kept_active()) { kept_end("the player stopped the search", true); break; }
       Decision d = g_lifecycle.cancel();
@@ -780,7 +783,7 @@ void enter_training_after_session(MatchMode mode, int local_index = -1, int test
     // The CPU is the player just faced, not whatever Training's character select was left on.
     if (g_last_opponent >= 0) set_training_pick(1, g_last_opponent, g_last_opponent_costume);
   }
-  g_offer_mode = mode == MatchMode::Unranked || mode == MatchMode::Direct || mode == MatchMode::Teams ? mode : MatchMode::None;
+  g_offer_mode = mode == MatchMode::Unranked || mode == MatchMode::Direct || mode == MatchMode::Teams || mode == MatchMode::Party ? mode : MatchMode::None;
   g_offer_code.clear();
   if (g_offer_mode == MatchMode::Direct || g_offer_mode == MatchMode::Teams) {
     std::string error;
@@ -1443,20 +1446,18 @@ int keep_ask_look() {
 }
 
 // A search that may be kept: going out (or being retried), nobody found yet, from a select the player
-// locked in on, and not a friend's room or lobby (their select is the place to be). Party is left out.
+// locked in on, and not a friend's room or lobby (their select is the place to be).
 bool kept_searching(const slippi::online::KeptSearch& s) {
-  return (s.state == 1 || s.state == 2) && s.mode >= 0 && s.mode <= 3 && s.locked;
+  return (s.state == 1 || s.state == 2) && s.mode >= 0 && s.mode <= 4 && s.locked;
 }
 
-// On the online select now, can this search be kept (the card, L+R, the question)? Slippi's own Direct
-// and Teams keep 0.9.220's way (the search starts again from Training: wait_practice_go).
+// On the online select now, can this search be kept (the card, L+R, the question)?
 bool kept_possible() {
   if (g_kept.stage != KeepStage::Off || g_lifecycle.phase() != Phase::Idle || g_warmup.active() || g_auto_search != MatchMode::None ||
       slippi::playback::enabled() || !is_online_scene() || current_minor() != 0 || slippi::arena::in_room())
     return false;
   const slippi::online::KeptSearch s = slippi::online::kept_search();
   if (!kept_searching(s)) return false;
-  if (s.mode == 2 || s.mode == 3) return false;
   return true;
 }
 
@@ -1790,6 +1791,11 @@ void submit_start_unranked() {
   g_commands.push_back({CommandKind::StartUnranked, {}});
 }
 
+void submit_start_party() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_commands.push_back({CommandKind::StartParty, {}});
+}
+
 void submit_train_against(int character, int costume) {
   std::lock_guard<std::mutex> lock(g_mutex);
   g_commands.push_back({CommandKind::TrainAgainst, std::to_string(character) + "," + std::to_string(costume)});
@@ -1912,6 +1918,7 @@ void tick() {
         else if (spec == "teams") start_search(MatchMode::Teams, {});
         else if (spec.rfind("teams:", 0) == 0) submit_start_teams(spec.substr(6));
         else if (spec == "ranked") submit_start_ranked();
+        else if (spec == "party") submit_start_party();
         else submit_start_unranked();
       }
     }
@@ -1955,7 +1962,8 @@ void tick() {
                                   (online_mode() == (uint8_t)MatchMode::Direct || online_mode() == (uint8_t)MatchMode::Teams);
       const bool plain = !connected_pair &&
           (online_mode() == (uint8_t)MatchMode::Unranked || online_mode() == (uint8_t)MatchMode::Direct ||
-           online_mode() == (uint8_t)MatchMode::Teams) && !slippi::online::is_online_match();
+           online_mode() == (uint8_t)MatchMode::Teams || online_mode() == (uint8_t)MatchMode::Party) &&
+          !slippi::online::is_online_match();
       keep = !warm && kept_possible();
       if (warm || plain || keep) {
         lr_mode = (MatchMode)online_mode();
@@ -1966,7 +1974,7 @@ void tick() {
       }
     }
     lr_ticks = lr ? lr_ticks + 1 : 0;
-    g_warmup_hold = warm && lr ? std::min(1.0f, (float)lr_ticks / 20.0f) : (g_warmup.active() ? g_warmup_hold : 0.0f);
+    g_warmup_hold = (warm || keep) && lr ? std::min(1.0f, (float)lr_ticks / 20.0f) : (g_warmup.active() ? g_warmup_hold : 0.0f);
     if (warm && lr_ticks == 20) {
       host::log("native practice: L+R on the online character select; warm-up room");
       warmup_enter(lr_port);
@@ -2003,7 +2011,7 @@ void tick() {
         const MatchMode mode = g_auto_search;
         g_auto_search = MatchMode::None;
         host::log("native practice: Training match running; starting the %s search", match_mode_name(mode));
-        start_search(mode, mode == MatchMode::Unranked ? std::string() : g_auto_code);
+        start_search(mode, (mode == MatchMode::Unranked || mode == MatchMode::Party) ? std::string() : g_auto_code);
       }
     } else if (!is_training() && !is_online_scene()) {
       host::log("native practice: left Training before its match; the pending search is dropped");
@@ -2363,6 +2371,7 @@ void apply_pads(host::PadState* pads) {
       host::log("native practice: search again (%s) from the prompt", match_mode_name(mode));
       if (mode == MatchMode::Direct) submit_start_direct(g_offer_code);
       else if (mode == MatchMode::Teams) submit_start_teams(g_offer_code);
+      else if (mode == MatchMode::Party) submit_start_party();
       else submit_start_unranked();
     } else if (fresh & kDown) {
       g_offer_shown = false;
@@ -2400,6 +2409,7 @@ const char* match_mode_name(MatchMode mode) {
     case MatchMode::Unranked: return "Unranked";
     case MatchMode::Direct: return "Direct";
     case MatchMode::Teams: return "Teams";
+    case MatchMode::Party: return "Party";
     case MatchMode::None: return "matchmaking";
   }
   return "matchmaking";

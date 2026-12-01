@@ -51,6 +51,7 @@
 #include "native_practice.h"
 #endif
 #include "practice_cpu.h"
+#include "ranked_day.h"
 #include "practice_ghosts.h"
 #include "window.h"
 #include "audio.h"
@@ -4860,8 +4861,9 @@ static void draw_native_practice(SettingsState& state, RenderOptions& options,
     if (r.stronger_changed) { options.pro_ai_stronger = phillip_ai::stronger_choice(); state.dirty = true; }
     if (r.pro_reaction_changed) { options.pro_ai_extra_delay = phillip_ai::extra_delay(); state.dirty = true; }
     const auto close_menu = [&state]() { state.practice_open = false; state.practice_release_capture = true; };
-    if (practice.can_start && (r.start_ranked || r.start_unranked)) {
+    if (practice.can_start && (r.start_ranked || r.start_unranked || r.start_party)) {
       if (r.start_ranked) slippi::native_practice::submit_start_ranked();
+      else if (r.start_party) slippi::native_practice::submit_start_party();
       else slippi::native_practice::submit_start_unranked();
       close_menu();
     }
@@ -4990,17 +4992,25 @@ static void draw_native_practice(SettingsState& state, RenderOptions& options,
   practice_ui::heading("Search while you practice", "The match starts as soon as one is found.");
 
   ImGui::BeginDisabled(!practice.can_start);
-  const bool start_unranked = settings_widgets::Button("Unranked", ImVec2(126, 32));
+  const bool start_unranked = settings_widgets::Button("Unranked", ImVec2(104, 32));
   ImGui::SameLine();
-  const bool start_ranked = settings_widgets::Button("Ranked", ImVec2(126, 32));
+  const bool start_ranked = settings_widgets::Button("Ranked", ImVec2(104, 32));
+  ImGui::SameLine();
+  const bool start_party = settings_widgets::Button("Party", ImVec2(90, 32));
   ImGui::EndDisabled();
   ImGui::SameLine();
-  if (settings_widgets::Button("Direct", ImVec2(126, 32))) state.practice_focus_code = true;
+  if (settings_widgets::Button("Direct", ImVec2(90, 32))) state.practice_focus_code = true;
+  {
+    const auto rd = slippi::ranked_day::now();
+    ImGui::TextDisabled(rd.active ? "Free Ranked Day active (%s left)" : "Free Ranked Day in %s",
+                        slippi::ranked_day::format_duration(rd.seconds_remaining).c_str());
+  }
   ImGui::Separator();
 
-  if (practice.can_start && (start_ranked || start_unranked)) {
+  if (practice.can_start && (start_ranked || start_unranked || start_party)) {
     state.practice_error[0] = 0;
     if (start_ranked) slippi::native_practice::submit_start_ranked();
+    else if (start_party) slippi::native_practice::submit_start_party();
     else slippi::native_practice::submit_start_unranked();
     state.practice_open = false;
     state.practice_release_capture = true;

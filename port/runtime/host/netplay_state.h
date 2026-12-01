@@ -318,6 +318,7 @@ inline void submit_start_ranked() {}
 inline void submit_start_unranked() {}
 inline void submit_start_direct(const std::string&) {}
 inline void submit_start_teams(const std::string&) {}
+inline void submit_start_party() {}
 inline void submit_cancel() {}
 inline void submit_acknowledge_failure() {}
 inline void tick() {}

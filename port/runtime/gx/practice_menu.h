@@ -79,6 +79,7 @@ struct Result {
   bool start_unranked = false;
   bool start_direct = false;
   bool start_teams = false;       // Teams with direct_code (everyone enters the same code)
+  bool start_party = false;
   bool cancel_search = false;
   bool open_window = false;      // "All settings": the full Practice window
   bool stronger_changed = false; // "Stronger Pro AI" became Always or Never: save it (phillip_ai::stronger_choice)

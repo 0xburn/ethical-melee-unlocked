@@ -16,6 +16,7 @@
 #include "slippi_online.h"
 #include "slippi_net.h"
 #include "native_practice.h"
+#include "ranked_day.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "user_texture.h"
@@ -1692,6 +1693,29 @@ bool test_open_card() {
 slippi::native_practice::Snapshot::Warmup g_warmup_view;
 bool warmup_row_shown() { return gx::RenderOptions::live_warmup_button() && g_warmup_view.offered && g_warmup_view.enabled; }
 
+void draw_ranked_day_card(const Bars& b) {
+  if (ar::css_mode() != 0) return;   // Ranked online character select only
+  const auto rd = slippi::ranked_day::now();
+  const float tw = b.lx1 - b.lx0 - px(16), th = px(44);
+  if (tw < px(60)) return;
+  float x = b.lx0 + px(8);
+  const float pic_w = b.px1 - b.px0, pic_h = b.y1 - b.y0;
+  if (pic_h > 1.0f && pic_w / pic_h > 1.40f) {
+    const float unit = pic_h / 57.3f;
+    const float reach = (b.px0 + b.px1) * .5f + (kLeftEdge - 5.0f) * unit - px(10) - tw;
+    x = std::max(x, reach);
+  }
+  // Sit neatly above the WARM UP card (which starts at 42% height) so they never overlap.
+  const float warmup_y = b.y0 + (b.y1 - b.y0) * .42f;
+  const float y = std::max(b.y0 + px(12), warmup_y - th - px(12));
+  steel(x, y, x + tw, y + th, rd.active ? kGold : IM_COL32(154, 166, 192, 165));
+  const float cx = x + tw * .5f;
+  const Ink title{Face::Bold, 11.5f, rd.active ? kGold : kWhite};
+  text_center(title, cx, line_top(title, y + px(7), 14), "FREE RANKED DAY");
+  const Ink sub{Face::Body, 11.0f, rd.active ? kWhite : IM_COL32(204, 212, 228, 255)};
+  text_center(sub, cx, line_top(sub, y + th - px(7) - px(14), 14), slippi::ranked_day::card_sublabel(rd));
+}
+
 void draw_warmup_card(const Bars& b) {
   const auto& w = g_warmup_view;
   if (!gx::RenderOptions::live_warmup_button() || !w.offered) return;
@@ -2026,7 +2050,10 @@ void frame(const Frame& f) {
   }
   if (!v.active) {
     if (g.button != 2 && (shown[1] > 0.f || g.page != Page::None)) draw_not_in_room(b, v);
-    if (g.page == Page::None) draw_warmup_card(b);
+    if (g.page == Page::None) {
+      draw_ranked_day_card(b);
+      draw_warmup_card(b);
+    }
   } else if (!folded || shown[0] > 0.f || shown[1] > 0.f || overlay) {
     // Over the picture the layout is drawn even with both panels folded away (slid off below): its buttons
     // are what lets the hand push into a panel (hand_level).

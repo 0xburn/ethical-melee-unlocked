@@ -9,7 +9,7 @@
 namespace slippi::native_practice {
 
 // Values match Slippi's OnlinePlayMode on the wire.
-enum class MatchMode : uint8_t { Ranked = 0, Unranked = 1, Direct = 2, Teams = 3, None = 0xFF };
+enum class MatchMode : uint8_t { Ranked = 0, Unranked = 1, Direct = 2, Teams = 3, Party = 4, None = 0xFF };
 
 enum class Phase : uint8_t {
   Idle,

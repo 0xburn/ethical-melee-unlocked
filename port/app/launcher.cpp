@@ -2293,22 +2293,33 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       g_seg_hot = build_seg_at(p);   // only the cursor changes over a segment, so nothing to repaint
       g_dog_hot = PtInRect(&g_dog_rect, p) != 0;
+      if (const int code = replay_code_at(p); code != g_replay_code_hot) {
+        const int was = g_replay_code_hot; g_replay_code_hot = code;
+        if (was >= 0) invalidate(g_replay_code_rect[was]);
+        if (code >= 0) invalidate(g_replay_code_rect[code]);
+      }
       if (!g_tracking) { TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, hwnd, 0}; TrackMouseEvent(&t); g_tracking = true; }
       return 0;
     }
     case WM_MOUSELEAVE:
       g_tracking = false;
       g_seg_hot = -1;
+      if (g_replay_code_hot >= 0) { const int was = g_replay_code_hot; g_replay_code_hot = -1; invalidate(g_replay_code_rect[was]); }
       if (g_nav_hot >= 0) { int was = g_nav_hot; g_nav_hot = -1; invalidate(nav_rect(was)); }
       return 0;
     case WM_SETCURSOR:
-      if (LOWORD(lp) == HTCLIENT && (g_nav_hot >= 0 || g_seg_hot >= 0 || g_dog_hot)) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
+      if (LOWORD(lp) == HTCLIENT && (g_nav_hot >= 0 || g_seg_hot >= 0 || g_dog_hot || g_replay_code_hot >= 0)) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
       break;
     case WM_LBUTTONDOWN: {
       POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       RECT mods_line = LR(CX, play_layout().mods_y, CW, 17);
       RECT version_line = version_text_rect();
       if (g_tab == 0 && PtInRect(&version_line, p)) { show_changelog(); return 0; }
+      if (const int code = replay_code_at(p); code >= 0) {
+        const auto url = slippi_profile_url(g_replay_info[g_replay_view].players[code].code);
+        if (!url.empty()) open_url(url);
+        return 0;
+      }
       if (g_tab == 0 && PtInRect(&mods_line, p)) {
         std::error_code ec; std::filesystem::create_directories(widen(mod_manager::mods_dir()), ec);
         ShellExecuteW(nullptr, L"open", widen(mod_manager::mods_dir()).c_str(), nullptr, nullptr, SW_SHOWNORMAL);

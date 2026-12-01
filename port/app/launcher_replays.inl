@@ -45,10 +45,10 @@ namespace crash_report { bool newer_than_launch(const std::string&); }   // laun
 struct ReplayScan { unsigned gen=0; std::vector<std::filesystem::path> files; std::vector<launcher::replay::Info> info; int selected=-1; };
 struct ReplayLoaded { unsigned gen=0; size_t index=0; launcher::replay::Info info; launcher::trace::Overview trace; };
 
-HFONT replay_font(int px,int weight,const wchar_t* face=L"Segoe UI") {
-  static std::map<std::tuple<int,int,std::wstring>,HFONT> fonts;
-  auto& f=fonts[{px,weight,face}];
-  if(!f) f=CreateFontW(-S(px),0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,face);
+HFONT replay_font(int px,int weight,const wchar_t* face=L"Segoe UI",bool underline=false) {
+  static std::map<std::tuple<int,int,std::wstring,bool>,HFONT> fonts;
+  auto& f=fonts[{px,weight,face,underline}];
+  if(!f) f=CreateFontW(-S(px),0,0,0,weight,FALSE,underline,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,face);
   return f;
 }
 HFONT replay_symbols(int px) { return replay_font(px,FW_NORMAL,L"Segoe UI Symbol"); }
@@ -94,6 +94,33 @@ std::wstring replay_duration(const launcher::replay::Info& r) {
   const int s=(r.last_frame+123)/60; wchar_t b[24]; swprintf_s(b,L"%dm %02ds",s/60,s%60); return b;
 }
 std::wstring player_tag(const launcher::replay::Player& p) { return widen(p.code.empty()?p.name:p.code); }
+// A connect code's Slippi profile page ("DEAD#342" -> https://slippi.gg/user/dead-342), or "" when it
+// is not a connect code. The code comes from the replay file, so only ASCII letters/digits, '#', digits
+// make a link. Replay metadata keeps Slippi's full-width '#' (U+FF03); that counts as '#'.
+std::wstring slippi_profile_url(std::string code) {
+  if(const size_t at=code.find("\xEF\xBC\x83");at!=std::string::npos) code.replace(at,3,"#");
+  const size_t hash=code.find('#');
+  if(hash==std::string::npos||hash==0||hash+1==code.size()) return L"";
+  std::wstring url=L"https://slippi.gg/user/";
+  for(size_t i=0;i<code.size();++i) {
+    const char c=code[i];
+    const bool digit=c>='0'&&c<='9', letter=(c>='A'&&c<='Z')||(c>='a'&&c<='z');
+    if(i==hash) url+=L'-';
+    else if(digit||(letter&&i<hash)) url+=wchar_t(letter&&c<='Z'?c-'A'+'a':c);
+    else return L"";
+  }
+  return url;
+}
+void open_url(const std::wstring& url) { ShellExecuteW(g_main,L"open",url.c_str(),nullptr,nullptr,SW_SHOWNORMAL); }
+// The header's connect codes that link to a profile (empty when not a link), and the one under the mouse.
+RECT g_replay_code_rect[4]{};
+int g_replay_code_hot=-1;
+int replay_code_at(POINT p) {
+  if(g_tab!=3||g_replay_view<0||g_replay_view>=(int)g_replay_info.size()) return -1;
+  const int players=(int)std::min<size_t>(g_replay_info[g_replay_view].players.size(),4);
+  for(int i=0;i<players;++i) if(PtInRect(&g_replay_code_rect[i],p)) return i;
+  return -1;
+}
 
 void replay_status(const std::string& message) { g_replay_status=message; g_replay_status_count=false; InvalidateRect(g_main,nullptr,FALSE); }
 
@@ -1325,6 +1352,7 @@ void create_replay_controls() {
 
 // ---------------------------------------------------------------------------- page chrome
 void paint_replays(HDC dc) {
+  for(auto& r:g_replay_code_rect) r=RECT{};
   if(g_replay_view>=0&&g_replay_view<(int)g_replay_info.size()) {
     const auto& r=g_replay_info[g_replay_view];
     int x=S(262); const int cy=S(42);
@@ -1339,7 +1367,10 @@ void paint_replays(HDC dc) {
       round_rect(dc,tag,7,port_color(p.port),port_color(p.port),NO_FILL);
       draw_text(dc,L"P"+std::to_wstring(p.port),tag,replay_font(10,FW_BOLD),C_TEXT,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
       if(r.winner==(int)i) draw_text(dc,L"\x265B",RECT{tag.right+S(2),tag.top-S(2),tag.right+S(20),tag.bottom},replay_symbols(13),C_GOLD,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
-      draw_text(dc,widen(p.code),RECT{x,cy+S(2),x+nw+S(40),cy+S(18)},replay_font(11,FW_NORMAL),C_DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
+      const auto code=widen(p.code); const RECT code_box{x,cy+S(2),x+nw+S(40),cy+S(18)};
+      const bool link=!slippi_profile_url(p.code).empty();
+      if(link) g_replay_code_rect[i]=RECT{x,code_box.top,x+std::min(text_width(dc,code,replay_font(11,FW_NORMAL)),nw+S(40)),code_box.bottom};
+      draw_text(dc,code,code_box,replay_font(11,FW_NORMAL,L"Segoe UI",link&&g_replay_code_hot==(int)i),C_DIM,DT_LEFT|DT_VCENTER|DT_SINGLELINE);
       x+=nw+S(46);
     }
     std::wstring line=widen(launcher::replay::display_date(r));

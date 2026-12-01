@@ -5179,6 +5179,33 @@ static void draw_arena_panel(RenderOptions& options, const host::PadState* pads,
                        !slippi::arena::css_ranked_or_unranked() && !select_left) ||
                       slippi::arena::test_fixture_active();
   arena_panel::frame(f);
+  // Free Ranked Day countdown badge on the Slippi Ranked character select (works in both 4:3 and widescreen).
+  if (slippi::online::in_online_menus() && !select_left && slippi::arena::css_mode() == 0 && gh > 120.0f) {
+    const auto rd = slippi::ranked_day::now();
+    const float sel_w = gh * (4.0f / 3.0f);
+    const float sel_x0 = (f.game_x0 + f.game_x1 - sel_w) * 0.5f;
+    const float scale = std::clamp(gh / 720.0f, 0.75f, 2.0f);
+    ImFont* font = ImGui::GetFont();
+    const float title_sz = 14.0f * scale;
+    const float sub_sz = 15.0f * scale;
+    const char* title = "Free Ranked Day";
+    const std::string sub = slippi::ranked_day::card_sublabel(rd);
+    const ImVec2 tsz = font->CalcTextSizeA(title_sz, FLT_MAX, 0.0f, title);
+    const ImVec2 ssz = font->CalcTextSizeA(sub_sz, FLT_MAX, 0.0f, sub.c_str());
+    const float pad_x = 12.0f * scale, pad_y = 8.0f * scale, gap = 3.0f * scale;
+    const float bw = std::max(tsz.x, ssz.x) + pad_x * 2.0f;
+    const float bh = tsz.y + gap + ssz.y + pad_y * 2.0f;
+    const float bx = sel_x0 + sel_w * 0.295f;
+    const float by = f.game_y0 + gh * 0.775f;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), IM_COL32(10, 14, 24, 195), 6.0f * scale);
+    dl->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh),
+                rd.active ? IM_COL32(255, 214, 92, 230) : IM_COL32(140, 158, 194, 150), 6.0f * scale, 0, 1.5f * scale);
+    dl->AddText(font, title_sz, ImVec2(bx + pad_x, by + pad_y),
+                rd.active ? IM_COL32(255, 214, 92, 255) : IM_COL32(178, 192, 218, 255), title);
+    dl->AddText(font, sub_sz, ImVec2(bx + pad_x, by + pad_y + tsz.y + gap),
+                IM_COL32(245, 248, 255, 255), sub.c_str());
+  }
 }
 
 // Chat (hle/chat.h, gx/chat_overlay.h): where the picture is and what is on screen.

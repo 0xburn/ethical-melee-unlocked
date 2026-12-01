@@ -7,9 +7,11 @@ bool Room::enter(Kind kind, uint64_t now_ms) {
   if (stage_ != Stage::Off) return false;
   const uint32_t countdown = countdown_ms_;
   const bool back_when_ready = back_when_ready_;
+  const bool local_locked = local_locked_;
   *this = Room{};
   countdown_ms_ = countdown;
   back_when_ready_ = back_when_ready;
+  local_locked_ = local_locked;
   kind_ = kind;
   stage_ = Stage::Going;
   stage_since_ = entered_ms_ = now_ms;
@@ -76,6 +78,14 @@ Action Room::tick(const Observe& o) {
       if (o.in_training) {
         stage_ = Stage::Away;
         stage_since_ = o.now_ms;
+        // Local player entered already locked in: if everyone else finished locking in while the
+        // game was transitioning into Training, pull back immediately so the match starts now.
+        if (kind_ == Kind::Pair && local_locked_ && all_ready_) {
+          stage_ = Stage::Returning;
+          deadline_ = 0;
+          show(Banner::PeerReady, o.now_ms);
+          return Action::Ready;
+        }
         // (Locked in already on the way here: that was before the player was in Training, no news.)
         // A turn already called (the room moved on while the game was on its way): count from now.
         if (kind_ == Kind::Arena && o.turn) {
@@ -110,9 +120,10 @@ Action Room::tick(const Observe& o) {
         ready_wait_ = false;
         return Action::GoBack;
       }
-      if (became_ready && back_when_ready_) {
-        // In Training at once; anywhere else (a match of another mode may be on) after the countdown.
-        if (o.in_training || !countdown_ms_) {
+      if (became_ready && (back_when_ready_ || local_locked_)) {
+        // In Training at once; anywhere else (a match of another mode may be on) after the countdown
+        // — unless the local player is already locked in, in which case the match starts now.
+        if (o.in_training || !countdown_ms_ || local_locked_) {
           stage_ = Stage::Returning;
           stage_since_ = o.now_ms;
           deadline_ = 0;

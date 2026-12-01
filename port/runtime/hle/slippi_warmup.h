@@ -69,6 +69,11 @@ class Room {
   // A pair: when every opponent locks in while the player is in Training, the room answers Ready (on
   // by default). Opponents already locked in when the player left do not count: that was a choice.
   void set_back_when_ready(bool on) { back_when_ready_ = on; }
+  // A pair: the local player was already locked in before entering Training, so as soon as every
+  // opponent locks in the match starts immediately (no countdown, even if it happened while Going
+  // or while the player is outside Training).
+  void set_local_locked(bool on) { local_locked_ = on; }
+  bool local_locked() const { return local_locked_; }
   Action tick(const Observe& o);
   void reset() { *this = Room{}; }
 
@@ -105,6 +110,7 @@ class Room {
   bool turn_ = false;
   uint32_t countdown_ms_ = 3000;
   bool back_when_ready_ = true;
+  bool local_locked_ = false;
   bool all_ready_ = false;   // every opponent locked in, as of the last frame
   uint64_t deadline_ = 0;   // the turn countdown's end, 0 none
   bool ready_wait_ = false; // a pair: the countdown runs because everyone else is ready

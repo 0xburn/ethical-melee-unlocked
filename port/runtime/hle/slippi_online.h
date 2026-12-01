@@ -128,6 +128,7 @@ struct WarmupPeer {
 struct WarmupLink {
   bool parked = false;
   bool link_up = false;    // connected, with every opponent still there
+  bool local_locked = false;  // local player already locked in on the character select
   int mode = -1;           // Matchmaking::OnlinePlayMode
   int peers = 0;
   WarmupPeer peer[5];   // every other player of a Triples match (slippi_net.h REMOTE_PLAYER_MAX); the warm-up strip shows 3

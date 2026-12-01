@@ -418,6 +418,35 @@ TEST(arena_ignores_peers) {
   CHECK(r.banner() == Banner::None);
 }
 
+TEST(local_locked_ready_while_going) {
+  // Local player entered already locked in; opponent locks in while Training is still loading:
+  // turns straight around on arrival so the match starts immediately.
+  Room r;
+  r.set_local_locked(true);
+  CHECK(r.enter(Kind::Pair, 0));
+  CHECK(r.tick(select_frame(16, PeerState::Picking)) == Action::None);
+  CHECK(r.tick(between_frame(100, PeerState::Ready)) == Action::None);
+  CHECK(r.tick(training_frame(300, PeerState::Ready)) == Action::Ready);
+  CHECK(r.stage() == Stage::Returning);
+  CHECK(r.banner() == Banner::PeerReady);
+  CHECK(r.tick(select_frame(700, PeerState::Ready)) == Action::Arrived);
+}
+
+TEST(local_locked_ready_elsewhere_immediate) {
+  // Local player entered already locked in and wandered out of Training: even with back_when_ready
+  // off and a 3s countdown configured, locking in pulls back immediately with zero countdown.
+  Room r;
+  r.set_back_when_ready(false);
+  r.set_countdown_ms(3000);
+  r.set_local_locked(true);
+  into_training(r, 0);
+  CHECK(r.tick(between_frame(5000, PeerState::Picking)) == Action::None);
+  CHECK(r.tick(between_frame(6000, PeerState::Ready)) == Action::Ready);
+  CHECK(r.stage() == Stage::Returning);
+  CHECK(r.countdown_left_ms(6000) == -1);
+  CHECK(r.tick(select_frame(6400, PeerState::Ready)) == Action::Arrived);
+}
+
 TEST(names) {
   CHECK(stage_name(Stage::Away)[0] == 'a');
   CHECK(peer_state_name(PeerState::WarmingUp)[0] == 'w');

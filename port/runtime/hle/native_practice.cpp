@@ -974,7 +974,9 @@ bool warmup_enter(int port) {
   }
   if (!arena && !slippi::online::warmup_park()) return false;
   if (arena) slippi::arena::set_warming(true);
-  g_warmup.set_countdown_ms(gx::RenderOptions::live_warmup_turn_instant() ? 0 : 3000);
+  const bool local_locked = !arena && slippi::online::warmup_link().local_locked;
+  g_warmup.set_countdown_ms(local_locked || gx::RenderOptions::live_warmup_turn_instant() ? 0 : 3000);
+  g_warmup.set_local_locked(local_locked);
   g_warmup.enter(arena ? warmup::Kind::Arena : warmup::Kind::Pair, steady_ms());
   g_warmup_mode = online_mode();
   g_warmup_css = pick;
@@ -1305,8 +1307,10 @@ void warmup_tick() {
       break;
     case warmup::Action::Ready:
       host::audio_ui_sound(2);
-      g_warmup_autostart = true;
-      g_warmup_autostart_ticks = 0;
+      if (!g_warmup.local_locked()) {
+        g_warmup_autostart = true;
+        g_warmup_autostart_ticks = 0;
+      }
       host::log("native practice: warm-up: everyone else locked in (retrace %u)", host::retrace_count());
       warmup_go_back("everyone else locked in: back to start the match");
       break;

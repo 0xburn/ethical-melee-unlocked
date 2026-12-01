@@ -2272,9 +2272,16 @@ bool warmup_possible(std::string* why) {
     return no("Direct and Teams only");
   if (!warmup_link_complete()) return no("Not connected");
   if (!in_online_menus()) return no("From the character select");
-  // A lock-in is final on the wire (Slippi's selections only ever add one), so a player who has
-  // locked in stays: the opponent would otherwise start a match against a player in Training.
-  if (g_local_selections.is_character_selected) return no("Locked in");
+  // If already locked in, only allow warm-up while at least one remote peer has not locked in yet.
+  // Once everyone else is locked in too, the match is starting immediately.
+  if (g_local_selections.is_character_selected) {
+    const int n = std::min<int>(bounded_remote_port_count(), REMOTE_PLAYER_MAX);
+    const MatchInfo mi = g_netplay->GetMatchInfo();
+    bool all_remote_ready = n > 0;
+    for (int i = 0; i < n; ++i)
+      if (!mi.remote[i].is_character_selected) { all_remote_ready = false; break; }
+    if (all_remote_ready) return no("Match starting");
+  }
   return true;
 }
 
@@ -2317,6 +2324,7 @@ void warmup_note_pick(int character, int costume) {
 WarmupLink warmup_link() {
   WarmupLink out;
   out.parked = g_warmup_parked;
+  out.local_locked = g_local_selections.is_character_selected;
   if (!g_netplay || !g_matchmaking) return out;
   out.mode = (int)g_last_search.mode;
   out.link_up = warmup_link_complete();

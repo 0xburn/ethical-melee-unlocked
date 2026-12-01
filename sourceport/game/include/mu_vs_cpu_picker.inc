@@ -171,6 +171,15 @@ static void mu_vs_cpu_choose(void)
         mnCharSel_803F0DFC.doors[port].costume = 0;
         mnCharSel_8025FDEC((u8) port);
         mnCharSel_803F0DFC.doors[port].selected_since_load = 1;
+    } else if (mnCharSel_803F0DFC.doors[port].p_kind == 1) {
+        mnCharSel_804D6CB0->vs.start.players[port].nametag = 0x78;
+        if (mnCharSel_803F0E8C[port].data != NULL) mnCharSel_803F0E8C[port].data->use_tag = 0;
+        if (mnCharSel_803F0DFC.doors[port].selected_since_load == 0 ||
+            mnCharSel_804D6CB0->vs.start.players[port].ckind == 0x21)
+        {
+            mnCharSel_8025FB50((u8) port, 1);
+            mnCharSel_803F0DFC.doors[port].selected_since_load = 1;
+        }
     }
     mnCharSel_8025DB34((u8) port);
     OSReport("vs cpu: P%d selected %s\n", port + 1, mu_vs_cpu_names[choice]);

@@ -27,6 +27,15 @@ Open **PC Settings** in-game with **F1** (or **Start + D-pad Down + Z**):
   - **Early inputs:** **On** (fewer online rollbacks; 100% compatible with stock Slippi Dolphin).
   - **Offline input delay:** **Off** for minimum offline latency (or **2 frames** if you want offline practice to match online timing).
 
+## Troubleshooting (Windows)
+
+- **Visuals look choppy / low-FPS ("PowerPoint") while inputs still feel 60 Hz:**
+  - Open **PC Settings** (`F1`) → **Video** and switch **Graphics backend** from **Direct3D 12** to **Vulkan** or **Direct3D 11**, then save and restart.
+  - Turn off **NVIDIA ShadowPlay / Instant Replay** (and overlays like Discord Overlay or Medal), which can stall DXGI presentation on some NVIDIA/Windows setups.
+  - Avoid **VSync On + 60 FPS cap** on high-refresh G-Sync/FreeSync monitors; use **VSync Off** with **Frame rate: Monitor** or **Uncapped**.
+- **Windows Defender / antivirus deletes `MeleeUnlockedLauncher.exe`:**
+  - Unsigned launchers with auto-updaters can trigger false positives. Extract into a dedicated folder (e.g., `C:\MeleeUnlocked`) and add that folder as an exclusion in **Windows Security → Virus & threat protection → Manage settings → Exclusions**.
+
 ## Play
 
 [Download Ethical Melee Unlocked for Windows, Mac, or Linux.](https://github.com/0xburn/ethical-melee-unlocked/releases/latest) You need your own Melee NTSC 1.02 ISO.

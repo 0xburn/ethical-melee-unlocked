@@ -8011,6 +8011,9 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       options.api = api_index == 1 ? RenderApi::D3D11 : api_index == 2 ? RenderApi::Vulkan : RenderApi::D3D12; changed = true;
       if (api_index == 2) vulkan_forget_failed_starts();
     }
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("If visuals look choppy or low-FPS while inputs still feel 60 Hz, try switching to\n"
+                        "Vulkan or Direct3D 11, disabling NVIDIA ShadowPlay / overlays, or turning VSync Off.");
     settings_hint("Takes effect at the next launch: save settings, then restart.");
     }
     const bool d3d11 = options.api == RenderApi::D3D11 || options.api == RenderApi::Vulkan;   // no DLSS or XeSS on either

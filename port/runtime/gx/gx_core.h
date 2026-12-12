@@ -1,6 +1,7 @@
 // GX command processor: decodes the FIFO stream into register state and captured frames.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <unordered_map>
 #include <algorithm>
 #include <atomic>
 #include <functional>
@@ -748,7 +749,24 @@ int8_t& lightweight_skip_slot(const Frame& f, size_t index, int level);
 // and skipped. Once drawn in a match a piece stays drawn; a skipped one waits kLightweightStickyFrames frames. `fresh`:
 // this game frame's own answer (-1 for a copy of a draw: read only). Forgotten outside a match. Renderer thread only.
 inline constexpr int kLightweightStickyFrames = 3;
-bool lightweight_sticky(uint64_t identity, int level, bool in_match, int fresh);
+inline bool lightweight_sticky(uint64_t identity, int level, bool in_match, int fresh) {
+  // fresh: 0 or 1, this game frame's answer (counted); -1 / -2: a copy's answer no / yes (read only, its own if unknown).
+  struct Piece { bool skip; int against; };
+  static std::unordered_map<uint64_t, Piece> pieces;
+  static int at_level = -1;
+  const bool now = fresh == 1 || fresh == -2;
+  if (!in_match || level != at_level) { pieces.clear(); at_level = level; }
+  if (!identity || !in_match) return now;
+  auto it = pieces.find(identity);
+  if (fresh < 0) return it == pieces.end() ? now : it->second.skip;
+  if (it == pieces.end()) { if (pieces.size() > 20000) pieces.clear(); pieces.emplace(identity, Piece{now, 0}); return now; }
+  Piece& p = it->second;
+  // A piece drawn once this match stays drawn (a platform or floor never blinks out as the camera moves); a skipped
+  // one is drawn after kLightweightStickyFrames frames in a row of being part of the play area.
+  if (!p.skip || now) p.against = 0;
+  else if (++p.against >= kLightweightStickyFrames) { p.skip = false; p.against = 0; }
+  return p.skip;
+}
 // One call per draw in every backend: skip it or not, and count it for the settings hint.
 inline bool skip_for_lightweight(const LightweightFilter& e, const Frame& f, const DrawCall& d) {
   if (e.level <= 0 && !e.backdrop_off) return false;

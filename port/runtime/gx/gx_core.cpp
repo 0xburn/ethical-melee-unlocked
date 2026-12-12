@@ -1387,6 +1387,30 @@ void lightweight_debug(const Frame& f, const LightweightFilter& e) {
   host::log("lightweight: draws %zu, world %u (skinned %u, owned %u), other cameras %u, fighters %s at z %.1f, stage z %.1f..%.1f",
             f.draws.size(), world, skinned, owned, other_camera, e.have_fighters ? "found" : "none", e.fighter_far, zmin, zmax);
 }
+bool lightweight_sticky(uint64_t identity, int level, bool in_match, int fresh) {
+  // fresh: 0 or 1, this game frame's answer (counted); -1 / -2: a copy's answer no / yes (read only, its own if unknown).
+  struct Piece { bool skip; int against; bool raw; };
+  static uint64_t raw_flips = 0, shown_flips = 0, decided = 0;
+  static std::unordered_map<uint64_t, Piece> pieces;
+  static int at_level = -1;
+  const bool now = fresh == 1 || fresh == -2;
+  if (!in_match || level != at_level) { pieces.clear(); at_level = level; }
+  if (!identity || !in_match) return now;
+  auto it = pieces.find(identity);
+  if (fresh < 0) return it == pieces.end() ? now : it->second.skip;
+  if (it == pieces.end()) { if (pieces.size() > 20000) pieces.clear(); pieces.emplace(identity, Piece{now, 0, now}); return now; }
+  Piece& p = it->second;
+  if (now != p.raw) ++raw_flips;
+  p.raw = now;
+  // A piece drawn once this match stays drawn (a platform or floor never blinks out as the camera moves); a skipped
+  // one is drawn after kLightweightStickyFrames frames in a row of being part of the play area.
+  if (!p.skip || now) p.against = 0;
+  else if (++p.against >= kLightweightStickyFrames) { p.skip = false; p.against = 0; ++shown_flips; }
+  if ((++decided % 200000) == 0)
+    host::log("lightweight: stage pieces held steady: %llu flips of the per-frame answer, %llu reached the screen",
+              (unsigned long long)raw_flips, (unsigned long long)shown_flips);
+  return p.skip;
+}
 int8_t& lightweight_skip_slot(const Frame& f, size_t index, int level) {
   static const Frame* frame = nullptr;
   static uint64_t sequence = ~0ull;

@@ -743,6 +743,12 @@ inline bool lightweight_background(const LightweightFilter& e, const Frame& f, c
 // uncapped display presents each game frame many times, and the test reads every vertex of a stage piece, so
 // it is decided once (the first present) and reused. -1: not decided yet. Renderer thread only.
 int8_t& lightweight_skip_slot(const Frame& f, size_t index, int level);
+// The same stage piece (DrawCall::identity) keeps its answer across game frames (owner 12-12, Silhouettes: "flashes, stage
+// glitches popping in and out"): the test reads the camera's view, so as the camera moved a piece flipped between drawn
+// and skipped. Once drawn in a match a piece stays drawn; a skipped one waits kLightweightStickyFrames frames. `fresh`:
+// this game frame's own answer (-1 for a copy of a draw: read only). Forgotten outside a match. Renderer thread only.
+inline constexpr int kLightweightStickyFrames = 3;
+bool lightweight_sticky(uint64_t identity, int level, bool in_match, int fresh);
 // One call per draw in every backend: skip it or not, and count it for the settings hint.
 inline bool skip_for_lightweight(const LightweightFilter& e, const Frame& f, const DrawCall& d) {
   if (e.level <= 0 && !e.backdrop_off) return false;
@@ -756,10 +762,12 @@ inline bool skip_for_lightweight(const LightweightFilter& e, const Frame& f, con
   bool skip;
   if (index < f.draws.size()) {
     int8_t& slot = lightweight_skip_slot(f, index, e.level + (e.backdrop_off ? 16 : 0));
-    if (slot < 0) slot = lightweight_background(e, f, d) ? 1 : 0;
+    if (slot < 0) slot = lightweight_sticky(d.identity, e.level + (e.backdrop_off ? 16 : 0), e.in_match,
+                                            lightweight_background(e, f, d) ? 1 : 0) ? 1 : 0;
     skip = slot != 0;
   } else {
-    skip = lightweight_background(e, f, d);   // a copy of a draw, not the frame's own
+    const bool now = lightweight_background(e, f, d);   // a copy of a draw, not the frame's own
+    skip = d.identity ? lightweight_sticky(d.identity, e.level + (e.backdrop_off ? 16 : 0), e.in_match, -1 - (now ? 1 : 0)) : now;
   }
   lightweight_count(skip);
   return skip;

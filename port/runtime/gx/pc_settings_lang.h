@@ -8,7 +8,8 @@
 //
 // What goes through it: page names, section headers, each setting row's label and its choices (pc_settings_visuals.inl
 // draws them; ImGui ids and the search keep the English, so a row is the same row in every language, and a search
-// finds it by either wording).
+// finds it by either wording), and every other fixed text in the settings: buttons, tooltips, hints, popups and
+// status lines. Format strings keep their placeholders, in the same order, in every language.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -120,6 +122,7 @@ struct State {
   std::string code = "en";
   Table table;
   std::unordered_map<std::string, std::string> composed;   // "label##suffix" and "shown###label" forms, kept alive
+  std::unordered_set<const char*> shown;   // every translation handed out: asking for one again returns it as it is
   bool loaded = false;
 };
 inline State& state() { static State s; return s; }
@@ -139,6 +142,7 @@ inline void init(const std::string& folder = "") {
   if (!read_file(base + code + ".txt", table)) return;
   s.code = code;
   s.table = std::move(table);
+  for (const auto& entry : s.table) s.shown.insert(entry.second.c_str());
 }
 
 inline const std::string& code() { return state().code; }
@@ -150,6 +154,9 @@ inline const char* text(const char* english) {
   if (!english || !*english) return english;
   State& s = state();
   if (s.table.empty()) return english;
+  // Already shown text (a helper that translates its own argument, called with a translation): kept, so a translation
+  // that happens to be another row's English is never translated twice.
+  if (s.shown.count(english)) return english;
   const char* hash = std::strstr(english, "##");
   if (!hash) {
     const auto it = s.table.find(english);
@@ -160,13 +167,14 @@ inline const char* text(const char* english) {
   if (it == s.table.end()) return english;
   std::lock_guard<std::mutex> lock(s.mutex);
   auto& kept = s.composed[english];
-  if (kept.empty()) kept = it->second + hash;
+  if (kept.empty()) { kept = it->second + hash; s.shown.insert(kept.c_str()); }
   return kept.c_str();
 }
 
 // For an ImGui widget that draws its own label: the translation shown, the English kept as the id
 // ("Spanish###English"), so the widget's state does not depend on the language.
 inline const char* widget_label(const char* english) {
+  if (!english || std::strstr(english, "###")) return english;   // already "Shown###id": its id stays as it is
   const char* shown = text(english);
   if (shown == english) return english;
   State& s = state();
@@ -176,6 +184,7 @@ inline const char* widget_label(const char* english) {
   if (kept.empty()) {
     const char* hash = std::strstr(shown, "##");
     kept = std::string(shown, hash ? hash : shown + std::strlen(shown)) + "###" + english;
+    s.shown.insert(kept.c_str());
   }
   return kept.c_str();
 }

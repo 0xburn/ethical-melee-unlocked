@@ -462,6 +462,9 @@ struct RenderOptions {
   std::string frame_times; // optional buffered CSV of CPU presentation timing
   SubFrameMode subframe = SubFrameMode::Authored;   // Predict ahead
   static std::atomic<bool>& live_clean_replays() { static std::atomic<bool> value{false}; return value; }
+  // A replay rendered to a file (--output-directory: slp2mp4 and Replays page > Export video): clean whatever the
+  // player's Clean replays switch says, so the viewer's buttons and our overlays are not in the video.
+  static std::atomic<bool>& force_clean_replays() { static std::atomic<bool> value{false}; return value; }
   int efb_scale = 0;          // internal resolution multiplier; 0 = auto (integer scale covering the window, like Dolphin "Auto (Window Size)")
   int window_w = 1280, window_h = 960;  // initial client size
   // The player picked a fixed window size ("window WxH" in the ini, or --window): the panel keeps

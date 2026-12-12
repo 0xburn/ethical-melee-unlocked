@@ -157,6 +157,7 @@ if(MELEE_NO_SLIPPI)
   target_link_libraries(runtime_ns PUBLIC port_disc_rvz native_animation port_enet port_libusb bcrypt comdlg32 d3d12 d3d11 dxgi d3dcompiler xinput9_1_0 winmm user32 gdi32 setupapi winusb hid mfplat mfreadwrite mfuuid ole32 shell32 advapi32 wintrust crypt32)
 
   add_executable(melee_source WIN32 app/main.cpp app/settings_window.cpp app/source_host.cpp app/source_guest_boundary.cpp
+    app/video_export.cpp app/video_export_mf.cpp   # --mux-video: Replays page > Export video
     app/source_p2p.cpp   # the --p2p-* command line: one mu_net session on the game's command channel
     app/melee_unlocked.rc app/utf8.manifest)
   target_include_directories(melee_source PRIVATE runtime/abi app)
@@ -865,6 +866,11 @@ target_include_directories(port_box_melee_test PRIVATE runtime/host runtime/ppc)
 target_compile_features(port_box_melee_test PRIVATE cxx_std_17)
 target_compile_definitions(port_box_melee_test PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 add_test(NAME port_box_melee COMMAND port_box_melee_test)
+add_executable(port_video_export_test tests/video_export_test.cpp app/video_export.cpp)
+target_include_directories(port_video_export_test PRIVATE app third_party)
+target_compile_features(port_video_export_test PRIVATE cxx_std_17)
+target_compile_definitions(port_video_export_test PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+add_test(NAME port_video_export COMMAND port_video_export_test)
 add_executable(port_controller_relay_test tests/controller_relay_test.cpp)
 target_include_directories(port_controller_relay_test PRIVATE runtime/host runtime/ppc)
 target_compile_features(port_controller_relay_test PRIVATE cxx_std_17)
@@ -1143,6 +1149,9 @@ add_custom_command(OUTPUT "${NATIVE_RECORDING_CODES}"
           "${CMAKE_CURRENT_SOURCE_DIR}/slippi_sys/GameSettings/GALE01r2.ini"
   VERBATIM)
 add_executable(melee_source WIN32 app/main.cpp app/settings_window.cpp app/source_host.cpp app/source_guest_boundary.cpp app/melee_unlocked.rc app/utf8.manifest)
+# --mux-video: Replays page > Export video joins the rendered replay into an MP4 (Media Foundation).
+target_sources(melee_source PRIVATE app/video_export.cpp app/video_export_mf.cpp)
+target_link_libraries(melee_source PRIVATE mfplat mfreadwrite mfuuid)
 target_sources(melee_source PRIVATE "${NATIVE_RECORDING_CODES}")
 target_include_directories(melee_source PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(melee_source PRIVATE runtime/abi app)

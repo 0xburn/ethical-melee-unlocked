@@ -1454,7 +1454,8 @@ uint32_t arcade_display() {
 }
 
 bool clean_replay_active() {
-  return RenderOptions::live_clean_replays().load(std::memory_order_relaxed) && replay_control::active();
+  return (RenderOptions::live_clean_replays().load(std::memory_order_relaxed) ||
+          RenderOptions::force_clean_replays().load(std::memory_order_relaxed)) && replay_control::active();
 }
 
 void set_native_hud_player(int slot, bool present, int damage, int stocks, float tag_x, float tag_y,

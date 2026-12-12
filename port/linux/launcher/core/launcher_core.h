@@ -217,6 +217,11 @@ void toggle_queue(const std::string& path);
 void play_queue();
 bool live_watching();
 void live_toggle();
+// Export video: the replay plays once into a work folder, then is saved as an MP4 (H.264 + AAC) in video_folder()
+// (~/Videos/Melee Unlocked, else Videos beside the replays). Progress and the outcome go to the status line.
+void export_video(const std::string& path);
+bool exporting_video();
+std::string video_folder();
 }  // namespace replays
 
 namespace crash {

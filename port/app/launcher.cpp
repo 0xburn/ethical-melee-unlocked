@@ -629,6 +629,7 @@ bool verify_iso(const std::string& path, std::string* why) {
   return true;
 }
 
+const UINT WM_APP_VIDEO_EXPORT = WM_APP + 81;   // Replays page > Export video: progress 0..100, then 101 saved / 102 failed (lParam: heap std::string*)
 // Use the game's account discovery and credential checks so this line reflects a usable login.
 #ifndef MELEE_NO_SLIPPI
 // The account's current name and code from Slippi's server, once per launch and account (GitHub #139:
@@ -3903,6 +3904,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (g_yg_play_after) { g_yg_play_after = false; start_game(); }
       return 0;
     }
+    case WM_APP_VIDEO_EXPORT:
+      video_export_message(wp, lp);
+      return 0;
 #ifndef MELEE_NO_SLIPPI
     case WM_APP_SLIPPI_PROFILE: {   // the server's name and code arrived (slippi_profile_refresh)
       const std::string before = g_slippi_line;

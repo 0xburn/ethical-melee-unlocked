@@ -2717,6 +2717,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       if (!matched) {
       // XInput pads' stick invert switches: "xinv<idx> <bits>" (owner 12-11). On its own, before the long else-if
       // chain below (one more link there passed MSVC's nesting limit, C1061).
+      if (key == "skip_wii_matches") options.skip_wii_matches = value == "1";   // on its own too (C1061)
       if (key.size() == 5 && key.rfind("xinv", 0) == 0 && key[4] >= '0' && key[4] <= '3')
         host::g_xinput_stick_invert[key[4] - '0'] = (uint8_t)(std::stoi(value) & 15);
       if (key.size() == 6 && key.rfind("gcinv", 0) == 0 && key[5] >= '0' && key[5] <= '3')
@@ -3100,6 +3101,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   if (!offline_delay_frames_seen) options.offline_delay_frames = slippi::online::config().delay;
   RenderOptions::live_offline_delay_frames() = options.offline_delay_frames;
   host::early_input::set_enabled(options.early_inputs);
+  slippi::online::set_skip_wii_matches(options.skip_wii_matches);
   host::late_read::set_enabled(options.online_late_read);
 #ifndef MELEE_NO_SLIPPI
   RenderOptions::live_slippi_spectator() = options.slippi_spectator;
@@ -5796,6 +5798,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nonlinedelayauto " << (slippi::online::config().auto_delay ? 1 : 0)
        << "\noffline_delay " << (options.offline_delay ? 1 : 0)
        << "\noffline_delay_frames " << options.offline_delay_frames
+       << "\nskip_wii_matches " << (options.skip_wii_matches ? 1 : 0)
        << "\nearly_inputs3 " << (options.early_inputs ? 1 : 0) << "\nlate_read " << (options.online_late_read ? 1 : 0)
        << "\nquickchat " << slippi::online::config().chat
        << "\ndirectpause " << (slippi::online::config().direct_pause ? 1 : 0)
@@ -11940,6 +11943,13 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       // Early inputs (host/early_input.h): the other player's game learns of a press up to a frame
       // sooner, so it guesses right more often and rolls back less. Only between two Melee Unlocked
       // players who both have it on; a Slippi Dolphin opponent is never sent anything new.
+      if (settings_toggle("Skip Wii players in Ranked / Unranked", &options.skip_wii_matches)) {
+        slippi::online::set_skip_wii_matches(options.skip_wii_matches);
+        changed = true;
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Ranked and Unranked never match you with a player on Melee for the Wii: that match is left and\n"
+                          "the search goes on. Direct codes and Friends rooms are not affected.");
       if (settings_toggle("Early inputs", &options.early_inputs)) {
         host::early_input::set_enabled(options.early_inputs);
         changed = true;

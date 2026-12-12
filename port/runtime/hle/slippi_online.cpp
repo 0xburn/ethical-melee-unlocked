@@ -1412,7 +1412,12 @@ std::atomic<bool> g_friends_css{false};
 struct DirectEntryText { std::string sjis; uint64_t at = 0; };
 DirectEntryText g_direct_entry;
 
+// Owner 12-12: "an option to not search for Wii MU port matches in Ranked / Unranked". The opponent's build message
+// says Melee for the Wii only once connected, so that match is left and the same search starts again.
+std::atomic<bool> g_skip_wii{false};
+uint8_t g_last_find_payload[19] = {};
 void start_find_match(const uint8_t* payload, const std::string& friend_room = {}) {
+  if (friend_room.empty()) std::memcpy(g_last_find_payload, payload, sizeof g_last_find_payload);
   if (!friend_room.empty()) g_friends_css = true;
   Matchmaking::MatchSearchSettings search;
   search.mode = (Matchmaking::OnlinePlayMode)payload[0];
@@ -2361,6 +2366,19 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
         return;
       }
       if (verdict == 0) remote_ready = 0;   // the opponent's build is not known yet
+      if (g_skip_wii.load(std::memory_order_relaxed) && !g_friends_css &&
+          (g_last_search.mode == Matchmaking::RANKED || g_last_search.mode == Matchmaking::UNRANKED)) {
+        bool wii = false;
+        for (int i = 0; i < 4; ++i) wii = wii || g_netplay->RemoteIsWii(i);
+        if (wii) {
+          host::log("slippi: the opponent plays Melee for the Wii and Wii matches are skipped: searching again");
+          cleanup_connection();
+          prepare_online_match_state(q);
+          uint8_t again[19]; std::memcpy(again, g_last_find_payload, sizeof again);
+          start_find_match(again);
+          return;
+        }
+      }
       if (yougame::session() && g_last_search.mode == Matchmaking::RANKED) {
         // GameSetup retains the pair until C2 AND the authoritative room result.
         // The legacy random-stage flow still releases at decision. In either flow
@@ -3909,6 +3927,7 @@ WarmupLink warmup_link() {
 }
 uint32_t remote_shield_color(int slot) { return g_netplay ? g_netplay->RemoteShieldColor(slot) : 0u; }
 bool remote_is_wii(int slot) { return g_netplay && g_netplay->RemoteIsWii(slot); }
+void set_skip_wii_matches(bool on) { g_skip_wii.store(on, std::memory_order_relaxed); }
 int local_player_index() { return p2p_session_up() ? host::netplay::local_player_slot() : (int)g_local_player_index; }
 bool online_status_visible() {
   return !is_online_match() && (g_online_menu_visible.load() || in_online_menus());

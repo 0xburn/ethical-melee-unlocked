@@ -140,7 +140,8 @@ for one session while preserving the engine's native mod support and saved mod c
 
 Download `MeleeUnlocked-<version>-win64.zip` from [Releases](https://github.com/hero88go/melee-unlocked/releases)
 and extract it anywhere. On Linux, download `MeleeUnlocked-<version>-linux-x86_64.tar.gz`, extract it
-and run `./MeleeUnlocked` (its README covers GameCube adapter setup). Mac is experimental: build it
+and run `./MeleeUnlocked` (its README covers GameCube adapter setup). Or take the single-file
+`MeleeUnlocked-<version>-x86_64.AppImage` instead (see [Linux AppImage](#linux-appimage)). Mac is experimental: build it
 from source with `port/mac/build_full.py`. The RTX Pack (NVIDIA RTX and RTX Remix) downloads from
 Video > Ray tracing in the game. Then pick one of two ways to run it. **The launcher is optional**;
 the game does not depend on it, and the manual way is complete on its own.
@@ -157,6 +158,23 @@ the game does not depend on it, and the manual way is complete on its own.
 Native DualShock 4 support is experimental. Connect a DS4 by USB or Bluetooth, open PC
 settings with F1, select a DS4 tab, rebind its actions if needed, and assign it to a game
 port. It uses Windows Raw Input directly; DS4Windows is not required.
+
+### Linux AppImage
+
+One file, nothing to extract: `chmod +x MeleeUnlocked-<version>-x86_64.AppImage`, then run it (or double-click
+it; on Steam Deck, add it to Steam as a non-Steam game and use Game Mode). The game keeps its settings, saves and
+replays beside itself, so on its first start the AppImage copies the game into `~/.local/share/MeleeUnlocked`
+(`MELEE_UNLOCKED_HOME` picks another folder) and runs it from there. A newer AppImage refreshes that copy; the
+launcher's own updates work as usual, and an older AppImage never replaces a newer copy. Your files there are
+never touched.
+
+- GameCube adapter, box controllers, PlayStation and Switch Pro pads need permission once:
+  `./MeleeUnlocked-<version>-x86_64.AppImage --install-udev-rules` (asks for your password), then reconnect them.
+- `--data-folder` prints where the game lives; any other arguments (`--play`, `--update` ...) go to the launcher.
+- Without FUSE (some containers and minimal installs), run it with `--appimage-extract-and-run`.
+
+Release builders: `python3 tools/package_linux_appimage.py --check` after `tools/package_linux_release.py`
+(`tools/build_linux_release.sh` runs both; it needs `desktop-file-utils`).
 
 ### Melee Unlocked Launcher (optional)
 

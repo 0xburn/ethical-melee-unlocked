@@ -620,7 +620,9 @@ def main():
     # Mod import tools: the system's 7-Zip and xdelta3, as the Windows release carries its own.
     tools = folder / 'tools'
     tools.mkdir()
-    for wanted, names in (('7zr', ('7zz', '7zr', '7za', '7z')), ('xdelta3', ('xdelta3',))):
+    # 7za first (owner 12-12, SteamOS: "mods like the ACE build can't unpack"): 7zr opens only .7z, and the ACE build is
+    # a .zip. 7za (and 7zz) open .7z, .zip and the rest on their own, with no 7z.so beside them.
+    for wanted, names in (('7za', ('7zz', '7za', '7z', '7zr')), ('xdelta3', ('xdelta3',))):
         found = next((shutil.which(n) for n in names if shutil.which(n)), None)
         if found and open(found, 'rb').read(2) == b'#!':
             # Debian's 7zip installs 7zr as a two-line sh wrapper around /usr/lib/7zip/7zr: it only works where that

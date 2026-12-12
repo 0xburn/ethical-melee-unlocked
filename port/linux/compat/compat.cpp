@@ -869,7 +869,14 @@ static std::atomic<bool> g_focused{false};
 static std::atomic<HWND> g_game_window{nullptr};
 void set_key_state(int vk, bool down) { if (vk >= 0 && vk < 256) g_keys[vk].store(down); }
 void set_window_focused(bool focused) { g_focused.store(focused); }
-bool window_focused() { return g_focused.load(); }
+// SteamOS game mode and any other gamescope session (it sets GAMESCOPE_WAYLAND_DISPLAY for the game): one game fills the
+// screen and gamescope's focus events are not reliable (the Steam overlay's focus loss can come with no gain after it),
+// and a window taken as in the background reads every pad as neutral. Under gamescope the game is always in front
+// (owner 12-12, a player: "games not working with steam input on SteamOS").
+bool window_focused() {
+  static const bool gamescope = [] { const char* v = std::getenv("GAMESCOPE_WAYLAND_DISPLAY"); return v && *v; }();
+  return gamescope || g_focused.load();
+}
 void set_game_window(HWND window) { g_game_window.store(window); }
 }
 // The game window, when it has focus. The pad read compares this with the game window itself

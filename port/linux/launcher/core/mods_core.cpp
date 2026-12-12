@@ -4,7 +4,7 @@
 // launcher_mod_catalog functions. The words are the Windows launcher's.
 //
 // Where Linux differs:
-//  - The tools are native: <game>/tools/xdelta3 and tools/7zr (the release carries them, tools/package_linux_release.py),
+//  - The tools are native: <game>/tools/xdelta3 and tools/7za (the release carries them, tools/package_linux_release.py),
 //    else the system's xdelta3 and 7zz/7zr/7za/7z. The catalog pins the Windows xdelta3.exe, which a Linux program can
 //    never match, so the pinned patch and the official output hash are what is checked here (as on Windows, a disc
 //    that does not come out byte for byte as the official one is refused).
@@ -186,7 +186,12 @@ std::string tool(const char* shipped, std::initializer_list<const char*> system)
   return {};
 }
 std::string xdelta_tool() { return tool("xdelta3", {"xdelta3"}); }
-std::string sevenzip_tool() { return tool("7zr", {"7zz", "7zr", "7za", "7z"}); }
+// A full 7-Zip first: 7zr opens only .7z, and a mod such as the ACE build comes as a .zip (owner 12-12, SteamOS). An older
+// release's own tools/7zr is still used when nothing else is there.
+std::string sevenzip_tool() {
+  std::string t = tool("7za", {"7zz", "7za", "7z"});
+  return t.empty() ? tool("7zr", {"7zr"}) : t;
+}
 bool tools_present() { return !xdelta_tool().empty() && !sevenzip_tool().empty(); }
 
 // Runs a program with no window and waits. Its exit code, or -1 when it could not start, was cancelled or ran past
@@ -618,7 +623,7 @@ void install_file_job(const fs::path& file, const std::string& id, const std::st
     if (ends_with(name, ".7z")) {
       const std::string seven = sevenzip_tool();
       if (seven.empty()) {
-        set_status(key, "The 7-Zip tool is missing (tools/7zr in the game folder, or 7zip from your system's packages).");
+        set_status(key, "The 7-Zip tool is missing (tools/7za in the game folder, or 7zip from your system's packages).");
         return;
       }
       code = run_tool({seven, "x", "-y", "-bd", "-o" + work.string(), file.string()}, cancel);
@@ -676,7 +681,7 @@ void download_and_install(CatalogMod mod, std::string iso) {
     return;
   }
   if (mod.kind == "xdelta_7z" && sevenzip_tool().empty()) {
-    set_status(mod.id, "The 7-Zip tool is missing (tools/7zr in the game folder, or 7zip from your system's packages).");
+    set_status(mod.id, "The 7-Zip tool is missing (tools/7za in the game folder, or 7zip from your system's packages).");
     return;
   }
   std::string error;
@@ -1139,7 +1144,7 @@ std::string footer(Tone* tone) {
   }
   if (!in::tools_present()) {
     *tone = Tone::Warn;
-    return "The mod tools are missing (tools/xdelta3 and tools/7zr, or xdelta3 and 7zip from your system's packages). "
+    return "The mod tools are missing (tools/xdelta3 and tools/7za, or xdelta3 and 7zip from your system's packages). "
            "Get needs them.";
   }
   *tone = Tone::Faint;

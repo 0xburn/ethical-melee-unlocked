@@ -345,8 +345,9 @@ Add `--hidden` to play it without a window, and `--volume 0` for no sound.
 ### Export a replay as a video
 
 Right-click a replay on the launcher's Replays page and choose **Export video (MP4)**. The replay plays
-through once as fast as your PC can draw it, with every frame and all of the sound kept (closing its window
-cancels), then it is saved as an H.264 + AAC MP4 in
+once out of sight, in a hidden window the size of your main display (so the video has full-screen
+resolution), as fast as your PC can draw it, with every frame and all of the sound kept. Right-click any
+replay and choose **Cancel video export** to stop it. Then it is saved as an H.264 + AAC MP4 in
 `Videos\Melee Unlocked` (Linux: `~/Videos/Melee Unlocked`, or a `Videos` folder beside the replays). The
 viewer's buttons and overlays are left out of the video. Windows uses its own Media Foundation encoders (on
 Windows N editions, install the Media Feature Pack); Linux uses the FFmpeg libraries the game already ships.

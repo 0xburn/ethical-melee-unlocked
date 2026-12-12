@@ -854,7 +854,18 @@ void window_prefer_vulkan(bool) {}   // a Win32 window takes any renderer
 // MELEE_TEST_BIG_WINDOW=1 (hidden test runs): keep the exact client size asked for (see window_create).
 static bool g_exact_client_size = false;
 
+static bool g_export_window = false, g_fill_display = false;
+void window_export(bool fill_display) { g_export_window = true; g_fill_display = fill_display; }
+
 void* window_create(int w, int h, const wchar_t* title, bool visible, bool flip) {
+  if (g_export_window) visible = false;
+  if (g_fill_display) {   // the main display's mode, in its real pixels whatever the DPI scale
+    DEVMODEW mode{}; mode.dmSize = sizeof mode;
+    if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth >= 320 && mode.dmPelsHeight >= 240) {
+      w = (int)mode.dmPelsWidth; h = (int)mode.dmPelsHeight;
+      log("window: export window %dx%d, the main display's size", w, h);
+    }
+  }
   // Starting DLSS and the graphics device keeps this thread away from its messages for 5 to 12 s on some
   // PCs (sl.dlss alone took 5.4 s on 11-19). After about 4 s Windows calls a window that has not read its
   // messages hung and swaps it for a "ghost" window of its own, which also takes the foreground: the game

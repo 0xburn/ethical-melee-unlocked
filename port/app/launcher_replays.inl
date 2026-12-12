@@ -30,6 +30,8 @@ std::vector<std::filesystem::path> g_replay_queue;
 std::vector<std::filesystem::path> g_replay_playing;
 // Export video (below, beside replay_start): used by the list's menu, which comes first.
 bool video_export_busy();
+bool video_export_rendering();
+void cancel_replay_video();
 void export_replay_video(const std::filesystem::path& file);
 size_t g_replay_play_at=0;
 int g_replay_skipped=0;
@@ -258,6 +260,7 @@ void replay_context_menu(int x, int y) {
   AppendMenuW(menu,MF_STRING,1,L"Show in folder");
   // The replay plays once into a video file (MP4) in Videos\Melee Unlocked; the status line shows how far it is.
   AppendMenuW(menu,MF_STRING|(g_playing||g_building||video_export_busy()?MF_GRAYED:0),7,L"Export video (MP4)");
+  if(video_export_rendering()) AppendMenuW(menu,MF_STRING,8,L"Cancel video export");
   AppendMenuW(menu,MF_STRING,2,L"Delete (to the Recycle Bin)");
   // .slpz (replay_slpz.h): the same replay 8 to 12 times smaller; this library and the game play both.
   AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
@@ -283,6 +286,8 @@ void replay_context_menu(int x, int y) {
     PostMessageW(g_main,WM_COMMAND,MAKEWPARAM(ID_REPLAY_REFRESH,0),0);
   } else if(pick==7) {
     export_replay_video(file);
+  } else if(pick==8) {
+    cancel_replay_video();
   } else if(pick==6) {
     // Or the game would compress them all again the next time it starts.
     if(g_compress_replays) { g_compress_replays=false; save_ini(); }
@@ -730,10 +735,13 @@ struct VideoExportState {
   std::wstring work,out;
   std::string name;
   bool rendering=false;
+  bool cancelled=false;   // Cancel video export: the hidden game was stopped on purpose
   std::atomic<bool> muxing{false};
 };
+DWORD g_replay_pid=0;   // the game replay_start started last (Cancel video export stops it)
 VideoExportState g_export;
 bool video_export_busy() { return g_export.rendering||g_export.muxing.load(); }
+bool video_export_rendering() { return g_export.rendering; }
 // Videos\Melee Unlocked in the player's own Videos folder, else Videos beside the replays.
 std::filesystem::path video_export_folder() {
   PWSTR known=nullptr;
@@ -755,16 +763,23 @@ void export_replay_video(const std::filesystem::path& file) {
   const fs::path work=fs::u8path(work_dir())/L"VideoExport";
   fs::remove_all(work,ec);
   fs::create_directories(work,ec);
-  g_export.work=work.wstring(); g_export.out=out.wstring(); g_export.name=file.filename().u8string();
+  g_export.work=work.wstring(); g_export.out=out.wstring(); g_export.name=file.filename().u8string(); g_export.cancelled=false;
   g_replay_playing.clear();
   if(replay_start(file,0,0,L" --output-directory \""+work.wstring()+L"\" --dump-unpaced --volume 0")!=ReplayStart::Started) { fs::remove_all(work,ec); return; }
   g_export.rendering=true;
-  replay_status("Exporting "+g_export.name+": the replay plays through once, as fast as your PC can draw it. Closing its window cancels.");
+  replay_status("Exporting "+g_export.name+": the replay plays once, out of sight and as fast as your PC can draw it. Right-click a replay to cancel.");
+}
+// The export's game has no window on screen to close: stop it from here (exit code 4, as a closed window gives).
+void cancel_replay_video() {
+  if(!g_export.rendering||!g_replay_pid) return;
+  g_export.cancelled=true;
+  if(HANDLE h=OpenProcess(PROCESS_TERMINATE,FALSE,g_replay_pid)) { TerminateProcess(h,4); CloseHandle(h); }
 }
 // The game ended while exporting: join the files on a worker thread, or clean up after a stop.
 void video_export_game_ended(DWORD code) {
   namespace fs=std::filesystem;
   g_export.rendering=false;
+  if(g_export.cancelled) code=4;
   std::error_code ec;
   if(code!=0) {
     fs::remove_all(g_export.work,ec);
@@ -886,12 +901,13 @@ ReplayStart replay_start(const std::filesystem::path& file,int place=0,int count
   }
   PROCESS_INFORMATION process{}; DWORD error=launcher::start_process(widen(exe),command,widen(cwd),0,process);
   if(error) { report_launch_error(error,exe,cwd); replay_status("The replay could not be started."); return ReplayStart::Failed; }
-  CloseHandle(process.hThread); crash_report::note_launch(); g_playing=true; g_replay_active=true;
+  CloseHandle(process.hThread); crash_report::note_launch(); g_playing=true; g_replay_active=true; g_replay_pid=process.dwProcessId;
   launcher::lobby::game_running(true); EnableWindow(g_play_btn,FALSE); replay_buttons();
   replay_status(place?launcher::lang::fill(launcher::lang::tx("Watching {index} of {count}: {file}"),launcher::lang::Args{{"index",std::to_string(place)},{"count",std::to_string(count)},{"file",name}})
                      :launcher::lang::fill(launcher::lang::tx("Watching {file}"),launcher::lang::Args{{"file",name}}));
   // A queue's next replay opens where the last one closed: the launcher is minimized already and stays so.
-  if(!IsIconic(g_main)) ShowWindow(g_main,SW_MINIMIZE);
+  // Export video plays out of sight: the launcher stays up, to show how far it is and to cancel it.
+  if(extra.empty()&&!IsIconic(g_main)) ShowWindow(g_main,SW_MINIMIZE);
   std::thread([h=process.hProcess]{ WaitForSingleObject(h,INFINITE); DWORD code=0; GetExitCodeProcess(h,&code); CloseHandle(h); PostMessageW(g_main,WM_APP_GAME_DONE,code,0); }).detach();
   return ReplayStart::Started;
 }

@@ -648,6 +648,7 @@ bool replay_queue_next() {
 struct VideoExport {
   std::string replay, out, work;
   bool rendering = false;
+  bool cancelled = false;    // Cancel video export: the hidden game was stopped on purpose
   std::atomic<bool> muxing{false};
   std::atomic<int> percent{0};
   std::mutex mutex;
@@ -677,18 +678,21 @@ void video_export_start(const fs::path& file) {
   g_export.replay = file.filename().string();
   g_export.out = out.string();
   g_export.work = work.string();
+  g_export.cancelled = false;
   g_replay_playing.clear();
   if (replay_start(file, {"--output-directory", work.string(), "--dump-unpaced", "--volume", "0"}) != ReplayStart::Started) {
     fs::remove_all(work, ec);
     return;
   }
   g_export.rendering = true;
-  status("Exporting " + g_export.replay + ": the replay plays through once, as fast as your PC can draw it. Closing its window cancels.");
+  status("Exporting " + g_export.replay + ": the replay plays once, out of sight and as fast as your PC can draw it. "
+         "Right-click a replay to cancel.");
 }
 
 // The game has ended while exporting: join the files, or clean up after a stop.
 void video_export_game_ended(int code) {
   g_export.rendering = false;
+  if (g_export.cancelled) code = 4;
   std::error_code ec;
   if (code != 0) {
     fs::remove_all(g_export.work, ec);
@@ -1756,6 +1760,13 @@ bool live_watching() { return in::g_live_watch; }
 void live_toggle() { in::live_toggle(); }
 void export_video(const std::string& path) { in::video_export_start(fs::path(path)); }
 bool exporting_video() { return in::g_export.rendering || in::g_export.muxing.load(); }
+bool rendering_video() { return in::g_export.rendering; }
+// The export's game has no window on screen to close: stop it from here.
+void cancel_video_export() {
+  if (!in::g_export.rendering) return;
+  in::g_export.cancelled = true;
+  if (const pid_t pid = in::g_game_pid.load()) kill(pid, SIGTERM);
+}
 std::string video_folder() { return in::video_export_folder().string(); }
 }  // namespace replays
 

@@ -2760,6 +2760,7 @@ static int melee_main(int argc, char** argv) {
   if (yougame::embedded()) gfx.exclusive_fullscreen = false;
 #endif
   std::unique_ptr<gx::Backend> backend;
+  bool dump_hidden = false;   // Export video: the window is never shown (see --dump-unpaced below)
   // slp2mp4: the replay as framedump0.avi and dspdump.wav in its folder, a frame saved for every one shown at 60.
   if (!render_dump_dir.empty()) {
     gfx.capture_path = (std::filesystem::u8path(render_dump_dir) / "fd").u8string();
@@ -2779,6 +2780,15 @@ static int melee_main(int argc, char** argv) {
       gfx.vsync = false;
       gfx.vsync_auto = false;
       gfx.fps_cap = 0;
+      // Not on screen, but as big as the screen: the window is made hidden at the main display's size (or --window's),
+      // so the video has full-screen resolution and the desktop stays free. Never full screen, which would show it.
+      // No PC settings panel either: none in the video, and this run's overrides above are never saved as the
+      // player's settings (a mod scan saves while the panel is closed).
+      dump_hidden = true;
+      gfx.pc_settings = false;
+      gfx.fullscreen = false;
+      gfx.exclusive_fullscreen = false;
+      host::window_export(!gfx.window_pinned);
     }
   }
   bool window_made = false;
@@ -2792,7 +2802,7 @@ static int melee_main(int argc, char** argv) {
     }
     // A visible game window opens where it was last closed (window.h window_remember_place).
     // Tests only (MELEE_TEST_WINDOW_PLACE=1): a hidden run's window does it too, so a hidden test can check it.
-    if (!headless && (!hidden || host::test_env::getenv("MELEE_TEST_WINDOW_PLACE")))
+    if (!headless && !dump_hidden && (!hidden || host::test_env::getenv("MELEE_TEST_WINDOW_PLACE")))
       host::window_remember_place(gfx.settings_path);
     if (!headless && threaded) {
       backend = gx::create_threaded_backend(gfx, !hidden);
@@ -2817,6 +2827,7 @@ static int melee_main(int argc, char** argv) {
 #ifdef _WIN32
       if (yougame::embed_toplevel()) host::window_client_size(&client_w, &client_h);
 #endif
+      if (dump_hidden) host::window_client_size(&client_w, &client_h);   // the display's size (window_export)
       // As on the render thread (threaded_backend.cpp): the window keeps answering while the renderer starts.
       host::window_responsive([&] { backend.reset(gx::create_render_backend(hwnd, client_w, client_h, gfx)); });
       host::window_set_resize_callback([renderer = backend.get()](int w, int h) { gx::render_resize(renderer, w, h); });

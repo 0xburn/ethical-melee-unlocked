@@ -919,6 +919,9 @@ void ReplaysPage::context_menu(int row, QPoint global) {
   // The replay plays once into a video file (MP4) in the Videos folder; the status line shows how far it is.
   m.addAction(L10(QStringLiteral("Export video (MP4)")), this, [r] { core::replays::export_video(r.path); })
       ->setEnabled(!core::replays::exporting_video() && !core::game::playing());
+  // The export plays in a hidden window, so it is stopped from here.
+  if (core::replays::rendering_video())
+    m.addAction(L10(QStringLiteral("Cancel video export")), this, [] { core::replays::cancel_video_export(); });
   m.addAction(L10(QStringLiteral("Delete (to the Trash)")), this, [r] {
     std::string why;
     if (!core::replays::remove(r.path, &why)) core::status::set(r.file_name + " could not be moved to the trash: " + why + ".");

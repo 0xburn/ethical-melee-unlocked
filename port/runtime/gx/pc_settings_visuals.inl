@@ -60,7 +60,10 @@ static std::string settings_lower(const char* s) {
 // parts of words, typos, abbreviations, other words for the same thing).
 static bool settings_search_matches(const char* label) {
   if (!label || label[0] == '#') return false;
-  const std::string name = std::string(label) + " " + (g_search_page >= 0 && g_search_page < 8 ? kSearchPages[g_search_page] : "");
+  // Both wordings: a translated row is found by its English name too, and the other way round.
+  const char* page_name = g_search_page >= 0 && g_search_page < 8 ? kSearchPages[g_search_page] : "";
+  std::string name = std::string(label) + " " + page_name;
+  if (const char* shown = settings_lang::text(label); shown != label) name += std::string(" ") + shown + " " + settings_lang::text(page_name);
   // Every page draws while a search is typed, and the forgiving match runs for each of hundreds of rows every frame:
   // the game lagged with words in the box (MicrowavedFurby 12-10). A row's answer is kept until the words change.
   static std::string cached_query;
@@ -106,9 +109,9 @@ static SettingsRow settings_row_begin(const char* label) {
       ImGui::PushID(label);
       ImGui::PushID(g_search_page);
       const char* page = g_search_page >= 0 && g_search_page < 8 ? kSearchPages[g_search_page] : "";
-      ImGui::TextDisabled("%s", page);
+      ImGui::TextDisabled("%s", settings_lang::text(page));
       ImGui::SameLine();
-      if (ImGui::SmallButton("Go to")) {
+      if (ImGui::SmallButton(settings_lang::widget_label("Go to"))) {
         g_goto_label = r.label;
         g_goto_page = g_search_page;
         g_goto_flash = ImGui::GetTime();   // the request's time until the row is found
@@ -168,12 +171,12 @@ template <class Draw> static bool settings_searchable(const char* label, Draw dr
   settings_row_end(row);
   return changed;
 }
-static bool settings_checkbox(const char* label, bool* v) { return settings_searchable(label, [&] { return settings_widgets::Checkbox(label, v); }); }
+static bool settings_checkbox(const char* label, bool* v) { return settings_searchable(label, [&] { return settings_widgets::Checkbox(settings_lang::widget_label(label), v); }); }
 static bool settings_slider_int(const char* label, int* v, int lo, int hi, const char* format = "%d", ImGuiSliderFlags flags = 0) {
-  return settings_searchable(label, [&] { return settings_widgets::SliderInt(label, v, lo, hi, format, flags); });
+  return settings_searchable(label, [&] { return settings_widgets::SliderInt(settings_lang::widget_label(label), v, lo, hi, format, flags); });
 }
 static bool settings_color_edit3(const char* label, float col[3], ImGuiColorEditFlags flags = 0) {
-  return settings_searchable(label, [&] { return settings_widgets::ColorEdit3(label, col, flags); });
+  return settings_searchable(label, [&] { return settings_widgets::ColorEdit3(settings_lang::widget_label(label), col, flags); });
 }
 
 // A page starts (pc_settings.cpp: `if (settings_page_shown(state.active_tab, N))`). During a search every
@@ -221,7 +224,7 @@ static void settings_section(const char* title) {
   if (g_settings_form_style == 8) {
     gx::redesigned::settings_theme::draw_section_header(
         draw, g_settings_rui_heading_font ? g_settings_rui_heading_font : settings_heading_font(),
-        at, width, height, title, open, hot, settings_accent(8));
+        at, width, height, settings_lang::text(title), open, hot, settings_accent(8));
   } else {
     draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height), hot ? IM_COL32(255, 255, 255, 22) : IM_COL32(255, 255, 255, 10), 5.0f);
     const float mid = at.y + height * 0.5f, s = ImGui::GetFontSize() * 0.32f;
@@ -230,7 +233,7 @@ static void settings_section(const char* title) {
       draw->AddTriangleFilled(ImVec2(at.x + 8, mid - s * 0.6f), ImVec2(at.x + 8 + 2 * s, mid - s * 0.6f), ImVec2(at.x + 8 + s, mid + s * 0.8f), ink);
     else
       draw->AddTriangleFilled(ImVec2(at.x + 9, mid - s), ImVec2(at.x + 9, mid + s), ImVec2(at.x + 9 + 1.6f * s, mid), ink);
-    draw->AddText(ImVec2(at.x + 16 + 2 * s, mid - ImGui::GetFontSize() * 0.5f), ink, title);
+    draw->AddText(ImVec2(at.x + 16 + 2 * s, mid - ImGui::GetFontSize() * 0.5f), ink, settings_lang::text(title));
   }
   ImGui::PopID();
   ImGui::PopID();
@@ -576,10 +579,10 @@ static SettingsGdRow settings_gd_row(const char* label) {
     if (row.selected) settings_nav_frame_lifted(ImGui::GetWindowDrawList(), frame, plate);
     else settings_nav_frame(ImGui::GetWindowDrawList(), frame);
   }
-  const char* display_label=std::strcmp(label,"Exclusive fullscreen (experimental)")==0?
-      "Exclusive fullscreen":label;
+  const char* display_label=settings_lang::text(std::strcmp(label,"Exclusive fullscreen (experimental)")==0?
+      "Exclusive fullscreen":label);
   row.text(112+row.lift,row.y+20.28f+row.lift,display_label,row.ink,216);
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",label);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",settings_lang::text(label));
   return row;
 }
 
@@ -627,12 +630,12 @@ static bool settings_gd_combo(const char* label, int* value, const char* const i
       static constexpr const char* short_widescreen[]={"Off","Fill screen","16:9","16:10","Custom"};
       if(*value>=0 && *value<5) text=short_widescreen[*value];
     }
-    return text;
+    return settings_lang::text(text);
   };
   // The value sits between the two arrows: 158 units wide, with "<" at 340 and ">" at 522. A longer
   // value keeps its right edge and moves "<" toward the label, as far as the label leaves room,
   // so it is cut only when the whole row is too short for it.
-  const float label_end=112+std::min(216.0f,gd_kit_text_width("row",label))+14;
+  const float label_end=112+std::min(216.0f,gd_kit_text_width("row",settings_lang::text(label)))+14;
   const auto left_arrow=[&](const char* text) {
     const float need=gd_kit_text_width("row",text);
     return need<=158.0f ? 340.0f : std::max(std::min(340.0f,label_end),498.0f-need);
@@ -656,12 +659,12 @@ static bool settings_gd_combo(const char* label, int* value, const char* const i
   row.text(x+16+(value_room-value_width)*.5f,baseline,shown,row.ink,value_room);
   if (value_need>value_room) {
     // Still cut: the whole value on hover, and in the hint bar while the row is selected.
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s",label,shown);
-    if (row.selected) g_settings_gd_help=std::string(label)+": "+shown;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s",settings_lang::text(label),shown);
+    if (row.selected) g_settings_gd_help=std::string(settings_lang::text(label))+": "+shown;
   }
   if (ImGui::BeginPopup("##kit_choices")) {
     for (int i=0;i<count;++i)
-      if (ImGui::Selectable(items[i],*value==i)) { *value=i;changed=true; }
+      if (ImGui::Selectable(settings_lang::widget_label(items[i]),*value==i)) { *value=i;changed=true; }
     ImGui::EndPopup();
   }
   ImGui::PopID();
@@ -923,6 +926,7 @@ static void settings_page_footer(SettingsState& state, int appearance) {
 // Label above value: narrow drawers and large desktop pages use the same readable rhythm.
 // A hidden label remains hidden for controls that already have a heading in their parent.
 static void settings_field_label(const char* label) {
+  label = settings_lang::text(label);   // shown only: the row's id and search use the English
   if (ImGui::GetCurrentWindow()->DC.IsSameLine)
     ImGui::NewLine();
   if (g_settings_form_style == 8 && label[0] != '#') {
@@ -982,13 +986,14 @@ static bool settings_toggle(const char* label, bool* value) {
 }
 static bool settings_toggle_draw(const char* label, bool* value) {
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_toggle(label,value);
-  if (g_settings_form_style == 6 || g_settings_form_style == 7) return settings_widgets::Checkbox(label,value);
+  if (g_settings_form_style == 6 || g_settings_form_style == 7) return settings_widgets::Checkbox(settings_lang::widget_label(label),value);
+  const char* shown = settings_lang::text(label);
   if (ImGui::GetCurrentWindow()->DC.IsSameLine)
     ImGui::NewLine();
   ImGui::PushID(label);
   const float width = std::max(120.0f, ImGui::GetContentRegionAvail().x);
   const float text_width = std::max(65.0f, width - 68.0f);
-  const ImVec2 text_size = ImGui::CalcTextSize(label, nullptr, true, text_width);
+  const ImVec2 text_size = ImGui::CalcTextSize(shown, nullptr, true, text_width);
   const float height = std::max(36.0f, text_size.y + 16.0f);
   // Clean side paints this row as a slanted strip; its focus frame follows the strip.
   const bool slanted = g_settings_form_style == 0;
@@ -1021,7 +1026,7 @@ static bool settings_toggle_draw(const char* label, bool* value) {
   }
   if (focused && g_settings_form_style != 8) draw->AddRectFilled(a, b, ImGui::GetColorU32(ImVec4(1,1,1,0.045f)), 5.0f);
   draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x+(g_settings_form_style==0||g_settings_form_style>=3?12.0f:0.0f), a.y + 8.0f), ink,
-                label, nullptr, text_width);
+                shown, nullptr, text_width);
   const ImU32 accent = settings_accent(g_settings_form_style);
   const ImGuiID id = ImGui::GetID("position");
   float position = ImGui::GetStateStorage()->GetFloat(id, *value ? 1.0f : 0.0f);
@@ -1056,23 +1061,25 @@ static bool settings_combo(const char* label, int* value, const char* const item
 }
 static bool settings_combo_draw(const char* label, int* value, const char* const items[], int count) {
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_combo(label,value,items,count);
+  const char* const* shown_items = settings_lang::items(items, count);   // the choices as shown; the value is the same
   if (g_settings_form_style == 6 || g_settings_form_style == 7) {
     ImGui::PushID(label);
+    const char* shown = settings_lang::text(label);
     const float available = ImGui::GetContentRegionAvail().x;
-    const float width = std::min(330.0f, std::max(120.0f, available - ImGui::CalcTextSize(label).x - 12.0f));
+    const float width = std::min(330.0f, std::max(120.0f, available - ImGui::CalcTextSize(shown).x - 12.0f));
     const bool stacked = *value >= 0 && *value < count &&
-        ImGui::CalcTextSize(items[*value]).x + ImGui::GetFrameHeight() + 12.0f > width;
-    if (stacked && label[0] != '#') ImGui::TextUnformatted(label);
+        ImGui::CalcTextSize(shown_items[*value]).x + ImGui::GetFrameHeight() + 12.0f > width;
+    if (stacked && label[0] != '#') ImGui::TextUnformatted(shown);
     ImGui::SetNextItemWidth(stacked ? available : width);
-    const bool result=ImGui::Combo("##value",value,items,count);
+    const bool result=ImGui::Combo("##value",value,shown_items,count);
     settings_page::label_item(label);
-    if (!stacked && label[0] != '#') { ImGui::SameLine(0.0f,4.0f); ImGui::TextUnformatted(label); }
+    if (!stacked && label[0] != '#') { ImGui::SameLine(0.0f,4.0f); ImGui::TextUnformatted(shown); }
     ImGui::PopID();
     return result;
   }
   ImGui::PushID(label);
   settings_field_label(label);
-  const bool result = ImGui::Combo("##value", value, items, count);
+  const bool result = ImGui::Combo("##value", value, shown_items, count);
     settings_page::label_item(label);
   ImGui::PopID();
   return result;
@@ -1091,10 +1098,11 @@ static bool settings_slider_draw(const char* label, int* value, int low, int hig
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_slider(label,value,low,high,format);
   if (g_settings_form_style == 6 || g_settings_form_style == 7) {
     ImGui::PushID(label);
-    ImGui::SetNextItemWidth(std::min(330.0f, std::max(120.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label).x - 12.0f)));
+    const char* shown = settings_lang::text(label);
+    ImGui::SetNextItemWidth(std::min(330.0f, std::max(120.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(shown).x - 12.0f)));
     const bool result=ImGui::SliderInt("##value",value,low,high,format,flags);
     settings_page::label_item(label);
-    if (label[0] != '#') { ImGui::SameLine(0.0f,4.0f); ImGui::TextUnformatted(label); }
+    if (label[0] != '#') { ImGui::SameLine(0.0f,4.0f); ImGui::TextUnformatted(shown); }
     ImGui::PopID();
     return result;
   }
@@ -1404,10 +1412,10 @@ static void settings_dashboard_tiles(SettingsState& state) {
     else
       settings_symbol_icon(i,icon,std::max(1.04f,scale*1.31f),IM_COL32(26,40,66,255));
     const float font_size = std::max(17.0f, 22.0f * scale);
-    const ImVec2 measured = settings_heading_font()->CalcTextSizeA(font_size, FLT_MAX, 0, labels[i]);
+    const ImVec2 measured = settings_heading_font()->CalcTextSizeA(font_size, FLT_MAX, 0, settings_lang::text(labels[i]));
     const ImVec2 label_pos((a.x + b.x - measured.x) * 0.5f, a.y + tile_h * 0.70f);
     draw->AddText(settings_heading_font(),font_size,label_pos,
-                  IM_COL32(20,30,54,255),labels[i]);
+                  IM_COL32(20,30,54,255),settings_lang::text(labels[i]));
     if (activated && state.open) {
       state.active_tab = i;
       state.dashboard_detail_open = true;
@@ -1452,7 +1460,7 @@ static void settings_detail_header(SettingsState& state,int appearance) {
     if(settings_icon_variant()==0)draw_settings_icon(state.active_tab,icon,IM_COL32(238,249,255,255));
     else settings_symbol_icon(state.active_tab,icon,.9f,IM_COL32(238,249,255,255));
   }
-  d->AddText(settings_heading_font(),32,ImVec2(p.x+127,p.y+20),IM_COL32(247,250,255,255),names[state.active_tab]);
+  d->AddText(settings_heading_font(),32,ImVec2(p.x+127,p.y+20),IM_COL32(247,250,255,255),settings_lang::text(names[state.active_tab]));
   d->AddText(ImVec2(p.x+129,p.y+63),IM_COL32(181,198,218,255),dashboard?"<  Back to tiles":"<  Back to the wheel");
   ImGui::SetCursorScreenPos(ImVec2(p.x+20,p.y+10));
   if(settings_hit_button("##category_home",ImVec2(305,80))) {

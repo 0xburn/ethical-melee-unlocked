@@ -118,6 +118,10 @@ are included with Melee Unlocked.
   Simple), each with its own colour palettes, plus the previous compact menu on F11. Video, Audio,
   Game, Controls, Overlays, Customize, and Gecko Codes have their own pages. See the
   [full v0.7 feature list](docs/v0.7-feature-list.md).
+  The panel follows the launcher's language (Español, Português, Français, Deutsch, Русский, 日本語, 简体中文,
+  한국어): page names, section headers, setting names and their choices. Search finds a setting by either its
+  translated or its English name. Tooltips and longer help text are still English. Translations live in
+  `lang/pc-settings/<code>.txt` ("English text = translation"); a line that is missing shows in English.
 - Fountain of Dreams reflections are on by default. The Video page can turn on Lagless FoD;
   changing this only affects the optional visual code, not match rules.
 - Cosmetic DAT/ZIP and Nucleus vault imports for costumes, stage visuals, and move level effects.

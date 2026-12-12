@@ -176,6 +176,10 @@ target_include_directories(linux_video_export_test PRIVATE "${PORT}/app" "${PORT
 target_compile_features(linux_video_export_test PRIVATE cxx_std_17)
 target_link_libraries(linux_video_export_test PRIVATE Threads::Threads)
 add_test(NAME linux_video_export COMMAND linux_video_export_test)
+add_executable(linux_pc_settings_lang_test "${PORT}/tests/pc_settings_lang_test.cpp")
+target_include_directories(linux_pc_settings_lang_test PRIVATE "${PORT}/runtime/gx")
+target_compile_features(linux_pc_settings_lang_test PRIVATE cxx_std_17)
+add_test(NAME linux_pc_settings_lang COMMAND linux_pc_settings_lang_test "${PROJECT_SOURCE_DIR}/lang/pc-settings")
 
 add_library(full_mu_net STATIC "${PORT}/runtime/mu_net/session_types.cpp" "${PORT}/runtime/mu_net/peer_identity.cpp"
   "${PORT}/runtime/mu_net/session_security.cpp" "${PORT}/runtime/mu_net/input_transport.cpp" "${PORT}/runtime/mu_net/peer_connector.cpp"

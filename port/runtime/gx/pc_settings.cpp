@@ -5,6 +5,7 @@
 #include "controls_policy.h"   // which options need an answer (main_bits)
 #include "walter_egg.h"
 #include "settings_search.h"
+#include "pc_settings_lang.h"   // F1 in the player's language
 #include "gecko_session.h"
 #include "test_env.h"
 #include "squad_stage_rules.h"
@@ -3729,6 +3730,46 @@ static void settings_dashboard_home(SettingsState& state) {
   settings_dashboard_tiles(state);
 }
 
+// F1 in Russian, Japanese, Chinese or Korean (pc_settings_lang.h): a system font with that script is merged under each
+// face that draws settings text, so letters the face lacks (Barlow has no Cyrillic, none here has CJK) come from it.
+// ImGui loads glyphs as they are first drawn, so a big CJK font costs only the characters on screen.
+static void settings_merge_script_font(ImFont* target, float px) {
+  const std::string& code = settings_lang::code();
+  if (!target || code == "en") return;
+  ImGuiIO& io = ImGui::GetIO();
+  if (io.Fonts->Fonts.empty() || io.Fonts->Fonts.back() != target) return;   // merging goes into the last font added
+  struct Candidate { const char* path; int index; };
+  std::vector<Candidate> c;
+#ifdef _WIN32
+  if (code == "ja") c = {{"C:\\Windows\\Fonts\\YuGothM.ttc", 0}, {"C:\\Windows\\Fonts\\meiryo.ttc", 0}, {"C:\\Windows\\Fonts\\msgothic.ttc", 0}};
+  else if (code == "zh-Hans") c = {{"C:\\Windows\\Fonts\\msyh.ttc", 0}, {"C:\\Windows\\Fonts\\simsun.ttc", 0}};
+  else if (code == "ko") c = {{"C:\\Windows\\Fonts\\malgun.ttf", 0}, {"C:\\Windows\\Fonts\\gulim.ttc", 0}};
+  else c = {{"C:\\Windows\\Fonts\\segoeui.ttf", 0}, {"C:\\Windows\\Fonts\\arial.ttf", 0}};
+#else
+  // Noto Sans CJK's collection holds JP, KR, SC, TC in that order; each language takes its own face.
+  const int cjk_face = code == "ja" ? 0 : code == "ko" ? 1 : 2;
+  if (settings_lang::cjk())
+    c = {{"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", cjk_face}, {"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", cjk_face},
+         {"/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", cjk_face}, {"/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf", 0},
+         {"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", 0}, {"/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc", 0}};
+  else
+    c = {{"/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0}, {"/usr/share/fonts/noto/NotoSans-Regular.ttf", 0},
+         {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0}, {"/usr/share/fonts/TTF/DejaVuSans.ttf", 0},
+         {"/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", 0}};
+#endif
+  for (const Candidate& candidate : c) {
+    std::error_code ec;
+    if (!std::filesystem::exists(candidate.path, ec)) continue;
+    ImFontConfig cfg;
+    cfg.MergeMode = true;
+    cfg.FontNo = (ImU32)candidate.index;
+    io.Fonts->AddFontFromFileTTF(candidate.path, px, &cfg);
+    return;
+  }
+  static bool told = false;
+  if (!told) { told = true; host::log("settings: no system font with the %s script; some settings text may show as boxes", code.c_str()); }
+}
+
 static bool settings_nav_rail(int index, bool selected, ImVec2 size) {
   static constexpr const char* names[] = {
       "Video", "Audio", "Game", "Controls", "Overlays", "Customize", "Gecko Codes", "Mods"};
@@ -3746,11 +3787,11 @@ static bool settings_nav_rail(int index, bool selected, ImVec2 size) {
   draw_settings_icon(index, ImVec2((a.x + b.x) * 0.5f, a.y + 18.0f),
                      IM_COL32(246, 240, 255, 255));
   const ImVec2 label_size = ImGui::GetFont()->CalcTextSizeA(11.0f, FLT_MAX, 0.0f,
-                                                           short_names[index]);
+                                                           settings_lang::text(short_names[index]));
   draw->AddText(ImGui::GetFont(), 11.0f,
                 ImVec2((a.x + b.x - label_size.x) * 0.5f, a.y + 37.0f),
-                IM_COL32(240, 236, 255, 255), short_names[index]);
-  if (hovered) ImGui::SetTooltip("%s", names[index]);
+                IM_COL32(240, 236, 255, 255), settings_lang::text(short_names[index]));
+  if (hovered) ImGui::SetTooltip("%s", settings_lang::text(names[index]));
   ImGui::PopID();
   return clicked;
 }
@@ -3777,7 +3818,7 @@ static void settings_strip_overview(int index) {
                       IM_COL32(5, 13, 26, 190), 2.0f);
 
   draw->AddText(ImVec2(a.x + preview_w + 20.0f, a.y + 20.0f),
-                IM_COL32(250, 252, 255, 255), names[index]);
+                IM_COL32(250, 252, 255, 255), settings_lang::text(names[index]));
   draw->AddText(ImVec2(a.x + preview_w + 20.0f, a.y + 47.0f),
                 IM_COL32(200, 215, 234, 255), descriptions[index]);
   ImGui::Dummy(ImVec2(width, height));
@@ -3861,13 +3902,13 @@ static bool settings_nav_tile(int index, bool selected, int overlay_style, ImVec
       (selected ? settings_palette_tint(2,IM_COL32(169, 118, 26, 255)) : IM_COL32(74, 122, 224, 255)) :
       IM_COL32(255, 255, 255, 255);
   draw_settings_icon(index, icon, icon_color);
-  ImVec2 text_size = ImGui::CalcTextSize(labels[index]);
+  ImVec2 text_size = ImGui::CalcTextSize(settings_lang::text(labels[index]));
   ImVec2 text_pos = dashboard ? ImVec2((a.x + b.x - text_size.x) * 0.5f,
                                       b.y - text_size.y - (size.y < 60 ? 5.0f : 12.0f)) :
                                 ImVec2(a.x + 48, (a.y + b.y - text_size.y) * 0.5f);
   if (gd_kit && selected) text_pos = ImVec2(text_pos.x - 5.0f, text_pos.y - 5.0f);
-  draw->AddText(text_pos, gd_kit ? (selected ? IM_COL32(10, 14, 24, 255) : IM_COL32(242, 239, 228, 255)) : IM_COL32(255, 255, 255, 255), labels[index]);
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", labels[index]);
+  draw->AddText(text_pos, gd_kit ? (selected ? IM_COL32(10, 14, 24, 255) : IM_COL32(242, 239, 228, 255)) : IM_COL32(255, 255, 255, 255), settings_lang::text(labels[index]));
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", settings_lang::text(labels[index]));
   ImGui::PopStyleVar(); ImGui::PopStyleColor(3); ImGui::PopID();
   return clicked;
 }
@@ -3890,10 +3931,12 @@ void settings_context_create(void* window, bool open_at_startup) {
     ImGuiWindow* w = GImGui ? GImGui->CurrentWindow : nullptr;
     host::log("settings: ImGui recovered from \"%s\" in window '%s'", msg, w ? w->Name : "none");
   };
+  settings_lang::init();   // before the fonts: a language with another script merges a font with it into each
   g_settings_old_font = io.Fonts->AddFontDefault();
 #ifdef _WIN32
   if (GetFileAttributesW(L"C:\\Windows\\Fonts\\segoeui.ttf") != INVALID_FILE_ATTRIBUTES)
     g_settings_body_font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\segoeui.ttf", 16.0f);
+  settings_merge_script_font(g_settings_body_font, 16.0f);
   if (g_settings_body_font) io.FontDefault = g_settings_body_font;
   if (GetFileAttributesW(L"C:\\Windows\\Fonts\\lucon.ttf") != INVALID_FILE_ATTRIBUTES)
     g_settings_classic_font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\lucon.ttf", 16.0f);
@@ -3906,6 +3949,7 @@ void settings_context_create(void* window, bool open_at_startup) {
                             "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"};
     for (const char* path : bodies)
       if (std::filesystem::exists(path)) { g_settings_body_font = io.Fonts->AddFontFromFileTTF(path, 16.0f); break; }
+    settings_merge_script_font(g_settings_body_font, 16.0f);
     if (g_settings_body_font) io.FontDefault = g_settings_body_font;
     const char* monos[] = {"/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
                            "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
@@ -3917,6 +3961,7 @@ void settings_context_create(void* window, bool open_at_startup) {
   const std::string heading_font_path = ui_source_asset_path("gd_melee", "kit/SourceSans3-Black.otf");
   if (std::filesystem::exists(heading_font_path))
     g_settings_heading_font = io.Fonts->AddFontFromFileTTF(heading_font_path.c_str(), 28.0f);
+  settings_merge_script_font(g_settings_heading_font, 28.0f);
   if (std::filesystem::exists(heading_font_path))   // the Lab view's percent, drawn large: rasterised at that size
     {
       // The Lab view's HUD is Slippi Lab's: bold 15 px sans-serif, which a browser on Windows draws in
@@ -3967,7 +4012,9 @@ void settings_context_create(void* window, bool open_at_startup) {
       return io.Fonts->AddFontFromFileTTF(p.c_str(), px);
     };
     g_settings_rui_heading_font = try_rui_font("BarlowCondensed-Bold.ttf", 24.0f);
+    settings_merge_script_font(g_settings_rui_heading_font, 24.0f);
     g_settings_rui_body_font = try_rui_font("Barlow-Medium.ttf", 16.5f);  // DIRECTION 6.13: >= 16px body
+    settings_merge_script_font(g_settings_rui_body_font, 16.5f);
     g_settings_rui_mono_font = try_rui_font("JetBrainsMono-Medium.ttf", 13.0f);
   }
   if (!gx::redesigned_ui::load_fonts(io.Fonts, [](const char* file) {
@@ -7908,7 +7955,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       const int requested_old_tab = state.active_tab;
       if (ImGui::BeginTabBar("settings_tabs")) {
         for (int i = 0; i < 8; ++i) {
-          if (settings_widgets::BeginTabItem(tabs[i], nullptr, !old_tabs_initialized && requested_old_tab == i ? ImGuiTabItemFlags_SetSelected : 0)) {
+          if (settings_widgets::BeginTabItem(settings_lang::widget_label(tabs[i]), nullptr, !old_tabs_initialized && requested_old_tab == i ? ImGuiTabItemFlags_SetSelected : 0)) {
             state.active_tab = i;
             ImGui::EndTabItem();
           }
@@ -7926,8 +7973,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         ImGui::PushID(i);
         ImGui::PushStyleColor(ImGuiCol_Button, selected ? ImVec4(.34f,.23f,.58f,1.0f) :
                                                         ImVec4(.10f,.18f,.29f,1.0f));
-        const ImVec2 label_size=ImGui::CalcTextSize(legacy_tabs[i]);
-        if (settings_widgets::Button(legacy_tabs[i], ImVec2(label_size.x + 18.0f, 23.0f)))
+        const ImVec2 label_size=ImGui::CalcTextSize(settings_lang::text(legacy_tabs[i]));
+        if (settings_widgets::Button(settings_lang::widget_label(legacy_tabs[i]), ImVec2(label_size.x + 18.0f, 23.0f)))
           state.active_tab = i;
         ImGui::PopStyleColor();
         ImGui::PopID();
@@ -7994,7 +8041,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           cursor_x = na.x + 8.0f;
         }
         gx::redesigned::settings_theme::draw_nav_item(nav_dl, nav_font, na, nb,
-                                                      rui_nav_labels[i], selected, hovered, accent,
+                                                      settings_lang::text(rui_nav_labels[i]), selected, hovered, accent,
                                                       /*draw_tri=*/false, rui_nav_focused);
         ImGui::PopID();
       }
@@ -8175,7 +8222,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 40.0f);
       ImGui::PushFont(settings_heading_font());
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(settings_accent(4)), "%s",
-                         wide_titles[state.active_tab]);
+                         settings_lang::text(wide_titles[state.active_tab]));
       ImGui::PopFont();
       ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 8.0f);
       ImGui::Spacing();
@@ -8183,7 +8230,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
                options.overlay_style != 3 && !classic_menu && !redesigned_detail_theme) {
     ImGui::PushFont(settings_heading_font());
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(settings_accent(options.overlay_style)),
-                       "%s", titles[state.active_tab]);
+                       "%s", settings_lang::text(titles[state.active_tab]));
     ImGui::PopFont();
     ImGui::Separator();
     }

@@ -12,7 +12,9 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <string>
 #include <thread>
@@ -89,16 +91,7 @@ inline Encoded encode(const std::filesystem::path& p) {
   return e;
 }
 
-inline void append_jpg(int w, int h, const std::vector<uint8_t>& jpg) {
-  Avi& a = g_avi;
-  if (jpg.empty()) return;
-  if (!a.f) {
-    a.f = std::fopen((g_dir / "framedump0.avi").string().c_str(), "wb+");
-    if (!a.f) return;
-    a.w = w; a.h = h;
-    write_header(a);
-  }
-  if (w != a.w || h != a.h) return;   // a resize mid-replay: the frame is left out rather than breaking the file
+inline void write_chunk(Avi& a, const std::vector<uint8_t>& jpg) {
   const long at = std::ftell(a.f);
   tag(a.f, "00dc"); put32(a.f, (uint32_t)jpg.size()); std::fwrite(jpg.data(), 1, jpg.size(), a.f);
   a.index.push_back({(uint32_t)(at - (a.movi_at + 4)), (uint32_t)jpg.size()});
@@ -106,11 +99,81 @@ inline void append_jpg(int w, int h, const std::vector<uint8_t>& jpg) {
   ++a.frames;
 }
 
-inline void append(const std::vector<uint8_t>& rgb, int w, int h) {
+inline std::vector<uint8_t> jpeg(const std::vector<uint8_t>& rgb, int w, int h) {
   std::vector<uint8_t> jpg;
   stbi_write_jpg_to_func(jpg_out, &jpg, w, h, 3, rgb.data(), 90);
   if (jpg.size() & 1) jpg.push_back(0);
-  append_jpg(w, h, jpg);
+  return jpg;
+}
+
+// A frame of another size, stretched to w x h (bilinear).
+inline std::vector<uint8_t> resize(const std::vector<uint8_t>& rgb, int sw, int sh, int w, int h) {
+  std::vector<uint8_t> out((size_t)w * h * 3);
+  for (int y = 0; y < h; ++y) {
+    const float fy = std::max(0.0f, (y + 0.5f) * sh / h - 0.5f);
+    const int y0 = std::min((int)fy, sh - 1), y1 = std::min(y0 + 1, sh - 1);
+    const float ty = fy - y0;
+    for (int x = 0; x < w; ++x) {
+      const float fx = std::max(0.0f, (x + 0.5f) * sw / w - 0.5f);
+      const int x0 = std::min((int)fx, sw - 1), x1 = std::min(x0 + 1, sw - 1);
+      const float tx = fx - x0;
+      for (int c = 0; c < 3; ++c) {
+        const auto px = [&](int xx, int yy) { return (float)rgb[((size_t)yy * sw + xx) * 3 + c]; };
+        const float top = px(x0, y0) + (px(x1, y0) - px(x0, y0)) * tx;
+        const float bottom = px(x0, y1) + (px(x1, y1) - px(x0, y1)) * tx;
+        out[((size_t)y * w + x) * 3 + c] = (uint8_t)std::lround(top + (bottom - top) * ty);
+      }
+    }
+  }
+  return out;
+}
+
+// The first frames may come at another size than the rest: the window opens at its default size (1280 x 960)
+// and only then takes its saved size or goes full screen. A video that starts so is started again at the new size
+// (its first frames become black ones, so the sound stays in step); a later resize is stretched to the video's size.
+// Before 12-12 such frames were left out, and an export whose first frame came early was one frame long.
+constexpr uint32_t kRestartFrames = 600;   // within the first 10 s: the window was still settling
+
+inline bool open_avi(int w, int h) {
+  Avi& a = g_avi;
+  if (a.f) std::fclose(a.f);
+  a = Avi{};
+  a.f = std::fopen((g_dir / "framedump0.avi").string().c_str(), "wb+");
+  if (!a.f) return false;
+  a.w = w; a.h = h;
+  write_header(a);
+  return true;
+}
+
+// `rgb` is the frame's picture when the caller still has it (a frame of another size needs it); else it is read
+// again from `ppm`.
+inline void append_jpg(int w, int h, const std::vector<uint8_t>& jpg, const std::filesystem::path& ppm = {}) {
+  Avi& a = g_avi;
+  if (jpg.empty()) return;
+  if (!a.f && !open_avi(w, h)) return;
+  if (w != a.w || h != a.h) {
+    if (a.frames < kRestartFrames) {
+      const uint32_t before = a.frames;
+      if (!open_avi(w, h)) return;
+      const std::vector<uint8_t> black = jpeg(std::vector<uint8_t>((size_t)w * h * 3, 0), w, h);
+      for (uint32_t i = 0; i < before; ++i) write_chunk(a, black);
+    } else {
+      int pw = 0, ph = 0; std::vector<uint8_t> rgb;
+      if (ppm.empty() || !read_ppm(ppm, pw, ph, rgb) || pw != w || ph != h) return;
+      write_chunk(a, jpeg(resize(rgb, w, h, a.w, a.h), a.w, a.h));
+      return;
+    }
+  }
+  write_chunk(a, jpg);
+}
+
+inline void append(const std::vector<uint8_t>& rgb, int w, int h) {
+  Avi& a = g_avi;
+  if (a.f && (w != a.w || h != a.h) && a.frames >= kRestartFrames) {
+    write_chunk(a, jpeg(resize(rgb, w, h, a.w, a.h), a.w, a.h));
+    return;
+  }
+  append_jpg(w, h, jpeg(rgb, w, h));
 }
 
 // Threads that encode JPEGs at once: one when paced (60 a second is easy), more when the replay runs unpaced.
@@ -126,7 +189,9 @@ inline void drain(bool all) {
   std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(g_dir, ec))
     if (e.path().extension() == ".ppm" && e.path().filename().string().rfind("fd_", 0) == 0) ready.push_back(e.path());
-  std::sort(ready.begin(), ready.end());
+  // By frame number: the names have five digits, so past frame 99999 (27 minutes) the text order is wrong.
+  const auto number = [](const std::filesystem::path& p) { return std::strtoull(p.stem().string().c_str() + 3, nullptr, 10); };
+  std::sort(ready.begin(), ready.end(), [&](const auto& x, const auto& y) { return number(x) < number(y); });
   if (!all && !ready.empty()) ready.pop_back();   // the newest may still be being written
   const size_t threads = encoders();
   for (size_t at = 0; at < ready.size(); at += threads) {
@@ -139,7 +204,7 @@ inline void drain(bool all) {
       for (auto& t : pool) t.join();
     }
     for (size_t i = 0; i < n; ++i) {   // in order: the file names sort by frame
-      append_jpg(done[i].w, done[i].h, done[i].jpg);
+      append_jpg(done[i].w, done[i].h, done[i].jpg, ready[at + i]);
       std::filesystem::remove(ready[at + i], ec);
     }
   }

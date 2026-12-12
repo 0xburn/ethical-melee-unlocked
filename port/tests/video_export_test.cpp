@@ -122,6 +122,52 @@ int main() {
     CHECK(in_order);
   }
 
+  // The window opens at its default size and then takes another (12-12: the export was one frame long). Early
+  // frames of the first size become black ones at the new size, so the count (and the sound's step) is kept; a
+  // resize later on is stretched to the video's size. All frames are kept either way.
+  {
+    const fs::path sized = dir / "resized";
+    render_dump::start(sized.u8string());
+    int n = 0;
+    const auto frame = [&](int w, int h, uint8_t red) {
+      char name[32];
+      std::snprintf(name, sizeof name, "fd_%05d.ppm", n++);
+      write_ppm(sized / name, w, h, red, 0, 200);
+    };
+    for (int i = 0; i < 3; ++i) frame(64, 48, 0);            // the window as it opens
+    for (int i = 0; i < 700; ++i) frame(80, 60, 160);        // its own size
+    for (int i = 0; i < 5; ++i) frame(40, 30, 240);          // resized late
+    render_dump::finish();
+    video_export::FileSource avi(sized / "framedump0.avi");
+    video_export::AviFrames frames;
+    std::string why;
+    CHECK(video_export::parse_avi(avi, frames, &why));
+    CHECK(frames.width == 80 && frames.height == 60);
+    CHECK(frames.frames.size() == 708);
+    Recorder r;
+    CHECK(video_export::mux(sized, sized / "out.mp4", r, nullptr, &why));
+    CHECK(r.pictures.size() == 708 && r.first_pixel.size() == 708 * 3);
+    if (r.first_pixel.size() == 708 * 3) {
+      CHECK(r.first_pixel[0] < 16 && r.first_pixel[2] < 16);                  // black in place of the first size
+      CHECK(std::abs(int(r.first_pixel[3 * 3]) - 160) < 12);                  // then the picture
+      CHECK(std::abs(int(r.first_pixel[707 * 3]) - 240) < 12 && std::abs(int(r.first_pixel[707 * 3 + 2]) - 200) < 12);
+    }
+  }
+
+  // Past frame 99999 the names sort by number, not as text.
+  {
+    const fs::path many = dir / "many";
+    fs::create_directories(many);
+    write_ppm(many / "fd_99999.ppm", 16, 16, 40, 0, 0);
+    write_ppm(many / "fd_100000.ppm", 16, 16, 200, 0, 0);
+    render_dump::start(many.u8string());
+    render_dump::finish();
+    Recorder r;
+    std::string why;
+    CHECK(video_export::mux(many, many / "out.mp4", r, nullptr, &why));
+    CHECK(r.first_pixel.size() == 6 && std::abs(int(r.first_pixel[0]) - 40) < 12 && std::abs(int(r.first_pixel[3]) - 200) < 12);
+  }
+
   // Half a second of sound at 32 kHz plus a little more than the picture runs.
   write_wav(dir / "dspdump.wav", 32000, 32000 / 2 + 400, true);
   {

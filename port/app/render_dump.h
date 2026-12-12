@@ -2,6 +2,10 @@
 // already writes as WAV (--audio-dump <dir>/dspdump.wav), the two files slp2mp4 reads from Slippi Dolphin.
 // The renderer saves each presented frame as <dir>/fd_<n>.ppm (--capture, every frame); this streamer turns each
 // one into a JPEG frame of the AVI and deletes it at once, so a long replay never fills the disk.
+// --dump-unpaced (the launchers' Export video): the replay runs as fast as it can be drawn instead of at 60 frames a
+// second. Every frame is still drawn and saved (main.cpp draws on the game thread then), the sound is the game's own
+// at console time, so both come out exactly as at normal speed; the JPEG work is spread over several threads, and the
+// game waits (wait_for_room) whenever the frames saved but not yet encoded pile up.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <algorithm>
@@ -68,13 +72,26 @@ inline bool read_ppm(const std::filesystem::path& p, int& w, int& h, std::vector
 }
 
 inline std::atomic<bool> g_on{false}, g_stop{false};
+inline std::atomic<bool> g_unpaced{false};   // --dump-unpaced: faster than real time, see above
 inline std::atomic<bool> g_cout{false};   // --cout: [GAME_END_FRAME] / [CURRENT_FRAME] lines on stdout
 inline std::thread g_thread;
 inline std::filesystem::path g_dir;
 inline Avi g_avi;
 
-inline void append(const std::vector<uint8_t>& rgb, int w, int h) {
+// One saved frame, encoded: its size and the JPEG (empty when the PPM could not be read).
+struct Encoded { int w = 0, h = 0; std::vector<uint8_t> jpg; };
+
+inline Encoded encode(const std::filesystem::path& p) {
+  Encoded e; std::vector<uint8_t> rgb;
+  if (!read_ppm(p, e.w, e.h, rgb)) return e;
+  stbi_write_jpg_to_func(jpg_out, &e.jpg, e.w, e.h, 3, rgb.data(), 90);
+  if (e.jpg.size() & 1) e.jpg.push_back(0);
+  return e;
+}
+
+inline void append_jpg(int w, int h, const std::vector<uint8_t>& jpg) {
   Avi& a = g_avi;
+  if (jpg.empty()) return;
   if (!a.f) {
     a.f = std::fopen((g_dir / "framedump0.avi").string().c_str(), "wb+");
     if (!a.f) return;
@@ -82,14 +99,25 @@ inline void append(const std::vector<uint8_t>& rgb, int w, int h) {
     write_header(a);
   }
   if (w != a.w || h != a.h) return;   // a resize mid-replay: the frame is left out rather than breaking the file
-  std::vector<uint8_t> jpg;
-  stbi_write_jpg_to_func(jpg_out, &jpg, w, h, 3, rgb.data(), 90);
-  if (jpg.size() & 1) jpg.push_back(0);
   const long at = std::ftell(a.f);
   tag(a.f, "00dc"); put32(a.f, (uint32_t)jpg.size()); std::fwrite(jpg.data(), 1, jpg.size(), a.f);
   a.index.push_back({(uint32_t)(at - (a.movi_at + 4)), (uint32_t)jpg.size()});
   if (jpg.size() > a.max_chunk) a.max_chunk = (uint32_t)jpg.size();
   ++a.frames;
+}
+
+inline void append(const std::vector<uint8_t>& rgb, int w, int h) {
+  std::vector<uint8_t> jpg;
+  stbi_write_jpg_to_func(jpg_out, &jpg, w, h, 3, rgb.data(), 90);
+  if (jpg.size() & 1) jpg.push_back(0);
+  append_jpg(w, h, jpg);
+}
+
+// Threads that encode JPEGs at once: one when paced (60 a second is easy), more when the replay runs unpaced.
+inline unsigned encoders() {
+  if (!g_unpaced.load()) return 1;
+  const unsigned n = std::thread::hardware_concurrency();
+  return n > 3 ? std::min(n - 2, 8u) : 1;
 }
 
 // Every saved frame in order, oldest first; `all` also takes the newest (the renderer is done with it).
@@ -100,20 +128,49 @@ inline void drain(bool all) {
     if (e.path().extension() == ".ppm" && e.path().filename().string().rfind("fd_", 0) == 0) ready.push_back(e.path());
   std::sort(ready.begin(), ready.end());
   if (!all && !ready.empty()) ready.pop_back();   // the newest may still be being written
-  for (const auto& p : ready) {
-    int w = 0, h = 0; std::vector<uint8_t> rgb;
-    if (read_ppm(p, w, h, rgb)) append(rgb, w, h);
-    std::filesystem::remove(p, ec);
+  const size_t threads = encoders();
+  for (size_t at = 0; at < ready.size(); at += threads) {
+    const size_t n = std::min(threads, ready.size() - at);
+    std::vector<Encoded> done(n);
+    if (n == 1) done[0] = encode(ready[at]);
+    else {
+      std::vector<std::thread> pool;
+      for (size_t i = 0; i < n; ++i) pool.emplace_back([&, i] { done[i] = encode(ready[at + i]); });
+      for (auto& t : pool) t.join();
+    }
+    for (size_t i = 0; i < n; ++i) {   // in order: the file names sort by frame
+      append_jpg(done[i].w, done[i].h, done[i].jpg);
+      std::filesystem::remove(ready[at + i], ec);
+    }
   }
+}
+
+// The saved frames the streamer has not taken yet.
+inline size_t waiting() {
+  size_t n = 0;
+  std::error_code ec;
+  for (const auto& e : std::filesystem::directory_iterator(g_dir, ec))
+    if (e.path().extension() == ".ppm" && e.path().filename().string().rfind("fd_", 0) == 0) ++n;
+  return n;
+}
+
+// Game thread, once a frame (--dump-unpaced only): wait while more frames are saved than the encoders can take at
+// once, so an unpaced replay never fills the disk with PPMs (a 1080p frame is 6 MB) and stays as fast as the encoding.
+inline void wait_for_room() {
+  if (!g_on.load() || !g_unpaced.load()) return;
+  const size_t room = 3 * (size_t)encoders() + 2;
+  while (waiting() > room && !g_stop.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 inline void start(const std::string& dir) {
   g_dir = std::filesystem::u8path(dir);
+  g_avi = Avi{};
+  g_stop = false;
   std::error_code ec;
   std::filesystem::create_directories(g_dir, ec);
   g_on = true;
   g_thread = std::thread([] {
-    while (!g_stop.load()) { drain(false); std::this_thread::sleep_for(std::chrono::milliseconds(15)); }
+    while (!g_stop.load()) { drain(false); std::this_thread::sleep_for(std::chrono::milliseconds(g_unpaced.load() ? 2 : 15)); }
   });
 }
 

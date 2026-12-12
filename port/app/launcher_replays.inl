@@ -757,9 +757,9 @@ void export_replay_video(const std::filesystem::path& file) {
   fs::create_directories(work,ec);
   g_export.work=work.wstring(); g_export.out=out.wstring(); g_export.name=file.filename().u8string();
   g_replay_playing.clear();
-  if(replay_start(file,0,0,L" --output-directory \""+work.wstring()+L"\" --volume 0")!=ReplayStart::Started) { fs::remove_all(work,ec); return; }
+  if(replay_start(file,0,0,L" --output-directory \""+work.wstring()+L"\" --dump-unpaced --volume 0")!=ReplayStart::Started) { fs::remove_all(work,ec); return; }
   g_export.rendering=true;
-  replay_status("Exporting "+g_export.name+": the replay plays through once at normal speed. Closing its window cancels.");
+  replay_status("Exporting "+g_export.name+": the replay plays through once, as fast as your PC can draw it. Closing its window cancels.");
 }
 // The game ended while exporting: join the files on a worker thread, or clean up after a stop.
 void video_export_game_ended(DWORD code) {
@@ -876,7 +876,7 @@ ReplayStart replay_start(const std::filesystem::path& file,int place=0,int count
   std::wstring command=widen("\""+exe+"\""+game_args()+" --sys-dir \""+sys+"\" --replay \"")+file.wstring()+L"\"";
   // The viewer finds "<replay>.trace" beside the replay itself and shows the session's own timing.
   if(g_replay_as_played&&replay_trace_exists(file)) command+=L" --as-experienced";
-  command+=extra;   // Export video: --output-directory and --volume 0
+  command+=extra;   // Export video: --output-directory, --dump-unpaced and --volume 0
   // Test runs only (MELEE_LAUNCHER_TEST), as for Play: extra game arguments (hidden, muted) and the
   // command line written to a file, so a queue can be checked without a window opening.
   if(g_launcher_test) {

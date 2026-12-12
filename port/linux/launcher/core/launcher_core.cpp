@@ -678,12 +678,12 @@ void video_export_start(const fs::path& file) {
   g_export.out = out.string();
   g_export.work = work.string();
   g_replay_playing.clear();
-  if (replay_start(file, {"--output-directory", work.string(), "--volume", "0"}) != ReplayStart::Started) {
+  if (replay_start(file, {"--output-directory", work.string(), "--dump-unpaced", "--volume", "0"}) != ReplayStart::Started) {
     fs::remove_all(work, ec);
     return;
   }
   g_export.rendering = true;
-  status("Exporting " + g_export.replay + ": the replay plays through once at normal speed. Closing its window cancels.");
+  status("Exporting " + g_export.replay + ": the replay plays through once, as fast as your PC can draw it. Closing its window cancels.");
 }
 
 // The game has ended while exporting: join the files, or clean up after a stop.

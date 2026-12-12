@@ -2316,6 +2316,7 @@ static int melee_main(int argc, char** argv) {
     // that mean nothing here (Dolphin's video backend, its seek bar, its user folder).
     else if (a == "--output-directory") render_dump_dir = next();
     else if (a == "--cout") render_dump::g_cout = true;
+    else if (a == "--dump-unpaced") render_dump::g_unpaced = true;   // with --output-directory: faster than real time
     else if (a == "--video_backend" || a == "--user") (void)next();
     else if (a == "--hide-seekbar") {}
 #else
@@ -2768,6 +2769,17 @@ static int melee_main(int argc, char** argv) {
     render_dump::start(render_dump_dir);
     std::atexit([] { render_dump::finish(); });
     gx::RenderOptions::force_clean_replays().store(true);   // no viewer buttons or overlays in the video
+    // --dump-unpaced (Export video): the replay as fast as it can be drawn. Every frame must still be drawn and saved
+    // once, so the game draws on its own thread (the render thread shows only the newest of frames that come faster
+    // than it presents), with no V-Sync and none of the host's 60 Hz pacing. The sound is the game's own at console
+    // time, so the WAV is the same as at normal speed. render_dump::wait_for_room holds the game when encoding is behind.
+    if (render_dump::g_unpaced.load()) {
+      o.fast = true;
+      threaded = false;
+      gfx.vsync = false;
+      gfx.vsync_auto = false;
+      gfx.fps_cap = 0;
+    }
   }
   bool window_made = false;
   auto make_window = [&] {

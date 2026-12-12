@@ -345,15 +345,17 @@ Add `--hidden` to play it without a window, and `--volume 0` for no sound.
 ### Export a replay as a video
 
 Right-click a replay on the launcher's Replays page and choose **Export video (MP4)**. The replay plays
-through once at normal speed (closing its window cancels), then it is saved as an H.264 + AAC MP4 in
+through once as fast as your PC can draw it, with every frame and all of the sound kept (closing its window
+cancels), then it is saved as an H.264 + AAC MP4 in
 `Videos\Melee Unlocked` (Linux: `~/Videos/Melee Unlocked`, or a `Videos` folder beside the replays). The
 viewer's buttons and overlays are left out of the video. Windows uses its own Media Foundation encoders (on
 Windows N editions, install the Media Feature Pack); Linux uses the FFmpeg libraries the game already ships.
 
-The same two steps from the command line: render the replay into a folder, then join it into one file.
+The same two steps from the command line: render the replay into a folder, then join it into one file. Leave out
+`--dump-unpaced` to render at normal speed.
 
 ```powershell
-melee_source.exe --iso "C:/path/to/melee.iso" --replay "C:/path/to/Game.slp" --output-directory work --volume 0
+melee_source.exe --iso "C:/path/to/melee.iso" --replay "C:/path/to/Game.slp" --output-directory work --dump-unpaced --volume 0
 melee_source.exe --mux-video work "Game.mp4"
 ```
 

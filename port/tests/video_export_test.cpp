@@ -95,6 +95,33 @@ int main() {
     CHECK(frames.frames.size() == 30);
   }
 
+  // --dump-unpaced: the game saves frames as fast as it can and waits for room; the JPEGs are encoded on several
+  // threads and still land in the AVI in order, and the saved frames never pile up past the room.
+  {
+    const fs::path fast = dir / "unpaced";
+    render_dump::g_unpaced = true;
+    render_dump::start(fast.u8string());
+    const size_t room = 3 * (size_t)render_dump::encoders() + 2;
+    size_t most = 0;
+    for (int i = 0; i < 240; ++i) {
+      render_dump::wait_for_room();
+      most = std::max(most, render_dump::waiting());
+      char name[32];
+      std::snprintf(name, sizeof name, "fd_%05d.ppm", i);
+      write_ppm(fast / name, 320, 240, uint8_t((i % 30) * 8), 0, 200);
+    }
+    render_dump::finish();
+    render_dump::g_unpaced = false;
+    CHECK(most <= room);
+    Recorder r;
+    std::string why;
+    CHECK(video_export::mux(fast, fast / "out.mp4", r, nullptr, &why));
+    CHECK(r.pictures.size() == 240);
+    bool in_order = r.first_pixel.size() == 240 * 3;
+    for (size_t i = 0; in_order && i < 240; ++i) in_order = std::abs(int(r.first_pixel[i * 3]) - int((i % 30) * 8)) < 12;
+    CHECK(in_order);
+  }
+
   // Half a second of sound at 32 kHz plus a little more than the picture runs.
   write_wav(dir / "dspdump.wav", 32000, 32000 / 2 + 400, true);
   {

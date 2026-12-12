@@ -695,16 +695,21 @@ void update_discord_presence(bool force = false) {
   host::discord::publish(p);
 }
 
-void consume_discord_join() {
-  if (!host::discord::enabled() || yougame::session()) return;   // YouGame invites come through YouGame
-  const std::string code = host::discord::take_join_code();
-  if (code.empty() || !g_direct_codes) return;
-  // Queue it for the Direct screen and remember it for the next Direct matchmaking command. The
-  // latter makes the invite usable even if the player accepts the suggestion without typing it.
+// Queue a code for the Direct screen and remember it for the next Direct matchmaking command. The
+// latter makes it usable even if the player accepts the suggestion without typing it.
+bool suggest_direct(const std::string& code) {
+  if (code.empty() || !g_direct_codes) return false;
   g_direct_codes->AddOrUpdateCode(code);
   g_discord_join_code = code;
   g_discord_join_expires_ms = time_ms() + 5 * 60 * 1000;
-  host::log("slippi: Discord invite from %s; it is now the first suggestion under Online > Direct", code.c_str());
+  return true;
+}
+
+void consume_discord_join() {
+  if (!host::discord::enabled() || yougame::session()) return;   // YouGame invites come through YouGame
+  const std::string code = host::discord::take_join_code();
+  if (suggest_direct(code))
+    host::log("slippi: Discord invite from %s; it is now the first suggestion under Online > Direct", code.c_str());
 }
 
 bool discord_join_pending() {
@@ -3211,6 +3216,22 @@ void handle_report_game(const uint8_t* p) {
       pr.character_id = info_block[0x60 + 0x24 * i]; pr.color_id = info_block[0x63 + 0x24 * i];
       pr.starting_stocks = info_block[0x62 + 0x24 * i]; pr.starting_percent = be16(info_block + 0x70 + 0x24 * i);
       r.players.push_back(pr);
+    }
+    {
+      // Plugin API 2: every online game, a local test peering's and YouGame's too (game thread).
+      MuGameResult g{};
+      g.size = sizeof g; g.online_mode = mode; g.frames = frames; g.game_index = game_index; g.winner = winner;
+      g.end_method = end_method; g.lras = lras; g.stage = stage; g.local_port = local_player_index();
+      g.match_id = r.match_id.c_str();
+      std::string codes[4];
+      for (const auto& player : g_recent_mm_result.players)
+        if (player.port >= 1 && player.port <= 4) codes[player.port - 1] = player.connect_code;
+      for (int i = 0; i < 4; ++i) {
+        const report::PlayerReport& pr = r.players[i];
+        g.players[i] = {pr.slot_type != 3 ? 1 : 0, pr.character_id, pr.color_id, pr.stocks_remaining, (float)pr.damage_done,
+                        pr.uid.c_str(), codes[i].c_str()};
+      }
+      mu_plugin::game_ended(g);
     }
     // A local two-instance test peering never went through Slippi's matchmaking, so there is no
     // server-side match: reporting it would file a fake game under the signed-in account.
@@ -5770,6 +5791,34 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
              (uint8_t)host::mouse_menu::hand_covered()};   // 8th: the window's hand is on top, the game hides its own
         return true;
       }
+      // The plugins' rows on the Slippi page (mu_plugin.h online_row_add; sourceport/game/shim/mu_online_pages.inc).
+      // 0x90: the rows. Reply: serial (u32 BE, changes with any row), n (0-4), then per row: enabled, 24 bytes of its
+      //   label and 64 of its hint (ASCII, NUL padded). 0x91 row half: half (0 or 1) of that row's label art
+      //   (menu_label_art, as 0x61). 0x92 row: that row was chosen (reply 1 when a plugin took it).
+      if (payload_len >= 1 && payload[0] >= 0x90 && payload[0] <= 0x92) {
+        std::vector<mu_plugin::OnlineRow> rows;
+        const uint32_t serial = mu_plugin::online_rows(&rows);
+        q.clear();
+        if (payload[0] == 0x90) {
+          const size_t n = std::min<size_t>(rows.size(), MU_ONLINE_ROWS_MAX);
+          q = {(uint8_t)(serial >> 24), (uint8_t)(serial >> 16), (uint8_t)(serial >> 8), (uint8_t)serial, (uint8_t)n};
+          for (size_t i = 0; i < n; ++i) {
+            std::string l = rows[i].label.substr(0, 24), h = rows[i].hint.substr(0, 63);
+            l.resize(24, '\0'); h.resize(64, '\0');
+            q.push_back(rows[i].enabled ? 1 : 0);
+            q.insert(q.end(), l.begin(), l.end());
+            q.insert(q.end(), h.begin(), h.end());
+          }
+        } else if (payload[0] == 0x91 && payload_len >= 3) {
+          const uint8_t row = payload[1], half = payload[2] ? 1 : 0;
+          const std::vector<uint8_t> art = menu_label_art::make(row < rows.size() ? rows[row].label : std::string());
+          if (art.size() == (size_t)menu_label_art::kBytes)
+            q.assign(art.begin() + half * (menu_label_art::kBytes / 2), art.begin() + (half + 1) * (menu_label_art::kBytes / 2));
+        } else if (payload[0] == 0x92 && payload_len >= 2) {
+          q.assign(1, (uint8_t)mu_plugin::online_row_chosen(payload[1]));
+        }
+        return true;
+      }
       // 0x7B (lobby beta, owner 12-08): the Friends row opens this player's own room at once, as Create a room does.
       if (payload_len >= 1 && payload[0] == 0x7B) {
         q.assign(1, yg_page::on() && yg_page::create_room() ? 1 : 0);
@@ -6389,6 +6438,29 @@ int party_link_name(uint8_t seat, char* out, size_t cap) {
   return 1;
 }
 const bool g_party_link_registered = (mu_plugin::set_link(3, &party_link_up, &party_link_send, &party_link_name), true);
+// Plugin API 2's Direct (mu_plugin.h direct_connect): from practice the practice menu's own search, elsewhere the
+// first suggestion under Online > Direct, as a Discord Join. Game thread.
+int plugin_direct_connect(const char* text) {
+  std::string code, error;
+  if (!text || !native_practice::normalize_direct_code(text, &code, &error)) return MU_DIRECT_REFUSED;
+  if (yougame::session()) return MU_DIRECT_REFUSED;   // YouGame's modes have their own routes
+  if (native_practice::snapshot().can_start) {
+    native_practice::submit_start_direct(code);
+    host::log("plugin: Direct search for %s from practice", code.c_str());
+    return MU_DIRECT_SEARCHING;
+  }
+  if (!g_user) init();
+  if (!suggest_direct(code)) return MU_DIRECT_REFUSED;
+  host::log("plugin: %s is now the first suggestion under Online > Direct", code.c_str());
+  return MU_DIRECT_SUGGESTED;
+}
+void plugin_direct_cancel() {
+  g_discord_join_code.clear();
+  const native_practice::Snapshot s = native_practice::snapshot();
+  if (s.phase != native_practice::Phase::Idle && s.mode == native_practice::MatchMode::Direct) native_practice::submit_cancel();
+}
+const bool g_plugin_online_registered =
+    (mu_plugin::set_online(mu_plugin::Online{&session_mode, &plugin_direct_connect, &plugin_direct_cancel}), true);
 }  // namespace
 
 }  // namespace slippi::online

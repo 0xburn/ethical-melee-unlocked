@@ -2866,8 +2866,11 @@ struct UiSnapshot {
       for (int i = 0; i < 4; ++i) pads[i].button &= static_cast<uint16_t>(~remove);
     }
     // Buttons the overlay holds from the game (window_withhold_buttons), after the overlay's copy.
-    // A plugin's withheld buttons (plugin API 2 withhold_buttons) go the same way.
-    if (const uint16_t withheld = (uint16_t)(g_ui_withheld.load(std::memory_order_relaxed) | mu_plugin::withheld_buttons()))
+    // A plugin's withheld buttons (plugin API 2 withhold_buttons) go the same way, but only outside a match (owner 12-12:
+    // game inputs come first): while fighters simulate (scene_frame, gm_GetFrameCount, counts from 1) a plugin never
+    // takes a button, so one that forgets to let go cannot eat a press mid-game.
+    if (const uint16_t withheld = (uint16_t)(g_ui_withheld.load(std::memory_order_relaxed) |
+                                             (scene_frame == 0 ? mu_plugin::withheld_buttons() : 0u)))
       for (int i = 0; i < 4; ++i) pads[i].button &= static_cast<uint16_t>(~withheld);
     if (!console && g_ui_capture.load()) {
       // UI capture is global, not player-one-only. Keeping ports 2-4 live made menu navigation

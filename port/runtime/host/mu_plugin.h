@@ -86,7 +86,7 @@ typedef struct MuPluginHost {
   void (*direct_cancel)(void);
   // GameCube buttons (PAD bits) the game does not see from any port until this is called again with 0. The plugin
   // still reads them with pad_buttons. For a plugin's own prompt on a menu.
-  void (*withhold_buttons)(uint32_t buttons);
+  void (*withhold_buttons)(uint32_t buttons);   // menus only: ignored while a match runs (game inputs come first)
   // Drawing without Dear ImGui of its own (a plugin in another language): only inside draw_overlay, in the overlay's
   // pixels. rgba: 0xRRGGBBAA. size: the text's height in pixels (0: the overlay's font size). text_width: its width.
   void (*draw_rect)(float x0, float y0, float x1, float y1, uint32_t rgba, float rounding);

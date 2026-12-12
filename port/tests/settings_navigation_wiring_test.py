@@ -281,7 +281,7 @@ static std::atomic<unsigned short> g_ui_withheld{0};
 // The SHFFL online D-pad rule (window.cpp): off here, so it leaves the pads alone.
 #include <cstdint>
 static std::atomic<int> g_shffl_online_dpad{0};
-static unsigned scene_major = 0, scene_minor = 0;
+static unsigned scene_major = 0, scene_minor = 0, scene_frame = 0;
 namespace mu_plugin { static bool media_loaded() { return false; } static uint32_t withheld_buttons() { return 0; } }
 static bool replay_viewing() { return false; }
 namespace host { static std::atomic<bool> g_meleevs_battle{false}; }

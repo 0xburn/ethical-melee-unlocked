@@ -128,7 +128,8 @@ std::string build_session_text(Clock::time_point at) {
   o << "Melee Unlocked: Send logs from inside the game\n"
     << "Opened at " << stamp(at) << " (the lines below end there)\n"
     << "Version " << MELEE_PORT_VERSION << " | " << narrow(window_title_debug()) << "\n"
-    << "Beta lobby: " << (lobby_beta() ? "on" : "off") << "\n";
+    << "Beta lobby: " << (lobby_beta() ? "on" : "off") << "\n"
+    << "Opponent stages: " << ([] { const char* v = std::getenv("MELEE_SB_DOWNLOADS"); return v && v[0] == '1' && v[1] == 0; }() ? "on" : "off") << "\n";
   char sc[96]; std::snprintf(sc, sizeof sc, "Scene: major 0x%X minor 0x%X, match frame %u\n", major, minor, match_frame);
   o << sc;
   // The last 12 s of online frames (empty offline): ping, rollbacks, waits, the local inputs as sent.

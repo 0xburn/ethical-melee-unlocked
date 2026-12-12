@@ -77,9 +77,11 @@ enum Act { A_BUILD_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_STATUS, A_RAIL
            A_CHAT_TIMES, A_PMENU_CLOSE, A_PMENU_KEEP, A_PMENU_ITEM,
            A_DM_TAB, A_DM_FOCUS, A_DM_CLOSE, A_DM_STYLE, A_DM_ADD, A_DM_SEND, A_DM_JOIN, A_CHAT_PARTY, A_CHAT_RAIL_KEEP,
            A_DM_PICK, A_DM_PICK_ITEM, A_DM_PICK_KEEP, A_DM_DRAG, A_SPLIT,
-           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
+           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
 // The lobby beta (set_beta, launcher_beta.h): the RS7 Play page and the PF2 rail. Off: this look exactly as before.
 bool g_beta = false;
+bool g_sb_downloads = false;               // Stage Builder: "Opponent stages" (launcher.cpp toggle_sb_downloads)
+std::function<void()> g_sb_downloads_toggle;
 std::function<void()> g_beta_toggle;   // set_beta_switch: the sidebar's beta button (launcher.cpp toggle_lobby_beta)
 bool g_chat_times = true;                              // the beta chat's Times switch
 int g_pmenu = -1; double g_pmenu_x = 0, g_pmenu_y = 0;
@@ -334,6 +336,12 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     const bool on = g_beta;
     frame_button(dc, 12, 52.5 + 40 * 6 + 8, 191 + o, 34, on ? L"Leave the Beta" : L"Try the Beta lobby", 16, A_BETA);
     beta_h = 34 + 8;
+  }
+  // Stage Builder's "Opponent stages" switch, right under the Beta's, the same way.
+  if (g_sb_downloads_toggle) {
+    frame_button(dc, 12, 52.5 + 40 * 6 + 8 + beta_h, 191 + o, 34,
+                 g_sb_downloads ? L"Opponent stages: On" : L"Opponent stages: Off", 16, A_SB_DOWNLOADS);
+    beta_h += 34 + 8;
   }
   // you, then the tools row
   const double my = (H * 96.0 / dpi()) - 88.5;   // 622.5 in a 711 px window
@@ -1064,6 +1072,7 @@ void act(int a, int arg) {
     case A_ME: launcher::yglobby::open_yougame_page(); return;
     case A_RAIL_ART: if (g_cb.rail_picture) g_cb.rail_picture(); return;
     case A_BETA: if (g_beta_toggle) g_beta_toggle(); return;
+    case A_SB_DOWNLOADS: if (g_sb_downloads_toggle) g_sb_downloads_toggle(); return;
     case A_STATUS:
       if (g_cb.status_click) g_cb.status_click(arg);
       InvalidateRect(g_window, nullptr, FALSE);
@@ -1378,6 +1387,12 @@ bool shown() { return g_window && IsWindowVisible(g_window); }
 void repaint() { if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 void set_busy(std::function<bool()> busy) { g_cb.busy = std::move(busy); repaint(); }
 void set_beta_switch(std::function<void()> toggle) { g_beta_toggle = std::move(toggle); repaint(); }
+void set_sb_downloads_switch(bool on, std::function<void()> toggle) {
+  g_sb_downloads = on;
+  g_sb_downloads_toggle = std::move(toggle);
+  repaint();
+}
+void set_sb_downloads(bool on) { g_sb_downloads = on; repaint(); }
 bool is_compact() { return g_compact; }
 namespace {
 // Draws for another window in its pixels: the skin's units at that window's own DPI while it lasts.

@@ -71,6 +71,7 @@ void test_ini_round_trip(const fs::path& dir) {
              "notesseen=1.0.60\n"
              "activeversion=../escape\n"
              "compressreplays=1\n"
+             "sbdownloads=1\n"
              "replaysort=2\n"
              "replayhideshort=1\n"
              "language=fr\n"
@@ -81,6 +82,7 @@ void test_ini_round_trip(const fs::path& dir) {
   auto o = core::settings::options();
   CHECK(!o.save_replays);
   CHECK(o.compress_replays);
+  CHECK(o.sb_downloads);   // Stage Builder's "Opponent stages", Windows' key
   CHECK(o.replay_sort == 2);
   CHECK(o.replay_hide_short);
   CHECK(!o.replay_as_played);
@@ -100,6 +102,12 @@ void test_ini_round_trip(const fs::path& dir) {
   o.replay_folder = (dir / "Elsewhere").string();
   core::settings::set_options(o);
   CHECK(!core::restart_requested());   // the beta switch did not change
+  CHECK(has_line(read_lines(dir / "launcher.ini"), "sbdownloads=1"));   // kept, read as a known line
+  o.sb_downloads = false;              // "Opponent stages" off: its line goes, and no restart
+  core::settings::set_options(o);
+  CHECK(!core::restart_requested());
+  CHECK(!has_line(read_lines(dir / "launcher.ini"), "sbdownloads=1"));
+  CHECK(!core::settings::options().sb_downloads);
 
   const auto lines = read_lines(dir / "launcher.ini");
   CHECK(has_line(lines, "accent=#8E54EF"));

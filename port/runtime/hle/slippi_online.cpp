@@ -21,6 +21,7 @@
 #include "slippi_arena.h"   // the Lobby: a typed code under YouGame by code (note_direct_code)
 #include "yougame_lobby_setup.h"
 #include "yougame_added_fighters.h"
+#include "sb_stage_wire.h"
 #include "yougame_lobby_screen.h"
 #include "../host/lobby_beta.h"
 #include "yougame_unranked.h"
@@ -5386,7 +5387,104 @@ bool handle(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, std::vect
   return ok;
 }
 
+namespace {
+// Stage Builder custom stages (sb_stage_wire.h): the game's offer as it arrives in parts, and the last answer.
+struct SbStageCmd {
+  sb_stage::Offer offer;
+  std::vector<uint8_t> got;
+} g_sb;
+
+// "Opponent stages" in the launcher (MELEE_SB_DOWNLOADS=1, or --sb-downloads): off by default, so a Direct opponent's
+// custom stage is downloaded only when the player turned it on. Plain getenv, as lobby_beta.h: it must work under
+// YouGame. Offering this player's own stage to others does not depend on it.
+bool sb_downloads_on() {
+  static const bool on = sb_stage::downloads_on(std::getenv("MELEE_SB_DOWNLOADS"));
+  return on;
+}
+
+bool sb_stage_command(const uint8_t* payload, uint32_t len, std::vector<uint8_t>& q) {
+  if (!payload || len < 1 || !sb_stage_advertised()) return false;
+  const uint8_t op = payload[0];
+  switch (op) {
+    case sb_stage::kOpProbe:
+      q.push_back(sb_stage::kVersion);
+      return true;
+    case sb_stage::kOpOfferBegin:
+      if (!g_sb.offer.begin(payload + 1, len - 1)) return false;
+      if (g_sb.offer.total == 0 && g_netplay) g_netplay->SetSbStageOffer(g_sb.offer.key, {});
+      return true;
+    case sb_stage::kOpOfferPart:
+      if (!g_sb.offer.part(payload + 1, len - 1)) return false;
+      if (g_sb.offer.complete() && g_netplay) {
+        g_netplay->SetSbStageOffer(g_sb.offer.key, g_sb.offer.bytes);
+        host::log("sb stage: offering a stage (%u bytes) for this match", (unsigned)g_sb.offer.total);
+      }
+      return true;
+    case sb_stage::kOpFetch:
+      if (len != 1 + sb_stage::kKeyBytes) return false;
+      g_sb.got.clear();
+      if (!sb_downloads_on()) {
+        host::log("sb stage: the opponent's stage is not downloaded: Opponent stages is off in the launcher");
+        q.push_back(sb_stage::kFetchOff);
+        return true;
+      }
+      q.push_back(g_netplay ? (uint8_t)g_netplay->RequestSbStage(payload + 1) : (uint8_t)3);
+      return true;
+    case sb_stage::kOpStatus: {
+      if (len != 1) return false;
+      const int st = g_netplay ? g_netplay->SbStageAnswer(&g_sb.got) : 3;
+      const uint32_t n = st == 1 ? (uint32_t)g_sb.got.size() : 0;
+      q = {(uint8_t)st, (uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n};
+      return true;
+    }
+    case sb_stage::kOpRead:
+      return sb_stage::read_chunk(g_sb.got, payload + 1, len - 1, q);
+    // The agreement with several peers (sb_stage_wire.h Agreement), for a Friends room of 3 to 6.
+    case sb_stage::kOpPeers: {
+      if (len != 1) return false;
+      int takers = 0;
+      const int games = g_netplay ? g_netplay->SbStagePeers(&takers) : 0;
+      const int port = g_netplay ? (int)g_netplay->LocalPlayerPort() : 0xFF;
+      // What kind of match: 2 a YouGame Doubles match (matchmade, its stage drawn by the room), 1 another Friends
+      // lobby match, 0 anything else.
+      const yougame::FriendsLobby lobby = yougame::friends_lobby();
+      const bool planned = lobby.open && lobby.plan && lobby.plan->ok;
+      const uint8_t kind = planned ? (lobby.plan->doubles ? 2 : 1) : 0;
+      q = {(uint8_t)games, (uint8_t)takers, (uint8_t)port, kind};
+      return true;
+    }
+    case sb_stage::kOpSay:
+      if (len != 2 + sb_stage::kKeyBytes || payload[1] < sb_stage::kPropose || payload[1] > sb_stage::kPlain) return false;
+      if (g_netplay) g_netplay->SaySbStage(payload[1], payload + 2);
+      return true;
+    case sb_stage::kOpHeard: {
+      if (len != 1) return false;
+      uint8_t key[sb_stage::kKeyBytes] = {};
+      const int port = g_netplay ? g_netplay->SbStageProposal(key) : -1;
+      q = {(uint8_t)(port >= 0), (uint8_t)(port >= 0 ? port : 0xFF)};
+      q.insert(q.end(), key, key + sb_stage::kKeyBytes);
+      return true;
+    }
+    case sb_stage::kOpTally: {
+      if (len != 2 + sb_stage::kKeyBytes) return false;
+      int answered = 0, have = 0, missing = 0, decision = 0;
+      if (g_netplay) g_netplay->SbStageTally(payload + 1, payload[1 + sb_stage::kKeyBytes], &answered, &have, &missing, &decision);
+      q = {(uint8_t)answered, (uint8_t)have, (uint8_t)missing,
+           (uint8_t)(decision == sb_stage::kPlay ? 1 : decision == sb_stage::kPlain ? 2 : 0)};
+      return true;
+    }
+    case sb_stage::kOpReset:
+      if (len != 1) return false;
+      if (g_netplay) g_netplay->ResetSbStageAgreement();
+      return true;
+    default:
+      return false;
+  }
+}
+}  // namespace
+
 bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, std::vector<uint8_t>& q) {
+  if (cmd == sb_stage::kCommand) return sb_stage_command(payload, payload_len, q);
 #if MU_SQUAD
   // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
   if (cmd == MU_SQUAD_COMMAND) return squad_command(payload, payload_len, q);

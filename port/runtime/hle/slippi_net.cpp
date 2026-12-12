@@ -12,6 +12,7 @@
 #include "slippi_port_inputs.h"
 #include "yougame_lobby_setup.h"
 #include "yougame_added_fighters.h"
+#include "sb_stage_wire.h"
 #include "slippi_online.h"
 #include "slippi_report.h"
 #include "slippi_account.h"
@@ -1050,6 +1051,7 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
         remote_build_[pidx].buffer_depth = has_caps5 && (caps5 & MU_BUILD_CAPS5_BUFFER_DEPTH) != 0;
         remote_build_[pidx].meleevs = has_caps5 && (caps5 & MU_BUILD_CAPS5_MELEEVS) != 0;
         remote_build_[pidx].added_fighters = has_caps5 && (caps5 & MU_BUILD_CAPS5_ADDED_FIGHTERS) != 0;
+        remote_build_[pidx].sb_stage = has_caps5 && (caps5 & MU_BUILD_CAPS5_SB_STAGE) != 0;
         remote_build_[pidx].melee103 = has_caps4 && (caps4 & MU_BUILD_CAPS4_20XX103) != 0;
         remote_build_[pidx].arena_stage_pick = has_caps4 && (caps4 & MU_BUILD_CAPS4_ARENA_STAGE_PICK) != 0;
         remote_build_[pidx].frozen_stadium = has_caps4 && (caps4 & MU_BUILD_CAPS4_FROZEN_STADIUM) != 0;
@@ -1244,6 +1246,61 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       host::log("added fighters: port %u sent %d seat(s) for match key %016llx", m.sender, m.count, (unsigned long long)m.key);
       break;
     }
+    case NP_MSG_MU_SB_STAGE: {
+      // A Stage Builder custom stage (sb_stage_wire.h): only from a connected peer whose build said it sends them.
+      const int sender = SenderPort(peer);
+      const uint8_t pidx = sender >= 0 ? PlayerIdxFromPort((uint8_t)sender) : (uint8_t)0xFF;
+      std::vector<uint8_t> reply;
+      {
+        std::lock_guard<std::mutex> lk(build_mutex_);
+        if (pidx >= remote_player_count_ || pidx >= REMOTE_PLAYER_MAX || !remote_build_[pidx].sb_stage) {
+          break;   // a peer that does not send them (not logged: a peer could fill the log)
+        }
+        SbStage& st = sb_stage_;
+        // Before decoding: a peer sending them in a loop is dropped, so it cannot make this game upload the stage
+        // over and over during the match, nor fill the log (sb_stage_wire.h PeerGuard).
+        sb_stage::PeerGuard& g = st.guard[pidx];
+        const uint64_t now_ms = time_ms();
+        if (!g.allow(now_ms)) {
+          if (!g.warned) host::log("sb stage: port %d sends too many stage messages: dropping them", sender);
+          g.warned = true;
+          break;
+        }
+        sb_stage::Message m;
+        if (packet.size() < 1 || !sb_stage::decode(packet.data() + 1, packet.size() - 1, &m)) {
+          if (!g.warned) host::log("sb stage: malformed message rejected (%u bytes)", (unsigned)packet.size());
+          g.warned = true;
+          break;
+        }
+        if (st.agreement.receive(pidx, sender, m)) {
+          host::log("sb stage: port %d %s", sender,
+                    m.kind == sb_stage::kPropose ? "proposes a custom stage" : m.kind == sb_stage::kHave ? "has the stage" :
+                    m.kind == sb_stage::kMissing ? "lacks the stage" : m.kind == sb_stage::kPlay ? "decided: custom stage" :
+                    "decided: plain stage");
+        } else if (m.kind == sb_stage::kRequest) {
+          const bool match = !st.offer.empty() && std::memcmp(st.offer_key, m.key, sizeof m.key) == 0;
+          const bool have = match && g.send_offer();   // the offer goes to each peer once
+          reply = have ? sb_stage::encode(sb_stage::kData, m.key, st.offer.data(), st.offer.size())
+                       : sb_stage::encode(sb_stage::kNone, m.key);
+          host::log("sb stage: port %d asked for a stage: %s", sender,
+                    have ? "sending it" : match ? "already sent to it" : "not offered here");
+        } else if (st.wanted && std::memcmp(st.want_key, m.key, sizeof m.key) == 0) {
+          if (m.kind == sb_stage::kData && st.got.empty()) {
+            st.got = std::move(m.bytes);
+            host::log("sb stage: port %d sent the stage (%u bytes)", sender, (unsigned)st.got.size());
+          } else if (m.kind == sb_stage::kNone) {
+            ++st.refused;
+          }
+        }
+      }
+      if (!reply.empty()) {
+        auto p = std::make_unique<Packet>();
+        *p << (uint8_t)NP_MSG_MU_SB_STAGE;
+        p->append(reply.data(), reply.size());
+        SendAsync(std::move(p));
+      }
+      break;
+    }
     case NP_MSG_MU_PICK_PREVIEW: {
       // Display only. The sender is ENet's peer, never a port claimed in the payload.
       uint8_t sender = 0xFF;
@@ -1399,6 +1456,11 @@ static bool test_no_frozen_stadium() {
 bool frozen_stadium_advertised() { return !test_no_frozen_stadium(); }
 // Tests (hidden runs): MELEE_TEST_NO_ADDED_FIGHTERS=1 plays a build from before YouGame room added fighters (no bit, no
 // message, and the Static Recomp's pick refused as before).
+bool sb_stage_advertised() {
+  static const bool on = [] { const char* v = host::test_env::getenv("MELEE_TEST_NO_SB_STAGE"); return !(v && *v == '1'); }();
+  return on;
+}
+
 bool added_fighters_advertised() {
   static const bool on = [] { const char* v = host::test_env::getenv("MELEE_TEST_NO_ADDED_FIGHTERS"); return !(v && *v == '1'); }();
   return on;
@@ -1493,7 +1555,8 @@ void NetplayClient::SendBuild() {
   *p << (uint8_t)((controls6 ? MU_BUILD_CAPS5_CONTROLS6 : 0) | (meleevs ? MU_BUILD_CAPS5_MELEEVS : 0) |
                   (added_fighters_advertised() ? MU_BUILD_CAPS5_ADDED_FIGHTERS : 0) |
                   (controls::engine_supported() ? MU_BUILD_CAPS5_MOVEMENT_ASSISTS : 0) |
-                  (controls::advertise() ? (MU_BUILD_CAPS5_PERSONAL_ROOM | MU_BUILD_CAPS5_BUFFER_DEPTH) : 0));
+                  (controls::advertise() ? (MU_BUILD_CAPS5_PERSONAL_ROOM | MU_BUILD_CAPS5_BUFFER_DEPTH) : 0) |
+                  (sb_stage_advertised() ? MU_BUILD_CAPS5_SB_STAGE : 0));
   host::log("slippi: sending build: %s%s%s", me.mod_view ? "mod " : "retail game", me.mod_view ? name.c_str() : "",
             early ? " (takes early inputs)" : "");
   SendAsync(std::move(p));
@@ -1703,6 +1766,86 @@ void NetplayClient::SendFighters(const uint8_t* bytes, size_t size) {
   SendAsync(std::move(p));   // reliable, ordered channel 0
 }
 
+void NetplayClient::SetSbStageOffer(const uint8_t key[8], std::vector<uint8_t> bytes) {
+  if (bytes.size() > sb_stage::kMaxBytes) bytes.clear();
+  std::lock_guard<std::mutex> lk(build_mutex_);
+  std::memcpy(sb_stage_.offer_key, key, sizeof sb_stage_.offer_key);
+  sb_stage_.offer = std::move(bytes);
+  for (auto& g : sb_stage_.guard) g.answered = false;   // a new offer may go to each peer once
+}
+
+int NetplayClient::RequestSbStage(const uint8_t key[8]) {
+  int asked = 0;
+  {
+    std::lock_guard<std::mutex> lk(build_mutex_);
+    for (int i = 0; i < remote_player_count_ && i < REMOTE_PLAYER_MAX; ++i)
+      if (remote_build_[i].received && remote_build_[i].sb_stage) ++asked;
+    std::memcpy(sb_stage_.want_key, key, sizeof sb_stage_.want_key);
+    sb_stage_.wanted = asked > 0;
+    sb_stage_.asked = asked;
+    sb_stage_.refused = 0;
+    sb_stage_.got.clear();
+  }
+  if (!asked) return 3;
+  const std::vector<uint8_t> msg = sb_stage::encode(sb_stage::kRequest, key);
+  auto p = std::make_unique<Packet>();
+  *p << (uint8_t)NP_MSG_MU_SB_STAGE;
+  p->append(msg.data(), msg.size());
+  SendAsync(std::move(p));
+  return 0;
+}
+
+int NetplayClient::SbStageAnswer(std::vector<uint8_t>* bytes) {
+  std::lock_guard<std::mutex> lk(build_mutex_);
+  if (!sb_stage_.wanted) return 3;
+  if (!sb_stage_.got.empty()) {
+    if (bytes) *bytes = sb_stage_.got;
+    return 1;
+  }
+  return sb_stage_.refused >= sb_stage_.asked ? 2 : 0;
+}
+
+// Other games (a build arrives once per connection, so a game with a local partner counts once), and those whose
+// build takes Stage Builder messages. Each of them answers a proposal once.
+int NetplayClient::SbStagePeers(int* takers) {
+  std::lock_guard<std::mutex> lk(build_mutex_);
+  int games = 0, n = 0;
+  for (int i = 0; i < remote_player_count_ && i < REMOTE_PLAYER_MAX; ++i) {
+    if (!remote_build_[i].received) continue;
+    ++games;
+    if (remote_build_[i].sb_stage) ++n;
+  }
+  if (takers) *takers = n;
+  return games;
+}
+
+void NetplayClient::SaySbStage(uint8_t kind, const uint8_t key[8]) {
+  if (kind < sb_stage::kPropose || kind > sb_stage::kPlain) return;
+  const std::vector<uint8_t> msg = sb_stage::encode(kind, key);
+  auto p = std::make_unique<Packet>();
+  *p << (uint8_t)NP_MSG_MU_SB_STAGE;
+  p->append(msg.data(), msg.size());
+  SendAsync(std::move(p));   // reliable, ordered channel 0, to every peer (only those that take them read it)
+}
+
+int NetplayClient::SbStageProposal(uint8_t key[8]) {
+  std::lock_guard<std::mutex> lk(build_mutex_);
+  const int i = sb_stage_.agreement.proposal(remote_player_count_, key);
+  return i < 0 ? -1 : sb_stage_.agreement.peers[i].port;
+}
+
+void NetplayClient::SbStageTally(const uint8_t key[8], int port, int* answered, int* have, int* missing,
+                                 int* decision) {
+  std::lock_guard<std::mutex> lk(build_mutex_);
+  sb_stage_.agreement.tally(remote_player_count_, key, answered, have, missing);
+  *decision = sb_stage_.agreement.decision(remote_player_count_, port, key);
+}
+
+void NetplayClient::ResetSbStageAgreement() {
+  std::lock_guard<std::mutex> lk(build_mutex_);
+  sb_stage_.agreement.reset();
+}
+
 NetplayClient::PeerFighters NetplayClient::GetFighters(int index) {
   std::lock_guard<std::mutex> lk(build_mutex_);
   if (index < 0 || index >= REMOTE_PLAYER_MAX) return {};
@@ -1910,6 +2053,11 @@ void NetplayClient::Send(Packet& packet) {
       // Only to a peer whose build said it reads them; reliable, on the control channel.
       std::lock_guard<std::mutex> lk(build_mutex_);
       if (i >= (size_t)REMOTE_PLAYER_MAX || !remote_build_[i].warmup) continue;
+    }
+    if (mid == NP_MSG_MU_SB_STAGE) {
+      // Only to a peer whose build said it takes them (sb_stage_wire.h).
+      std::lock_guard<std::mutex> lk(build_mutex_);
+      if (i >= (size_t)REMOTE_PLAYER_MAX || !remote_build_[i].sb_stage) continue;
     }
     if (mid == NP_MSG_MU_FIGHTERS) {
       // Only to a peer whose build said it plays them (the sender waits for every build before it sends).

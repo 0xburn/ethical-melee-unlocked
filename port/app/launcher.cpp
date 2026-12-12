@@ -110,7 +110,7 @@ inline int mu_message_box(HWND owner, const wchar_t* text, const wchar_t* captio
 #define IDB_BAILEY 5
 
 namespace {
-enum { ID_ISO_EDIT = 100, ID_BROWSE, ID_PLAY, ID_SLIPPI_GET, ID_UPDATE, ID_BUILD, ID_LOG, ID_WARM_CACHE, ID_VERSIONS, ID_THEME, ID_LANGUAGE, ID_MODS, ID_SEND_LOGS, ID_BETA_SWITCH, ID_TIMER = 1, ID_TIMER_STANDBY = 2 };
+enum { ID_ISO_EDIT = 100, ID_BROWSE, ID_PLAY, ID_SLIPPI_GET, ID_UPDATE, ID_BUILD, ID_LOG, ID_WARM_CACHE, ID_VERSIONS, ID_THEME, ID_LANGUAGE, ID_MODS, ID_SEND_LOGS, ID_BETA_SWITCH, ID_SB_DOWNLOADS, ID_TIMER = 1, ID_TIMER_STANDBY = 2 };
 HWND g_lang_btn = nullptr;
 const UINT WM_APP_LOG = WM_APP + 1;      // lParam: heap std::string* to append to the log
 const UINT WM_APP_BUILD_DONE = WM_APP + 2;
@@ -166,7 +166,7 @@ const COLORREF C_OK = RGB(0x5A, 0xC8, 0x8A), C_WARN = RGB(0xE5, 0xA8, 0x4A), C_B
 const COLORREF NO_FILL = CLR_INVALID;
 
 HWND g_main;
-HWND g_play[10], g_build[3];
+HWND g_play[11], g_build[3];
 HWND g_iso_edit, g_play_btn, g_slippi_btn, g_update_btn, g_versions_btn, g_log, g_build_btn, g_warm_cache_check;
 HFONT g_font, g_font_big, g_font_mono, g_font_mark, g_font_nav, g_font_label, g_font_small;
 HICON g_mark = nullptr;          // IDI_MELEE_MARK, the wordmark drawn at the top of the rail
@@ -267,6 +267,9 @@ std::atomic<bool> g_building{false}, g_playing{false};
 // the versions menu and the update prompt's checkbox turn it on. Never while a game runs.
 bool g_auto_update = false;
 bool g_lobby_beta_saved = false;   // the ini's line, kept while this build does not offer the beta
+bool g_sb_downloads = false;   // launcher.ini sbdownloads=1: "Opponent stages", Stage Builder custom stages downloaded
+                               // from Slippi Direct opponents (MELEE_SB_DOWNLOADS; off: never downloaded)
+HWND g_sb_downloads_btn = nullptr;
 bool g_lobby_beta = false;   // launcher.ini lobbybeta=1: "Beta: new lobby system" (launcher_beta.h, owner 12-04)
 int g_look_saved = -1;       // the beta shows the Brawl Online look; the player's own look stays saved (-1: not in the beta)
 bool g_slippi_missing = false;
@@ -509,6 +512,7 @@ void load_ini() {
       }
       else if (line == "warmcache=1") g_warm_cache_on_play = true;
       else if (line == "autoupdate=1") g_auto_update = true;
+      else if (line == "sbdownloads=1") g_sb_downloads = true;
       else if (line == launcher::beta::kIniLine) { g_lobby_beta_saved = true; g_lobby_beta = launcher::beta::kShips; }
       else if (line.rfind("selectionlauncher=", 0) == 0) saved_launcher_version = line.substr(18);
       else if (line.rfind("notesseen=", 0) == 0) g_notes_seen = line.substr(10);
@@ -576,6 +580,7 @@ void save_ini() {
     if (g_warm_cache_on_play) f << "warmcache=1\n";
     if (g_auto_update) f << "autoupdate=1\n";
     if (launcher::beta::kShips ? g_lobby_beta : g_lobby_beta_saved) f << launcher::beta::kIniLine << "\n";
+    if (g_sb_downloads) f << "sbdownloads=1\n";
     if (!g_notes_seen.empty()) f << "notesseen=" << g_notes_seen << "\n";
     if (g_dlss5_asked) f << "dlss5asked=1\n";
     if (g_replay_as_played) f << "replayasplayed=1\n";
@@ -2878,6 +2883,9 @@ void launch_game_now() {
   SetEnvironmentVariableW(L"MELEE_YOUGAME_EXTENSION", hybrid ? L"1" : nullptr);
   // Beta: new lobby system: this start only (never a saved game setting); off leaves the game exactly as stable.
   SetEnvironmentVariableW(L"MELEE_LOBBY_BETA", g_lobby_beta ? L"1" : nullptr);
+  // Stage Builder: a Slippi Direct opponent's custom stage is downloaded only with "Opponent stages" on (sb_stage_wire.h).
+  SetEnvironmentVariableW(L"MELEE_SB_DOWNLOADS", g_sb_downloads ? L"1" : nullptr);
+  log_line("stage builder: opponent stages %s", g_sb_downloads ? "on (downloaded)" : "off (never downloaded)");
   if (g_lobby_beta) log_line("beta: new lobby system on: the game starts with it (MELEE_LOBBY_BETA=1)");
   // The game's Friends row waits for the app's channel (YouGame's friend flow) only when the app is there to come up.
   SetEnvironmentVariableW(L"MELEE_YOUGAME_APP_EXPECTED", hybrid && launcher::yougame::app_expected() ? L"1" : nullptr);
@@ -3192,6 +3200,21 @@ void show_changelog() {
 
 // The lobby beta switched (Choose version's item, and the sidebar's button: owner 12-08 "very obvious"): saved, then
 // the launcher starts again in that mode, as a language change does.
+// Stage Builder's "Opponent stages" switch (beside the Beta's, on both looks): saved at once; the game reads it when
+// it starts, so a running game keeps the setting it started with.
+const wchar_t* sb_downloads_label() { return g_sb_downloads ? L"Opponent stages: On" : L"Opponent stages: Off"; }
+void toggle_sb_downloads() {
+  g_sb_downloads = !g_sb_downloads;
+  save_ini();
+  log_line("stage builder: opponent stages %s", g_sb_downloads ? "on" : "off");
+  if (g_sb_downloads_btn) set_text(g_sb_downloads_btn, g_sb_downloads ? "Opponent stages: On" : "Opponent stages: Off");
+  launcher::skin::set_sb_downloads(g_sb_downloads);
+  launcher::skin::toast_text(launcher::lang::txw(
+      g_playing ? L"Opponent stages: applies from the next game start."
+                : g_sb_downloads ? L"Opponent stages on: Direct opponents can send you their custom stages."
+                                 : L"Opponent stages off: custom stages are not downloaded."));
+}
+
 void toggle_lobby_beta() {
   if (!launcher::beta::kShips) return;
   if (g_playing || g_building) { launcher::skin::toast_text(L"Close the running game first."); return; }
@@ -3329,6 +3352,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       // The lobby beta's switch on this look's Play page too (owner 12-08: "it needs to be very obvious"); the beta itself
       // always shows the sidebar look, whose button reads Leave the Beta.
       g_play[i++] = launcher::beta::kShips ? make(L"BUTTON", L"Try the Beta lobby", BS_OWNERDRAW, 554, 22, 144, 28, ID_BETA_SWITCH) : nullptr;
+      // Stage Builder: its "Opponent stages" switch beside the Beta's, the same way (Classic look).
+      g_play[i++] = g_sb_downloads_btn = make(L"BUTTON", sb_downloads_label(), BS_OWNERDRAW, 404, 22, 144, 28, ID_SB_DOWNLOADS);
       {
         HWND tips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP,
                                   0,0,0,0,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -3775,6 +3800,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           break;
         case ID_VERSIONS: choose_version(); break;
         case ID_BETA_SWITCH: toggle_lobby_beta(); break;
+        case ID_SB_DOWNLOADS: toggle_sb_downloads(); break;
         case ID_THEME: show_look_menu(); break;
         case ID_LANGUAGE: if (test_scripted()) { test_action("language"); break; } pick_language(); break;
         case ID_MODS: mod_manager::open(); break;
@@ -4352,6 +4378,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
       std::string(MELEE_PORT_VERSION), g_dir});
   launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
   if (launcher::beta::kShips) launcher::skin::set_beta_switch([] { toggle_lobby_beta(); });
+  launcher::skin::set_sb_downloads_switch(g_sb_downloads, [] { toggle_sb_downloads(); });
   launcher::skin::set_busy([] { return g_playing || g_building || g_launch_after_compat || GetTickCount64() < g_start_pressed_until; });   // its Play buttons dark meanwhile
   launcher::yglobby::set_playing_probe(playing_now_character);   // "playing now" beside you in everyone's list
   launcher::yglobby::set_sign_in([] { yougame_connect(); });   // Add a friend while signed out: no browser

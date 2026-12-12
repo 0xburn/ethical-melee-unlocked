@@ -296,6 +296,9 @@ def main():
     ap.add_argument("--no-ghost-ai", action="store_true",
                     help="ship no pro AI files (Fight a pro not in this release)")
     ap.add_argument("--out", type=Path, default=ROOT / "release")
+    # The Stage Builder's base stage kit (tools/build_stagebuilder_kit.py), kept beside the game: data only.
+    ap.add_argument("--stagebuilder-kit", type=Path, default=ROOT / "build-stagebuilder-kit/StageBuilder",
+                    help="the StageBuilder/ folder from tools/build_stagebuilder_kit.py (skipped with a warning if missing)")
     ap.add_argument("--rtx-pack", type=Path, default=None,
                     help="MeleeUnlocked-<version>-RTX-Pack.zip, built outside this repository: its SHA-256 goes in "
                          "rtxpack.sha256 so PC settings offers it (host/updater.cpp rtx_pack_download)")
@@ -685,6 +688,13 @@ def main():
     shutil.copy2(ROOT / "docs/third-party-ui-attribution.md", licenses / "ui-attribution.md")
     shutil.copy2(ROOT / "docs/third-party-training-mode-ce.txt", licenses / "training-mode-ce.txt")
     shutil.copy2(ROOT / "docs/training-mods.md", folder / "TrainingMods.md")
+    if (args.stagebuilder_kit / "base_battlefield.overlay.dat").is_file():
+        shutil.copytree(args.stagebuilder_kit, folder / "StageBuilder")
+        for sub in ("exports", "imports", "downloads"):
+            (folder / "Mods/StageBuilder" / sub).mkdir(parents=True, exist_ok=True)
+    else:
+        print(f"warning: no Stage Builder kit in {args.stagebuilder_kit}: VS Mode > Stage Builder will say its base "
+              "stage is missing (run tools/build_stagebuilder_kit.py)", flush=True)
     shutil.copy2(ui_src / "gd_melee/ORIGIN.md", licenses / "gd-melee-origin.md")
     # Optional code signing (docs/windows-signing.md), off unless MU_SIGN_METADATA is set. Every program
     # this project builds is in the folder by now, and nothing below may zip or hash one before this:

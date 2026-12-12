@@ -85,6 +85,10 @@ void paint_sidebar(Paint& c, const State& s, double sw, bool compact, const QIma
     frame_button(c, 12, 52.5 + 40 * 6 + 8, 191 + o, 34, s.beta ? QStringLiteral("Leave the Beta") : QStringLiteral("Try the Beta lobby"), 16, A_BETA);
     beta_h = 34 + 8;
   }
+  // Stage Builder: "Opponent stages", right under the Beta button and drawn the same way (Windows: launcher_skin.cpp).
+  frame_button(c, 12, 52.5 + 40 * 6 + 8 + beta_h, 191 + o, 34,
+               s.sb_downloads ? QStringLiteral("Opponent stages: On") : QStringLiteral("Opponent stages: Off"), 16, A_SB_DOWNLOADS);
+  beta_h += 34 + 8;
 
   const double my = c.H - 88.5;   // your card
   // Bailey (or the player's picture) above the card, centred, never past her own pixels.

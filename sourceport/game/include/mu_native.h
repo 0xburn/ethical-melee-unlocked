@@ -569,6 +569,34 @@ void mu_mex_games_describe(struct HSD_Text* text, int menu_kind, int selection);
 void mu_meleevs_menu_pick(void);
 void mu_meleevs_vs_label(struct HSD_JObj* label, int menu_kind, int selection);
 void mu_meleevs_vs_describe(struct HSD_Text* text, int menu_kind, int selection);
+/* Stage Builder fork (mexstages/stagebuilder, mexstages/stagebuilder_fork): VS Mode's Stage Builder row starts a
+ * session: character select, then straight into an editing match on the session stage (no stage select). */
+void sb_menu_vs_label(struct HSD_JObj* label, int menu_kind, int selection);
+void sb_menu_vs_describe(struct HSD_Text* text, int menu_kind, int selection);
+void sb_menu_vs_layout(struct HSD_JObj** rows, int count, int menu_kind);
+int sb_slot_param_stkind(int grkind, int stkind);   /* mexstages/stagebuilder_fork/sb_slots.c */
+void sb_session_begin(void);
+void sb_session_end(void);
+int sb_session_active(void);
+int sb_session_stage(void);   /* the external stage id the session plays on (31 Battlefield by default) */
+void sb_base_prepare(int stage);   /* mexstages/stagebuilder_fork/sb_base.c: the editor's base stage */
+const void* sb_dvd_override(const char* path, unsigned int* size);
+/* Custom stage on stage select (mexstages/stagebuilder_fork/sb_play.c; play state in the module): a picked
+ * .sbstage plays on its host with the match's own rules, offline. */
+void sb_play_begin(const char* path);
+void sb_play_end(void);
+int sb_play_active(void);
+void sb_sss_enter(void* camera_gobj); /* stage select's camera, made just before: the list's text draws with it */
+void sb_sss_cursor(float x, float y);
+float sb_sss_left(void);                  /* the cursor's left limit while the tile is offered */
+int sb_sss_offered(void);                 /* the tile is offered here: offline, online Direct */
+void sb_sss_tile(void* icon_jobj);         /* stage select made the tile's icon */
+int sb_sss_frame(float* x, float* y, float* scale); /* the hover frame on the tile, 1 if it is there */
+int sb_sss_hovered(void);
+int sb_sss_input(unsigned int pressed);   /* -1 not handled, -2 used, else the stage table index to play */
+/* A Stage Builder file installed in slot grkind plays with its host's row, offline (mexstages/stagebuilder_fork/
+ * sb_slots.c): that row with the slot's file name, or NULL for the slot's own row. */
+struct StageData* sb_slot_stage_data(int grkind, struct StageData* retail);
 int mu_meleevs_lobby_chosen(void);                  /* the Friends room's mode is MeleeVS (its select screen) */
 const unsigned char* mu_meleevs_label_art(void);    /* the baked "Melee VS" label, MU_LABEL_W x MU_LABEL_H IA4 */
 #endif

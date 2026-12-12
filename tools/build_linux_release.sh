@@ -5,6 +5,12 @@
 # publish_release.ps1 runs it before every publish, so each release carries the Linux package.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The Stage Builder is built in: the decomp sources get every native patch, stagebuilder-native.patch last (it hooks
+# the editor into Battlefield and Final Destination; already-applied patches are skipped), and the base stage kit
+# (StageBuilder/, data only) is built from the melee-stagebuilder commit in sourceport/game/mexstages/stagebuilder/UPSTREAM
+# (needs git and the .NET 10 SDK). package_linux_release.py refuses a build without either.
+python3 tools/prepare_native_sources.py
+python3 tools/build_stagebuilder_kit.py
 # Same switches as the Windows release: Squad Strike and Doubles built in (the pool key carries them).
 python3 tools/build_linux.py --squad-strike --doubles
 # The compatibility build for processors without AVX2, which the launcher starts on them.

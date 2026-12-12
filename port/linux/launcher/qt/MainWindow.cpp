@@ -126,6 +126,7 @@ void MainWindow::refresh_state(bool status) {
   skin::State s = canvas_->state();
   s.beta_switch = launcher::beta::kShips;
   s.beta = core::settings::options().lobby_beta;
+  s.sb_downloads = core::settings::options().sb_downloads;
   s.busy = core::game::playing();
   const auto yg = core::yougame::state();
   s.me.signed_in = yg.signed_in;
@@ -265,6 +266,15 @@ void MainWindow::act(int a, int arg) {
       auto o = core::settings::options();
       o.lobby_beta = !o.lobby_beta;
       core::settings::set_options(o);
+      break;
+    }
+    case skin::A_SB_DOWNLOADS: {   // Stage Builder: saved at once; the game reads it when it starts
+      auto o = core::settings::options();
+      o.sb_downloads = !o.sb_downloads;
+      core::settings::set_options(o);
+      toast(core::game::playing() ? L10(QStringLiteral("Opponent stages: applies from the next game start."))
+            : o.sb_downloads ? L10(QStringLiteral("Opponent stages on: Direct opponents can send you their custom stages."))
+                             : L10(QStringLiteral("Opponent stages off: custom stages are not downloaded.")));
       break;
     }
     case skin::A_ME:

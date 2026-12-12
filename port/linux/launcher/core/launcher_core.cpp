@@ -78,6 +78,7 @@ bool g_save_replays = true;
 bool g_compress_replays = false;  // launcher.ini compressreplays=1: the game keeps earlier replays as .slpz
 bool g_yg_extension = false;      // launcher.ini ygextension=1: explicitly opt into the YouGame extension
 bool g_lobby_beta = false;        // launcher.ini lobbybeta=1: "Beta: new lobby system" (launcher_beta.h, owner 12-04)
+bool g_sb_downloads = false;      // launcher.ini sbdownloads=1: Stage Builder "Opponent stages" (as the Windows launcher)
 bool g_restart_self = false;      // the beta switch changed: start this launcher again on the way out
 std::string g_replay_folder;      // launcher.ini replaydir=: where replays are saved; empty = <g_dir>/Replays
 bool g_replay_as_played = false;
@@ -139,7 +140,7 @@ bool known_ini_line(const std::string& line) {
   const std::string key = line.substr(0, line.find('='));
   for (const char* k : {"iso", "savereplays", "ygextension", "compressreplays", "replaydir", "replayasplayed",
                         "replayhideshort", "replaysort", "skincolor", "skinsize", "cpubuild", "activeversion", "autoupdate",
-                        "notesseen", "vanilla", "vanillaowncode", "selectionlauncher"})
+                        "notesseen", "vanilla", "vanillaowncode", "selectionlauncher", "sbdownloads"})
     if (key == k) return true;
   // A build without the beta does not read its line: kept, so a later build finds it again.
   const std::string beta = launcher::beta::kIniLine;
@@ -169,6 +170,7 @@ void write_shared_iso(const std::string& iso) {
 void load_ini() {
   // Back to the defaults first, so loading twice (tests) reads only the file.
   g_iso.clear(); g_save_replays = true; g_compress_replays = false; g_yg_extension = false; g_lobby_beta = false;
+  g_sb_downloads = false;
   g_replay_folder.clear(); g_replay_as_played = false; g_replay_sort = 0; g_replay_hide_short = false;
   g_skin_color = -1; g_skin_w = g_skin_h = 0;
   g_cpu_build = launcher::CPU_AUTO; g_active_version.clear(); g_auto_update = false; g_notes_seen.clear(); g_vanilla = {};
@@ -184,6 +186,7 @@ void load_ini() {
     else if (line == "ygextension=0" || line == "ygextension=1") g_yg_extension = line.back() == '1';
     else if (line == launcher::beta::kIniLine) g_lobby_beta = launcher::beta::kShips;   // a build without the beta keeps it off
     else if (line == "compressreplays=1") g_compress_replays = true;
+    else if (line == "sbdownloads=1") g_sb_downloads = true;
     else if (line.rfind("replaydir=", 0) == 0) g_replay_folder = line.substr(10);
     else if (line == "replayasplayed=1") g_replay_as_played = true;
     else if (line == "replayhideshort=1") g_replay_hide_short = true;
@@ -233,6 +236,7 @@ void save_ini() {
   if (g_yg_extension) f << "ygextension=1\n";
   if (g_lobby_beta) f << launcher::beta::kIniLine << "\n";
   if (g_compress_replays) f << "compressreplays=1\n";
+  if (g_sb_downloads) f << "sbdownloads=1\n";
   if (!g_replay_folder.empty()) f << "replaydir=" << g_replay_folder << "\n";
   if (g_replay_as_played) f << "replayasplayed=1\n";
   if (g_replay_hide_short) f << "replayhideshort=1\n";
@@ -374,7 +378,8 @@ bool start_process(const std::vector<std::string>& argv) {
   std::vector<std::string> env_store;
   for (char** e = environ; *e; ++e)
     if (std::strncmp(*e, "YOUGAME_", 8) != 0 && std::strncmp(*e, "MELEE_YOUGAME_", 14) != 0 &&
-        std::strncmp(*e, "MELEE_LOBBY_BETA=", 17) != 0) env_store.push_back(*e);
+        std::strncmp(*e, "MELEE_LOBBY_BETA=", 17) != 0 && std::strncmp(*e, "MELEE_SB_DOWNLOADS=", 19) != 0)
+      env_store.push_back(*e);
   // This launcher signs in through the YouGame app (Connect, sign_in_app): it holds no YouGame sign-in of
   // its own, so its bridge answers every game request "Connect YouGame in the launcher" (the launcher said
   // Connected and the game said not signed in, with no window to sign in at: Linux report 11-22). The game
@@ -404,6 +409,10 @@ bool start_process(const std::vector<std::string>& argv) {
     env_store.push_back(std::string(launcher::beta::kGameEnv) + "=1");
     std::fprintf(stderr, "beta: new lobby system on: the game starts with it (MELEE_LOBBY_BETA=1)\n");
   }
+  // Stage Builder: "Opponent stages" (the sidebar switch under the Beta's). Off, or an inherited value dropped above:
+  // a Slippi Direct opponent's custom stage is never downloaded and the match is played on the plain stage.
+  if (g_sb_downloads) env_store.push_back("MELEE_SB_DOWNLOADS=1");
+  std::fprintf(stderr, "stage builder: opponent stages %s\n", g_sb_downloads ? "on (downloaded)" : "off (never downloaded)");
   std::vector<char*> env;
   for (auto& s : env_store) env.push_back(s.data());
   env.push_back(nullptr);
@@ -1165,6 +1174,9 @@ std::optional<int> run_cli(int argc, char** argv) {
   const int beta_env = in::g_lobby_beta ? setenv(launcher::beta::kGameEnv, "1", 1)
                                         : unsetenv(launcher::beta::kGameEnv);
   if (beta_env != 0) { std::perror("Melee Unlocked could not prepare the lobby setting"); return 1; }
+  // Stage Builder's "Opponent stages", as the windowed launcher: never inherited when the switch is off.
+  const int sb_env = in::g_sb_downloads ? setenv("MELEE_SB_DOWNLOADS", "1", 1) : unsetenv("MELEE_SB_DOWNLOADS");
+  if (sb_env != 0) { std::perror("Melee Unlocked could not prepare the Opponent stages setting"); return 1; }
   // The extension is a separate opt-in. Keep any explicit YouGame stdio launch
   // intact, but do not inherit the desktop extension when the box is unchecked.
   const int ext_env = in::g_yg_extension ? setenv("MELEE_YOUGAME_EXTENSION", "1", 1)
@@ -1313,6 +1325,7 @@ Options options() {
   o.compress_replays = in::g_compress_replays;
   o.yg_extension = in::g_yg_extension;
   o.lobby_beta = in::g_lobby_beta;
+  o.sb_downloads = in::g_sb_downloads;
   o.replay_as_played = in::g_replay_as_played;
   o.replay_hide_short = in::g_replay_hide_short;
   o.replay_sort = in::g_replay_sort;
@@ -1327,6 +1340,8 @@ void set_options(const Options& o) {
   in::g_compress_replays = o.compress_replays;
   in::g_yg_extension = o.yg_extension;
   if (launcher::beta::kShips) in::g_lobby_beta = o.lobby_beta;
+  if (o.sb_downloads != in::g_sb_downloads) host::log("stage builder: opponent stages %s", o.sb_downloads ? "on" : "off");
+  in::g_sb_downloads = o.sb_downloads;   // read by the game when it starts: no restart
   in::g_replay_as_played = o.replay_as_played;
   in::g_replay_hide_short = o.replay_hide_short;
   in::g_replay_sort = std::clamp(o.replay_sort, 0, 3);

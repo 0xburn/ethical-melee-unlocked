@@ -1797,6 +1797,12 @@ void mu_slippi_splash_init(void)
 #if MU_MELEEVS
     mu_meleevs_online_start(&gmVsMelee_GetVsData()->start);
 #endif
+    {
+        /* Stage Builder (fork): a matchmade Doubles match plays the home's custom stage when every game has it. */
+        extern int sb_online_splash(void);
+        const int sb = sb_online_splash();
+        if (sb) gmVsMelee_GetVsData()->start.rules.stkind = sb;
+    }
 }
 
 #if MU_SQUAD

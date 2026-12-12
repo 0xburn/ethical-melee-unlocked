@@ -18,7 +18,8 @@ enum Act { A_NAV, A_BETA, A_RAIL_ART, A_ME, A_SIGN_IN, A_TOOL, A_STATUS, A_RAIL_
            A_QUEUE, A_CREATE, A_JOIN_CODE, A_ROOM, A_WATCH_LIVE, A_WATCH_PLAYER, A_ELO, A_PLAYER, A_ADD_TYPED,
            // the Beta lobby: the party card
            A_PARTY_INVITE, A_LEAVE_ROOM, A_PARTY_START,
-           A_MY_MAIN };   // the picture on your card: your mains
+           A_MY_MAIN,
+           A_SB_DOWNLOADS };   // Stage Builder's "Opponent stages", under the Beta button   // the picture on your card: your mains
 struct Hit { QRectF r; int act, arg; };
 
 // What the frame shows, gathered from core once per tick (not per paint: some of it reads files).
@@ -34,6 +35,7 @@ struct State {
   int nav = 0;               // 0 Play, 1 Spectate, 2 Game, 3 Replays, 4 Mods, 5 Build
   bool beta_switch = false;  // launcher::beta::kShips: the sidebar's Beta button
   bool beta = false;         // lobbybeta
+  bool sb_downloads = false; // sbdownloads: Stage Builder's "Opponent stages" button, under the Beta's
   bool busy = false;         // the game is running: the Play buttons are dark
   Me me;
   Status status;

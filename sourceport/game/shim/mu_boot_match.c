@@ -43,9 +43,14 @@ void mu_boot_match_enter_mode(int mode)
 static void vs_prep(GameModeState* state)
 {
     VsModeData* vs = gmVsMelee_GetVsData();
+    StartMeleeData* enter;
+    lbDvd_SetupVsPreloadCache();
     mu_replay_apply_game_info(&vs->start, info);
     gmVsMelee_EnterVs(state, vs, NULL, NULL);
-    mu_replay_apply_game_info(gm_GetGameModeStateEnterData(state), info);
+    enter = gm_GetGameModeStateEnterData(state);
+    mu_replay_apply_game_info(enter, info);
+    enter->rules.timer_enabled = 0; /* stagebuilder: no clock in stage tests */
+    enter->rules.time_limit = 0;
 }
 
 static void vs_decide(GameModeState* state)
@@ -82,6 +87,8 @@ static int build_info(void)
     int stage = -1, kind[6], cpu[6], level[6], costume[6], i, players = 0;
     if (!mu_match_request(&stage, kind, cpu, level, costume, 6) || stage < 0) return 0;
     mu_tourney_game_info(info, stage, 33, 0, 0x78, 33, 1);
+    info[2] &= (unsigned char)~0x08; /* allow pause in solo/local stage testing */
+    info[16] = info[17] = info[18] = info[19] = 0; /* no time limit */
     for (i = 0; i < 6; ++i) {
         unsigned char* p = info + 96 + i * 36;
         if (kind[i] < 0) {
@@ -91,6 +98,8 @@ static int build_info(void)
         }
         p[0] = (unsigned char) kind[i];
         p[1] = (unsigned char) (cpu[i] ? 1 : 0);
+        p[2] = 99; /* max u8 stock count in Melee (99 stocks) */
+        p[4] = (unsigned char) (i + 1); /* PlayerInitData.slot is 1-based (0 = own index): fighter i on port i (P1, P2, ...) */
         p[3] = (unsigned char) costume[i];
         p[15] = (unsigned char) (cpu[i] ? level[i] : 1);
         ++players;
@@ -126,4 +135,19 @@ int mu_boot_match_boot(void)
         }
     }
     return -1;
+}
+
+/* stagebuilder: with --match, start the match 2 s into the main menu (once). */
+void mu_boot_match_auto_tick(void)
+{
+    static int asked = 0;
+    static int menu_frames = 0;
+    if (asked) return;
+    if (gm_GetCurrentGameMode() != GM_MENU) { menu_frames = 0; return; }
+    if (++menu_frames < 120) return;
+    asked = 1;
+    {
+        int r = mu_boot_match_boot();
+        OSReport("sb_autoboot: mu_boot_match_boot() -> %d\n", r);
+    }
 }

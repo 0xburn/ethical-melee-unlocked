@@ -139,6 +139,7 @@
 #include "slippi_spectate.h"
 #include "slippi_arena.h"
 #include "slippi_net.h"
+#include "sb_stage_wire.h"   // Stage Builder stage transfer: its command must reach slippi::online::handle
 #include "native_recording_codes.h"
 #include "slippilib/SlippiGame.h"
 #include "arena_feed.h"
@@ -3146,6 +3147,16 @@ std::vector<uint8_t> g_squad_replay_pending_desc;
 std::vector<uint8_t> g_squad_playback_desc;
 #endif
 
+// The Stage Builder transfer (hle/sb_stage_wire.h) has its own command: the game's reads went unanswered while it
+// shared 0xDA with the character select frame (1.0.65+), whose five-byte form takes the lambda below first.
+static_assert(sb_stage::kCommand != CMD_CSS_FRAME && sb_stage::kCommand != CMD_ARENA_HAND &&
+              sb_stage::kCommand != CMD_ARENA_PICK && sb_stage::kCommand != CMD_ARENA_PAIRING &&
+              sb_stage::kCommand != CMD_ZELDA_AS_SHEIK && sb_stage::kCommand != CMD_BUTTON_LABEL &&
+              sb_stage::kCommand != CMD_CONTROLS && sb_stage::kCommand != CMD_VS_PRO &&
+              sb_stage::kCommand != CMD_FRAME_EVENT && sb_stage::kCommand != CMD_REPLAY_DEFENSE &&
+              sb_stage::kCommand != CMD_GHOST_AI && sb_stage::kCommand != CMD_VOICE_MATCH,
+              "the Stage Builder transfer command collides with a host command");
+
 int32_t h_slippi_command(uint8_t command, const uint8_t* payload, uint32_t payload_size,
                          uint8_t* response, uint32_t response_capacity, uint32_t* response_size) {
 #if MU_SQUAD
@@ -3247,6 +3258,8 @@ int32_t h_slippi_command(uint8_t command, const uint8_t* payload, uint32_t paylo
       command, payload, payload_size, response, response_capacity, response_size,
       MU_SLIPPI_RESPONSE_CAPACITY, true,
       [](uint8_t c, const uint8_t* p, uint32_t n, std::vector<uint8_t>& reply) {
+        // Stage Builder stage transfer first, so no host command with the same number can answer it.
+        if (c == sb_stage::kCommand) return slippi::online::handle(c, p, n, reply);
 #if defined(YOUGAME_AGENT_TEST_HOOK) || (defined(YOUGAME_RANKED_BRANCH) && YOUGAME_RANKED_BRANCH)
         // CPU prep uses the ordinary B3/B5/BF/C0/C1 bridge, entirely locally.
         if (yougame::ranked_cpu::intercept(c, p, n, reply, yougame::active())) return true;

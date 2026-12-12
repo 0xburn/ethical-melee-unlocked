@@ -42,6 +42,27 @@ the Slippi team.
 
 **v0.5.0 Gameplay footage** can be found here: https://www.youtube.com/watch?v=JlmTDW6wQms
 
+## Stage Builder
+
+Build stages inside the game and play them in local VS and online. The editor module comes from
+[GHCANX/melee-stagebuilder](https://github.com/GHCANX/melee-stagebuilder) (GPL-3.0, see
+`sourceport/game/mexstages/stagebuilder/`).
+
+- **VS Mode > Stage Builder**: pick your fighters (one player is enough) and the match starts with the in-game
+  editor open. It is a time match with no clock, and pause is allowed. Draw platforms, walls, polygons and circles,
+  make them move, spin, crumble or break, playtest them, and export a stage as a shareable `.sbstage` file.
+- **Custom stage matches**: the stage select gets a **Custom stage** tile, in local VS and online in Slippi Direct,
+  YouGame Friends rooms (2 to 6 players, teams too) and matchmade Doubles. A player who doesn't have the stage
+  downloads it from the others during the match check. Only the stage data is sent, and it is size-checked and
+  verified first. If anyone can't get it, everyone plays the normal stage. Unranked and Ranked 1v1 are unchanged.
+- **Opponent stages** (launcher switch, off by default; `launcher.ini` `sbdownloads=1`, or `--sb-downloads`): when
+  it is off, no stage is ever downloaded and those matches use the plain stage.
+- The editor's base stage is built by the game from the player's own disc and used only during Stage Builder
+  sessions. Normal and online matches keep the retail stages, and nothing is written to `Mods/Files`.
+
+Stages live in `Mods/StageBuilder/`: `exports/` (yours), `imports/` (from others) and `downloads/` (from online
+matches). Building the release needs the .NET 10 SDK once, for the base stage kit (`tools/build_stagebuilder_kit.py`).
+
 ## Discord / Help
 
 Discord can be found here https://discord.gg/K7HHs3r8ty

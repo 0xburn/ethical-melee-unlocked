@@ -415,6 +415,7 @@ void input_last_pads(PadState out[4]);
 void input_test_hold(uint16_t buttons);
 // GameCube controller adapter (WUP-028 over WinUSB): fills plugged ports, returns their mask.
 uint32_t gcadapter_poll(PadState out[4]);
+uint32_t gcadapter2_poll(PadState out[4]);   // a second adapter's four sockets (Triples pads 5 and 6)
 // PhobGCC settings for an adapter port (phob.h): applied to every report while enabled.
 void gcadapter_phob_set(int port, const phob::Settings& settings);
 phob::Settings gcadapter_phob_get(int port);

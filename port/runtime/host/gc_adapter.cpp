@@ -24,6 +24,7 @@ bool gcadapter_phob_raw(int, phob::HardwareInput&) { return false; }
 int gcadapter_scope(int, GCScopeSample*, int) { return 0; }
 // MELEE_TEST_ADAPTER_SCRIPT plays through the libusb adapter's report path, which macOS doesn't have.
 void gcadapter_test_script_start() {}
+uint32_t gcadapter2_poll(PadState*) { return 0; }   // a second adapter: not on macOS yet
 }  // namespace host
 #else
 // Official / Mayflash / Hand Held Legend "GameCube Controller Adapter for Wii U", through libusb as
@@ -1059,6 +1060,22 @@ static void lag_test_trace(int port, const uint8_t* c, uint16_t buttons) {
 }
 
 // Fills ports that have a controller plugged into the adapter; returns the mask of those ports.
+// One socket of a 37-byte adapter report (9 bytes: status, buttons x2, sticks x4, triggers x2) against its origin.
+static void decode_socket(const uint8_t* c, const Origin& o, PadState& p) {
+  std::memset(&p, 0, sizeof p);
+  p.err = 0;
+  uint16_t b = 0;
+  if (c[1] & 0x01) b |= PAD_A; if (c[1] & 0x02) b |= PAD_B; if (c[1] & 0x04) b |= PAD_X; if (c[1] & 0x08) b |= PAD_Y;
+  if (c[1] & 0x10) b |= PAD_LEFT; if (c[1] & 0x20) b |= PAD_RIGHT; if (c[1] & 0x40) b |= PAD_DOWN; if (c[1] & 0x80) b |= PAD_UP;
+  if (c[2] & 0x01) b |= PAD_START; if (c[2] & 0x02) b |= PAD_Z; if (c[2] & 0x04) b |= PAD_R; if (c[2] & 0x08) b |= PAD_L;
+  p.button = b;
+  auto axis = [](uint8_t v, uint8_t origin) { int a = (int)v - (int)origin; return (int8_t)(a > 127 ? 127 : a < -128 ? -128 : a); };
+  p.stick_x = axis(c[3], o.sx); p.stick_y = axis(c[4], o.sy);
+  p.sub_x = axis(c[5], o.cx); p.sub_y = axis(c[6], o.cy);
+  p.trig_l = (uint8_t)(c[7] > o.tl ? c[7] - o.tl : 0);
+  p.trig_r = (uint8_t)(c[8] > o.tr ? c[8] - o.tr : 0);
+}
+
 uint32_t gcadapter_poll(PadState out[4]) {
   if (options.no_gc_adapter || g_resetting.load()) return 0;
   uint8_t rep[37];
@@ -1106,18 +1123,8 @@ uint32_t gcadapter_poll(PadState out[4]) {
     Origin& o = g_origin[port];
     if (!o.set) take_origin(port, c);
     PadState& p = out[port];
-    std::memset(&p, 0, sizeof p);
-    p.err = 0;
-    uint16_t b = 0;
-    if (c[1] & 0x01) b |= PAD_A; if (c[1] & 0x02) b |= PAD_B; if (c[1] & 0x04) b |= PAD_X; if (c[1] & 0x08) b |= PAD_Y;
-    if (c[1] & 0x10) b |= PAD_LEFT; if (c[1] & 0x20) b |= PAD_RIGHT; if (c[1] & 0x40) b |= PAD_DOWN; if (c[1] & 0x80) b |= PAD_UP;
-    if (c[2] & 0x01) b |= PAD_START; if (c[2] & 0x02) b |= PAD_Z; if (c[2] & 0x04) b |= PAD_R; if (c[2] & 0x08) b |= PAD_L;
-    p.button = b;
-    auto axis = [](uint8_t v, uint8_t origin) { int a = (int)v - (int)origin; return (int8_t)(a > 127 ? 127 : a < -128 ? -128 : a); };
-    p.stick_x = axis(c[3], o.sx); p.stick_y = axis(c[4], o.sy);
-    p.sub_x = axis(c[5], o.cx); p.sub_y = axis(c[6], o.cy);
-    p.trig_l = (uint8_t)(c[7] > o.tl ? c[7] - o.tl : 0);
-    p.trig_r = (uint8_t)(c[8] > o.tr ? c[8] - o.tr : 0);
+    decode_socket(c, o, p);
+    const uint16_t b = p.button;
     lag_test_trace(port, c, b);
     if (g_phob_live[port] && g_phob[port].s.enabled) {
       const phob::Output& q = g_phob_out[port];
@@ -1147,6 +1154,83 @@ void gcadapter_recalibrate(int port) {
   std::lock_guard<std::mutex> lk(g_mutex);
   if (port < 0 || port > 3) { for (auto& o : g_origin) o.set = false; return; }
   g_origin[port].set = false;
+}
+
+// A second adapter (owner 12-12, ice: local Triples with two adapters). Its four sockets are offered to pads 5 and 6
+// (window.cpp, after the first adapter's). Opened only while the first adapter is held, and never that one, so it can
+// never take the first adapter's place. Read on its own thread, one report at a time; no rumble, no PhobGCC.
+namespace {
+std::mutex g2_mutex;
+uint8_t g2_report[37] = {};
+bool g2_have = false;
+Origin g2_origin[4];
+std::atomic<bool> g2_started{false}, g2_stop{false};
+void second_adapter_thread() {
+  while (!g2_stop.load()) {
+    libusb_device* first = nullptr;
+    { std::lock_guard<std::mutex> lk(g_mutex); if (g_dev) first = libusb_get_device(g_dev); }
+    libusb_device_handle* h = nullptr;
+    if (first && g_ctx) {
+      libusb_device** list = nullptr;
+      const ssize_t n = libusb_get_device_list(g_ctx, &list);
+      for (ssize_t i = 0; i < n && !h; ++i) {
+        libusb_device_descriptor d{};
+        if (list[i] == first || libusb_get_device_descriptor(list[i], &d) != 0 || d.idVendor != 0x057E || d.idProduct != 0x0337) continue;
+        if (libusb_open(list[i], &h) != 0) h = nullptr;
+      }
+      if (list) libusb_free_device_list(list, 1);
+    }
+    if (!h) { std::this_thread::sleep_for(std::chrono::seconds(2)); continue; }
+#ifndef _WIN32
+    libusb_set_auto_detach_kernel_driver(h, 1);
+#endif
+    uint8_t start = 0x13;
+    int wrote = 0;
+    if (libusb_claim_interface(h, 0) != 0 || libusb_interrupt_transfer(h, 0x02, &start, 1, &wrote, 1000) != 0) {
+      libusb_close(h);
+      std::this_thread::sleep_for(std::chrono::seconds(2));
+      continue;
+    }
+    log("gc adapter: a second adapter is connected: its sockets are offered to players 5 and 6");
+    uint8_t buf[37];
+    while (!g2_stop.load()) {
+      int got = 0;
+      const int rc = libusb_interrupt_transfer(h, 0x81, buf, sizeof buf, &got, 100);
+      if (rc == LIBUSB_ERROR_TIMEOUT) continue;
+      if (rc != 0) break;
+      if (got != 37 || buf[0] != 0x21) continue;
+      std::lock_guard<std::mutex> lk(g2_mutex);
+      std::memcpy(g2_report, buf, sizeof buf);
+      g2_have = true;
+    }
+    { std::lock_guard<std::mutex> lk(g2_mutex); g2_have = false; for (auto& o : g2_origin) o.set = false; }
+    libusb_release_interface(h, 0);
+    libusb_close(h);
+    if (!g2_stop.load()) log("gc adapter: the second adapter was unplugged");
+  }
+}
+}  // namespace
+
+void adapter2_test_start();   // MELEE_TEST_ADAPTER2_SCRIPT, below with the first adapter's script
+uint32_t gcadapter2_poll(PadState out[4]) {
+  if (options.no_gc_adapter) adapter2_test_start();
+  else if (yougame::stdio_bridge() || !g_running.load()) return 0;
+  else if (!g2_started.exchange(true)) {
+    std::atexit([] { g2_stop.store(true); });
+    std::thread(second_adapter_thread).detach();
+  }
+  std::lock_guard<std::mutex> lk(g2_mutex);
+  if (!g2_have) return 0;
+  uint32_t mask = 0;
+  for (int port = 0; port < 4; ++port) {
+    const uint8_t* c = g2_report + 1 + port * 9;
+    if (!(c[0] & 0x30)) { g2_origin[port].set = false; continue; }
+    Origin& o = g2_origin[port];
+    if (!o.set) { o.sx = c[3]; o.sy = c[4]; o.cx = c[5]; o.cy = c[6]; o.tl = c[7]; o.tr = c[8]; o.set = true; }
+    decode_socket(c, o, out[port]);
+    mask |= 1u << port;
+  }
+  return mask;
 }
 
 void gcadapter_rumble(int port, bool on) {
@@ -1225,9 +1309,7 @@ void test_script_thread(std::vector<ScriptStep> steps) {
   }
 }
 
-void gcadapter_test_script_start() {
-  const char* path = host::test_env::getenv("MELEE_TEST_ADAPTER_SCRIPT");
-  if (!path || !options.no_gc_adapter || g_test_thread.joinable()) return;
+std::vector<ScriptStep> read_script(const char* path) {
   std::ifstream in(path);
   std::vector<ScriptStep> steps;
   std::string line;
@@ -1245,6 +1327,39 @@ void gcadapter_test_script_start() {
     }
     steps.push_back(s);
   }
+  return steps;
+}
+
+// MELEE_TEST_ADAPTER2_SCRIPT=<file>: a second adapter's socket 1, in the same format, through gcadapter2_poll's own
+// report (decode_socket and its origin), so the routing to Triples pads 5 and 6 can be checked without the hardware.
+void adapter2_test_start() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    const char* path = host::test_env::getenv("MELEE_TEST_ADAPTER2_SCRIPT");
+    if (!path) return;
+    std::vector<ScriptStep> steps = read_script(path);
+    log("gc adapter: second adapter test script %s, %zu steps", path, steps.size());
+    std::thread([steps] {
+      for (size_t i = 0; !steps.empty(); i = (i + 1) % steps.size()) {
+        const ScriptStep& s = steps[i];
+        uint8_t rep[37] = {0x21};
+        uint8_t* c = rep + 1;
+        c[0] = s.unplugged ? 0x00 : 0x10;
+        const uint16_t b = s.buttons;
+        c[1] = (uint8_t)((b & PAD_A ? 0x01 : 0) | (b & PAD_B ? 0x02 : 0) | (b & PAD_X ? 0x04 : 0) | (b & PAD_Y ? 0x08 : 0));
+        c[2] = (uint8_t)((b & PAD_START ? 0x01 : 0) | (b & PAD_Z ? 0x02 : 0) | (b & PAD_R ? 0x04 : 0) | (b & PAD_L ? 0x08 : 0));
+        c[3] = s.ax; c[4] = s.ay; c[5] = s.cx; c[6] = s.cy; c[7] = s.la; c[8] = s.ra;
+        { std::lock_guard<std::mutex> lk(g2_mutex); std::memcpy(g2_report, rep, sizeof rep); g2_have = true; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::max(1, s.ms)));
+      }
+    }).detach();
+  });
+}
+
+void gcadapter_test_script_start() {
+  const char* path = host::test_env::getenv("MELEE_TEST_ADAPTER_SCRIPT");
+  if (!path || !options.no_gc_adapter || g_test_thread.joinable()) return;
+  std::vector<ScriptStep> steps = read_script(path);
   log("gc adapter: test script %s, %zu steps", path, steps.size());
   g_test_run.store(true);
   g_test_thread = std::thread(test_script_thread, std::move(steps));

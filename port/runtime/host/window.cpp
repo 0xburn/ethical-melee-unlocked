@@ -2409,6 +2409,9 @@ static void script_pads(uint32_t frame, bool update_state, PadState out[], int f
 static std::mutex g_devices_mutex;
 // Triples (MuHostApi.pad_read_extra): pads 5 and 6 as the game's last poll left them, game thread only.
 static PadState g_extra_pads[2] = {{0, 0, 0, 0, 0, 0, 0, 0, 0, -1}, {0, 0, 0, 0, 0, 0, 0, 0, 0, -1}};
+// The retrace when the game last read pads 5 and 6 (input_poll_extra: only a Triples game does). The second GameCube
+// adapter is read only while that is recent, so no other game pays for it.
+static std::atomic<uint32_t> g_extra_asked{0};
 static PortSource g_extra_feeding[2] = {{DeviceKind::None, -1}, {DeviceKind::None, -1}};   // what feeds pads 5 and 6 (rumble)
 // extra: when given, pads 5 and 6 (Triples): the next connected controllers that no port 1-4 is set to.
 static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_effects,
@@ -2635,11 +2638,28 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
       extra[n++] = pad;
     };
     for (int i = 0; i < 4; ++i) take(DeviceKind::GCAdapter, i, (gc_mask & (1u << i)) != 0, gc[i]);
+    // A second GameCube adapter (owner 12-12): its sockets come right after the first's, as sockets 5 to 8.
+    PadState gc2[4];
+    const uint32_t asked = g_extra_asked.load(std::memory_order_relaxed);
+    static const bool gc2_test = host::test_env::getenv("MELEE_TEST_ADAPTER2_SCRIPT") != nullptr;
+    const uint32_t gc2_mask = gc2_test || (asked && retrace_count() - asked < 120) ? gcadapter2_poll(gc2) : 0u;
+    for (int i = 0; i < 4; ++i) take(DeviceKind::GCAdapter, 4 + i, (gc2_mask & (1u << i)) != 0, gc2[i]);
     for (int i = 0; i < 4; ++i) take(DeviceKind::XInputPad, i, xin_connected[i], xin[i]);
     for (int i = 0; i < 4; ++i) take(DeviceKind::DS4Pad, i, ds4_connected[i], ds4[i]);
     for (int i = 0; i < 4; ++i) take(DeviceKind::SwitchPro, i, swpro_connected[i], swpro[i]);
     for (int i = 0; i < 4; ++i) take(DeviceKind::HidPad, i, hid_connected[i], hid[i]);
-    if (side_effects) { g_extra_feeding[0] = feeding[0]; g_extra_feeding[1] = feeding[1]; }
+    if (side_effects) {
+      for (int k = 0; k < 2; ++k)
+        if (feeding[k].kind != g_extra_feeding[k].kind || feeding[k].index != g_extra_feeding[k].index)
+          log("input: player %d now reads %s %d", 5 + k, feeding[k].kind == DeviceKind::GCAdapter ? "GameCube adapter socket" :
+              feeding[k].kind == DeviceKind::None ? "nothing, socket" : "controller", feeding[k].index + 1);
+      g_extra_feeding[0] = feeding[0]; g_extra_feeding[1] = feeding[1];
+      static uint16_t last5 = 0xFFFF;
+      if (gc2_test && extra[0].button != last5) {
+        last5 = extra[0].button;
+        log("input: player 5 buttons %04x, stick %d,%d", last5, extra[0].stick_x, extra[0].stick_y);
+      }
+    }
   }
   // Background input off and another window in front: every port stays plugged in but neutral.
   // The arena's viewer in front: its presses are its own (GitHub #143: B on the viewer backed this game out of the
@@ -3108,6 +3128,7 @@ bool input_changed_since_poll(double tick_start) {
 }
 
 void input_poll_extra(PadState out[2]) {
+  g_extra_asked.store(retrace_count(), std::memory_order_relaxed);
   out[0] = g_extra_pads[0];
   out[1] = g_extra_pads[1];
 }

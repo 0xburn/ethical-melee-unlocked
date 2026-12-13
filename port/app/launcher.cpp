@@ -111,7 +111,7 @@ inline int mu_message_box(HWND owner, const wchar_t* text, const wchar_t* captio
 #define IDB_BAILEY 5
 
 namespace {
-enum { ID_ISO_EDIT = 100, ID_BROWSE, ID_PLAY, ID_SLIPPI_GET, ID_UPDATE, ID_BUILD, ID_LOG, ID_WARM_CACHE, ID_VERSIONS, ID_THEME, ID_LANGUAGE, ID_MODS, ID_SEND_LOGS, ID_BETA_SWITCH, ID_SB_DOWNLOADS, ID_TIMER = 1, ID_TIMER_STANDBY = 2 };
+enum { ID_ISO_EDIT = 100, ID_BROWSE, ID_PLAY, ID_SLIPPI_GET, ID_UPDATE, ID_BUILD, ID_LOG, ID_WARM_CACHE, ID_VERSIONS, ID_THEME, ID_LANGUAGE, ID_MODS, ID_SEND_LOGS, ID_BETA_SWITCH, ID_SB_DOWNLOADS, ID_WII_SETUP, ID_TIMER = 1, ID_TIMER_STANDBY = 2 };
 HWND g_lang_btn = nullptr;
 const UINT WM_APP_LOG = WM_APP + 1;      // lParam: heap std::string* to append to the log
 const UINT WM_APP_BUILD_DONE = WM_APP + 2;
@@ -167,7 +167,7 @@ const COLORREF C_OK = RGB(0x5A, 0xC8, 0x8A), C_WARN = RGB(0xE5, 0xA8, 0x4A), C_B
 const COLORREF NO_FILL = CLR_INVALID;
 
 HWND g_main;
-HWND g_play[11], g_build[3];
+HWND g_play[13], g_build[3];   // 13: the Stage Builder switch and Wii Setup (12-13 merge)
 HWND g_iso_edit, g_play_btn, g_slippi_btn, g_update_btn, g_versions_btn, g_log, g_build_btn, g_warm_cache_check;
 HFONT g_font, g_font_big, g_font_mono, g_font_mark, g_font_nav, g_font_label, g_font_small;
 HICON g_mark = nullptr;          // IDI_MELEE_MARK, the wordmark drawn at the top of the rail
@@ -645,7 +645,7 @@ bool verify_iso(const std::string& path, std::string* why) {
   return true;
 }
 
-const UINT WM_APP_VIDEO_EXPORT = WM_APP + 81;   // Replays page > Export video: progress 0..100, then 101 saved / 102 failed (lParam: heap std::string*)
+const UINT WM_APP_VIDEO_EXPORT = WM_APP + 86;   // 86: launcher_wii.inl has 81   // Replays page > Export video: progress 0..100, then 101 saved / 102 failed (lParam: heap std::string*)
 // Use the game's account discovery and credential checks so this line reflects a usable login.
 #ifndef MELEE_NO_SLIPPI
 // The account's current name and code from Slippi's server, once per launch and account (GitHub #139:
@@ -1614,7 +1614,7 @@ void paint_play(HDC dc) {
   place_play_children();
   draw_text(dc, L"MELEE NTSC 1.02 DISC IMAGE", LR(CX, 32, CW, 18), g_font_label, C_FAINT,
             DT_LEFT | DT_SINGLELINE | DT_VCENTER, S(1));
-  round_rect(dc, LR(CX, 58, 380, 34), 7, C_FIELD, C_FIELD, C_FIELD_BORDER);
+  round_rect(dc, LR(CX, 58, 274, 34), 7, C_FIELD, C_FIELD, C_FIELD_BORDER);
   // GAME BUILD row, drawn like 0.6.61's two segments (same label, rects, radius and colours): the
   // build PLAY starts is filled in PLAY's purple and the other is an outline that a click selects.
   // With melee_source.exe or melee_game.dll missing from the game folder, the Source Port segment
@@ -2168,6 +2168,7 @@ bool yougame_sign_in_for_play() {
   return true;
 }
 #include "launcher_mods.inl"
+#include "launcher_wii.inl"
 
 // The Language button: a menu of the languages, each named in itself. Picking one saves it and
 // restarts the launcher, so every page is built again in that language.
@@ -3311,8 +3312,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       load_rail_art();
       // Play page
       int i = 0;
-      g_play[i++] = g_iso_edit = make(L"EDIT", L"", ES_AUTOHSCROLL | ES_READONLY, CX + 10, 66, 360, 18, ID_ISO_EDIT);
-      g_play[i++] = make(L"BUTTON", L"Browse...", BS_OWNERDRAW, 602, 58, 96, 34, ID_BROWSE);
+      g_play[i++] = g_iso_edit = make(L"EDIT", L"", ES_AUTOHSCROLL | ES_READONLY, CX + 10, 66, 254, 18, ID_ISO_EDIT);
+      g_play[i++] = make(L"BUTTON", L"Browse...", BS_OWNERDRAW, 496, 58, 96, 34, ID_BROWSE);
       g_play[i++] = g_play_btn = make(L"BUTTON", L"PLAY", BS_OWNERDRAW, CX, 134, CW, 62, ID_PLAY, g_font_big);
 #ifdef MELEE_NO_SLIPPI
       // No account button and no version picker in this build (the older versions it lists are the
@@ -3344,6 +3345,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_play[i++] = launcher::beta::kShips ? make(L"BUTTON", L"Try the Beta lobby", BS_OWNERDRAW, 554, 22, 144, 28, ID_BETA_SWITCH) : nullptr;
       // Stage Builder: its "Opponent stages" switch beside the Beta's, the same way (Classic look).
       g_play[i++] = g_sb_downloads_btn = make(L"BUTTON", sb_downloads_label(), BS_OWNERDRAW, 404, 22, 144, 28, ID_SB_DOWNLOADS);
+      g_play[i++] = make(L"BUTTON", L"Wii Setup", BS_OWNERDRAW, 602, 58, 96, 34, ID_WII_SETUP);
       {
         HWND tips=CreateWindowExW(WS_EX_TOPMOST,TOOLTIPS_CLASSW,nullptr,WS_POPUP|TTS_ALWAYSTIP,
                                   0,0,0,0,hwnd,nullptr,GetModuleHandleW(nullptr),nullptr);
@@ -3642,6 +3644,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_APP + 70:   // MELEE_LAUNCHER_TEST_PAGE=lobby, never an entry to the legacy view in a normal beta run
       if (g_launcher_test) { select_tab(2); launcher::yglobby::open(); }
       return 0;
+    case wii_setup::done: wii_setup::finish(hwnd, wp != 0); return 0;
     case WM_APP + 71: show_skin(); return 0;   // the launcher opens in the Brawl Online look
     case WM_SIZE:
       launcher::skin::fit(); launcher::yglobby::fit(); hub::resize();
@@ -3781,6 +3784,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           }
           break;
         case ID_BROWSE: browse(); break;
+        case ID_WII_SETUP: wii_setup::start(); break;
         case ID_PLAY: start_game(); break;
         case ID_BUILD: start_build(); break;
         case ID_UPDATE:

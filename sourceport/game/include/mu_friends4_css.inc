@@ -520,7 +520,7 @@ static u32 mu_friends4_css_start(u32 trigger, int ready)
         return 0;
     }
     /* Squad refusals must be readable before vanilla has two locked coins. */
-    if (!ready && !(mu_f4.view.mode & MU_LOBBY_M_SQUAD)) { OSReport("friends lobby: START: not every fighter is locked in yet\n"); return 0; }
+    if (!ready && !(mu_f4.view.mode & MU_LOBBY_M_SQUAD)) return 0;
     if (!mu_f4.view_ok || !(mu_f4.view.flags & MU_LOBBY_F_HOST)) {
         OSReport("friends lobby: START refused: %s\n", mu_f4.view_ok ? "not the host in the room's view" : "no room view yet");
         lbAudioAx_80024030(3);

@@ -218,7 +218,7 @@ class Screen(unittest.TestCase):
         self.assertIn('int mu_lobby_curtain(void) { return 0; }', noslippi)
         self.assertIn('void mu_lobby_curtain_frame(', noslippi)
         draw = body(self.inc, 'static void mu_f4_draw(CSSData* css, int i, const MuLobbySeat* s)')
-        self.assertIn('if (mu_friends_css_frames < 2 || mu_lobby_curtain()) mnCharSel_804D6CF6 = 3;', draw)   # no pick burst
+        self.assertIn('if (mu_friends_css_frames < 2 || mu_lobby_curtain() || same_fighter) mnCharSel_804D6CF6 = 3;', draw)   # no pick burst, no name call on a color change
         texts = body(self.inc, 'static void mu_f4_texts(int mine)')
         self.assertIn('if (!mu_lobby_curtain()) --mu_f4.note_frames;', texts)
         self.assertIn('if (mu_lobby_curtain()) s = "";', body(self.inc, 'static void mu_f4_line('))

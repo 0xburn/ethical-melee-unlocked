@@ -146731,7 +146731,7 @@ index f8c4573e8..c87a678cc 100644
 +    {
 +        /* shim/mu_pro_tag_robot.c: a pro AI's robot, drawn with the tags' own letters. */
 +        void mu_pro_tag_robot_draw(void* object);
-+        un_804D6D78->render_callback = mu_pro_tag_robot_draw;
++        un_804D6D78->render_callback = mu_pro_tag_robot_draw; { void mu_sis_reserve(HSD_Text* t, unsigned size); mu_sis_reserve(un_804D6D78, 0x1000); }   /* respawns grow it a little: never reallocated (1.0.71 crash) */
 +    }
 +#endif
 +    un_802FCBA0();
@@ -193235,9 +193235,9 @@ index dfb2b55106a82efbe95ad5a3ac1d15ae809dad0e..558d5a2b3ac782d6088cf677c4ffa3f0
 +static void mnStageSel_AltTextProc(HSD_GObj* gobj)
 +{
 +    HSD_JObj* jobj = GET_JOBJ(gobj);
-+    HSD_JObj* txt = jobj->child->next;
-+    HSD_JObj* alt = txt->next;
-+    s32* ud = HSD_GObjGetUserData(gobj);   /* text frame, alt frame, state */
++    HSD_JObj* txt = jobj != NULL && jobj->child != NULL ? jobj->child->next : NULL;
++    HSD_JObj* alt = txt != NULL ? txt->next : NULL;
++    s32* ud = HSD_GObjGetUserData(gobj); if (txt == NULL || alt == NULL || ud == NULL) return;   /* a header model without both texts (1.0.71 crash): no blend */
 +
 +    ud[2] = mnStageSel_804D6CAE == MNSTAGESEL_ID_GRPS ? 1 : 0;
 +    if (ud[2] == 0) {

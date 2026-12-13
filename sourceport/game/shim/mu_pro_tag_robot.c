@@ -611,3 +611,23 @@ MU_EXCLUSIONS(pro_tag_robot,
               MU_EXCLUDE(dev_built),
               MU_EXCLUDE(dev_frame), MU_EXCLUDE(gear_text), MU_EXCLUDE(gear_on),
               MU_EXCLUDE(gear_image), MU_EXCLUDE(heart_image), MU_EXCLUDE(icons_built))
+
+/* A text's whole buffer reserved at once (12-13): SIS grows a buffer 128 bytes at a time into a new block and never
+ * reuses the old one for a larger size, so a text that keeps growing (the name tags, a sub-text per respawn) used up
+ * the match's text heap ("Memory Empty" at sislib.c:86, 1.0.71). Contents only shrink in place, so a reserved buffer
+ * never moves. Display only. */
+void mu_sis_reserve(HSD_Text* t, unsigned size)
+{
+    SisBuffer* a = t != NULL ? t->alloc_data : NULL;
+    u8* nb;
+    unsigned used;
+    if (a == NULL || a->data == NULL || a->size >= size) return;
+    used = (unsigned) (a->end - a->data) + 1u;
+    nb = HSD_SisLib_Alloc((s32) size);
+    __builtin_memcpy(nb, a->data, used);
+    HSD_SisLib_Free(a->data);
+    a->end = nb + (used - 1u);
+    a->data = nb;
+    a->size = size;
+    t->sis_buffer = nb;
+}

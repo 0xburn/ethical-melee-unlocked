@@ -24,7 +24,10 @@ spec = importlib.util.spec_from_file_location('fixture', ROOT / 'tools/native_ma
 fixture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixture)
 # The Lobbies page (shim/mu_lobby_page.inc) is off in these fixtures: its state for the row functions they lift.
-LOBBY_PAGE_STUB = '#ifndef MU_SLP_OPT_LOBBY0\n#define MU_SLP_OPT_LOBBY0 20\n#endif\nstatic int lobby_page, lobby_n;\n'
+# Plugin rows (PR 152): their option ids, and no plugin rows in these fixtures.
+LOBBY_PAGE_STUB = ('#ifndef MU_SLP_OPT_LOBBY0\n#define MU_SLP_OPT_LOBBY0 20\n#endif\nstatic int lobby_page, lobby_n;\n'
+                   '#ifndef MU_SLP_OPT_PLUGIN0\n#define MU_SLP_OPT_PLUGIN0 30\n#define MU_SLP_PLUGIN_ROWS 4\n#endif\n'
+                   'static unsigned char plugin_row_enabled[MU_SLP_PLUGIN_ROWS];\nstatic int plugin_row_of(int) { return -1; }\n')
 
 STUBS = r'''
 #include <cstdio>
@@ -38,6 +41,10 @@ using u64 = unsigned long long;
 static constexpr u64 PAD_ANY_UP = 1ULL << 36, PAD_ANY_DOWN = 1ULL << 37;
 enum { MU_SLP_MODE_RANKED, MU_SLP_MODE_UNRANKED, MU_SLP_MODE_DIRECT, MU_SLP_MODE_TEAMS, MU_SLP_MODE_PARTY,
        MU_SLP_OPT_LOGIN, MU_SLP_OPT_LOGOUT, MU_SLP_OPT_UPDATE, MU_SLP_OPT_FRIENDS, MU_SLP_OPT_SLIPPI, MU_SLP_OPT_TOURNAMENT };
+#ifndef MU_SLP_OPT_PLUGIN0
+#define MU_SLP_OPT_PLUGIN0 30
+#define MU_SLP_PLUGIN_ROWS 4
+#endif
 #include "mu_online_menu.h"
 enum { MENU_KIND_8 = 8, MENU_KIND_1P = 1, SEL_1P_2 = 2, GM_HANYU_CSS = 8, GM_BOOT = 0, GM_VS = 2,
        MU_TOURNEY_COMMAND = 0xeb, MU_TOURNEY_MENU = 4, MU_TOURNEY_JOIN = 5, MU_TOURNEY_LEAVE = 6,

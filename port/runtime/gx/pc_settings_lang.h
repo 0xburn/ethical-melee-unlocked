@@ -35,9 +35,9 @@ namespace settings_lang {
 inline const char* const kCodes[] = {"es", "pt-BR", "fr", "de", "ru", "ja", "zh-Hans", "ko"};
 
 inline std::string trim(const std::string& s) {
-  const size_t a = s.find_first_not_of(" \t");
+  const size_t a = s.find_first_not_of(" \t\r");
   if (a == std::string::npos) return {};
-  const size_t b = s.find_last_not_of(" \t");
+  const size_t b = s.find_last_not_of(" \t\r");
   return s.substr(a, b - a + 1);
 }
 

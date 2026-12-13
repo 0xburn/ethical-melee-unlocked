@@ -552,9 +552,13 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
           hit(R(cx, cy, cw, 22), A_REACT_CHIP, chip);
           if (hot) {   // who reacted, as Discord's tooltip
             std::wstring who; size_t n = 0;
-            for (const auto& u : rx.users) { if (n == 8) break; who += (n ? L", " : L"") + wide_of8(u); ++n; }
-            if (rx.users.size() > n) who += L" and " + std::to_wstring(rx.users.size() - n) + L" more";
-            const std::wstring tip = em + L"  reacted by " + who;
+            size_t shown_users = 0;
+            for (const auto& u : rx.users) { if (u.empty()) continue; if (n == 8) break; who += (n ? L", " : L"") + wide_of8(u); ++n; ++shown_users; }
+            const size_t named = (size_t)std::count_if(rx.users.begin(), rx.users.end(), [](const std::string& u) { return !u.empty(); });
+            if (named > shown_users) who += L" and " + std::to_wstring(named - shown_users) + L" more";
+            if (who.empty()) who = rx.mine ? L"you" : L"someone";
+            (void)em;
+            const std::wstring tip = L"Reacted by " + who;
             const double tw = std::min(right - x, text_w(dc, g_f12, tip) * 96.0 / dpi() + 18);
             const double tx0 = std::min(cx, right - tw);
             g_react_tip = {tip, tx0, cy - 30, tw};

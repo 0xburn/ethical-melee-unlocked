@@ -39,10 +39,16 @@ void init(HWND main_window, const Callbacks& callbacks);
 void show();   // over the whole window (the launcher sizes it to 1264x711 first)
 void hide();
 bool shown();
+bool dismiss_create();
 void repaint();   // the status line changed (a version was picked)
 bool is_compact();   // only the sidebar, beside a launcher page
 void fit();
 void compact(int nav);   // only the sidebar, over the Classic rail, item `nav` selected (2 Game .. 5 Build)     // the launcher window changed size: cover it again
+inline int edition = 1;
+inline bool hide_public=false;
+inline int saved_privacy=1,saved_size=4,saved_mode=0,saved_stocks=4,saved_items=0;
+void nav_icon(HDC dc,HWND window,int group,int x,int y,COLORREF color);
+inline bool mute_chat = false, mute_invites = false;
 void set_color(COLORREF theme);   // the theme colour the palette is made from
 // The lobby beta (launcher_beta.h): the Play page and rail as the owner's picks RS7 and PF2. Off: as before.
 void set_beta(bool on);

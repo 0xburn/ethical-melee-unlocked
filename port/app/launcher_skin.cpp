@@ -50,7 +50,7 @@ namespace launcher::skin {
 namespace {
 #include "launcher_skin_icons.inc"
 
-HWND g_main = nullptr, g_window = nullptr, g_code = nullptr, g_search = nullptr, g_dm_edit = nullptr, g_pub_edit = nullptr;   // g_pub_edit: the public chat line   // g_dm_edit: the beta's Message box
+HWND g_main = nullptr, g_window = nullptr, g_code = nullptr, g_live_search = nullptr, g_search = nullptr, g_dm_edit = nullptr, g_pub_edit = nullptr;   // g_pub_edit: the public chat line   // g_dm_edit: the beta's Message box
 std::vector<HWND> g_hidden;   // the Classic controls the skin hid, shown again when it goes
 Callbacks g_cb;
 std::vector<std::wstring> g_party_codes;   // this paint's "Ask to join" buttons: each one's party (host code)
@@ -134,6 +134,17 @@ void palette() {
   P.raised = from_oklch(0.325, pc + 0.006, H); P.line_strong = from_oklch(0.42, pc + 0.01, H);
   P.accent = from_oklch(La, C, H); P.accent_hi = from_oklch(std::min(La + 0.06, 0.8), C, H);
   P.accent2 = from_oklch(std::max(L - 0.15, 0.3), C * 0.77, H); P.rim = from_oklch(std::min(La + 0.12, 0.86), C * 0.8, H);
+  if (edition == 1 && g_theme == RGB(186,88,205)) {
+    P.page = P.page_top = RGB(50,32,53); P.shell = RGB(43,27,46);
+    P.raised = RGB(68,49,71); P.line_strong = RGB(89,66,92);
+    P.accent = RGB(186,88,205); P.accent_hi = RGB(221,133,237);
+    P.accent2 = RGB(137,61,151); P.rim = RGB(226,158,235);
+  } else if (edition == 2 && g_theme == RGB(71,175,185)) {
+    P.page_top = RGB(23,31,43); P.page = RGB(19,25,34); P.shell = RGB(13,18,26);
+    P.raised = RGB(34,45,59); P.line_strong = RGB(57,73,91);
+    P.accent = RGB(71,175,185); P.accent_hi = RGB(103,207,210);
+    P.accent2 = RGB(31,96,122); P.rim = RGB(131,222,234);
+  }
   P.soft_shell = mix(P.shell, RGB(255, 255, 255), 0.07); P.soft_page = mix(P.page, RGB(255, 255, 255), 0.07);   // rgba(255,255,255,.07)
 }
 
@@ -148,7 +159,7 @@ void fonts() {
   g_f13 = font(13, FW_NORMAL); g_f12 = font(12, FW_NORMAL); g_f13b = font(13, FW_SEMIBOLD); g_f15 = font(15, FW_NORMAL);
   g_f30 = font(30, FW_NORMAL); g_f11 = font(11.5, FW_NORMAL); g_f11b = font(11, FW_SEMIBOLD);
   g_chat_name = font(13, FW_BOLD, L"Georgia");
-  for (HWND e : {g_code, g_search, g_dm_edit, g_pub_edit}) if (e) SendMessageW(e, WM_SETFONT, (WPARAM)g_f13, FALSE);   // never a deleted font
+  for (HWND e : {g_code, g_search, g_live_search, g_dm_edit, g_pub_edit}) if (e) SendMessageW(e, WM_SETFONT, (WPARAM)g_f13, FALSE);   // never a deleted font
 }
 Gdiplus::Color gc(COLORREF c, int a = 255) { return Gdiplus::Color((BYTE)a, GetRValue(c), GetGValue(c), GetBValue(c)); }
 void round_path(Gdiplus::GraphicsPath& p, double x, double y, double w, double h, double r) {
@@ -279,8 +290,39 @@ void press_effect(HDC dc) {
 // The framed accent button (Melee's frame, the accent gradient), label centered in Melee's font.
 COLORREF darker(COLORREF c, double k) { return RGB((int)(GetRValue(c) * k), (int)(GetGValue(c) * k), (int)(GetBValue(c) * k)); }
 // dark: a game is starting or running (as the Game page's PLAY greys out): drawn dim and not clickable.
+ULONGLONG glow_start = 0;
+constexpr UINT_PTR kGlowTimer = 0x47C;
+void room_glow(HDC dc,double x,double y,double w,double h) {
+  if (!glow_start) {
+    BOOL motion = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0);
+    glow_start = motion ? GetTickCount64() : 1;
+    if (motion) SetTimer(g_window,kGlowTimer,33,nullptr);
+  }
+  // Brawl Online public_rooms.module.css createGlow, 3.6 s with two peaks.
+  double t = std::min(4., (GetTickCount64()-glow_start)/900.);
+  double q = (1-std::cos(3.14159265*t))*.5;
+  double strength = t<3 ? .25+.30*q : .45+.10*q;
+  double radius = t<3 ? 5+13*q : 12+6*q;
+  double k = dpi()/96.;
+  Gdiplus::Graphics g(dc); g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  for(int i=(int)radius;i>=1;--i) {
+    double a = 1-i/radius;
+    Gdiplus::GraphicsPath path;
+    round_path(path,(x-i)*k,(y-i)*k,(w+2*i)*k,(h+2*i)*k,(9+i)*k);
+    Gdiplus::Pen pen(Gdiplus::Color((BYTE)(255*(i==1 ? (t<3?.55+.35*q:.90) : strength*a*a)),255,214,64),
+       (float)(k*(i==1 ? (t<3?1+q:2) : 1.25)));
+    g.DrawPath(&pen,&path);
+  }
+}
 void frame_button(HDC dc, double x, double y, double w, double h, const std::wstring& label, double n, int act, int arg = 0, bool dark = false) {
   const RECT r = R(x, y, w, h); if (!dark) hit(r, act, arg); const bool hot = !dark && is_hot(act, arg);
+  if ((act==A_CREATE || act==A_PARTY_START) && !dark) {
+    room_glow(dc,x,y,w,h);
+    box(dc,x,y,w,h,9,hot?&P.raised:&P.page,&P.line_strong);
+    mt(dc,label,x,y+(h-n*.78)/2,n,RGB(255,255,255),w,0,DT_CENTER);
+    return;
+  }
   const COLORREF top = dark ? darker(P.accent, 0.45) : hot ? P.accent_hi : P.accent, bot = dark ? darker(P.accent2, 0.45) : P.accent2;
   if (!launcher::melee_look::button(dc, r, top, bot, dark ? darker(P.rim, 0.6) : P.rim, true, true)) fill_box(dc, x, y, w, h, 6, top);
   mt(dc, label, x, y + (h - n * 0.78) / 2, n, dark ? RGB(150, 150, 160) : RGB(255, 255, 255), w, 0, DT_CENTER);
@@ -316,30 +358,46 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   { RECT r{0, 0, X(sw), H}; HBRUSH b = CreateSolidBrush(P.shell); FillRect(dc, &r, b); DeleteObject(b);
     RECT e{X(sw - 1), 0, X(sw), H}; b = CreateSolidBrush(P.soft_shell); FillRect(dc, &e, b); DeleteObject(b); }
   mt(dc, L"Melee Unlocked", 22, 17, 25, RGB(242, 242, 242));
+  const double height = H * 96.0 / dpi();
+  const double start = height < 530 ? 43 : 52.5;
+  const double beta_h = g_beta_toggle ? 42 : 0;
+  // Reserve the account and footer first. The four secondary rows use 90% spacing.
+  const double step = std::min(40., (height - 94 - start - beta_h - 10) / 9.6);
   const int icons[6] = {I_PLAY, I_EYE, I_RULES, I_FILM, I_MODS, I_BUILD};
   const wchar_t* names[6] = {L"Play", L"Spectate", L"Game", L"Replays", L"Mods", L"Build"};
   for (int i = 0; i < 6; ++i) {
-    const double y = 52.5 + 40 * i; const RECT r = R(12, y, 191 + o, 40);
+    const double y = start + step * i; const RECT r = R(12, y, 191 + o, step);
     const bool sel = g_compact ? i == g_compact_nav : (i == 0 && g_page == 0) || (i == 1 && g_page == 1);
-    if (sel) { fill_box(dc, 12, y, 191 + o, 40, 7, P.raised); launcher::melee_look::button(dc, r, P.raised, P.raised, P.accent, true); }
-    else if (is_hot(A_NAV, i)) fill_box(dc, 12, y, 191 + o, 40, 7, P.raised);
+    if (sel) { fill_box(dc, 12, y, 191 + o, step, 7, P.raised); launcher::melee_look::button(dc, r, P.raised, P.raised, P.accent, true); }
+    else if (is_hot(A_NAV, i)) fill_box(dc, 12, y, 191 + o, step, 7, P.raised);
     hit(r, A_NAV, i);
-    icon(dc, icons[i], 24, y + 10, 20, sel ? RGB(255, 255, 255) : P.text2);
-    mt(dc, names[i], 56, y + 11.8, 21, sel ? RGB(255, 255, 255) : RGB(201, 201, 201), 120 + o);
-    if (i == 1 && d.known && !d.live.empty()) tx(dc, std::to_wstring(d.live.size()), 150 + o, y + 12, g_f12, P.dim, 41, DT_RIGHT);
+    icon(dc, icons[i], 24, y + step/2 - 10, 20, sel ? RGB(255, 255, 255) : P.text2);
+    mt(dc, names[i], 56, y + step/2 - 8.2, 21, sel ? RGB(255, 255, 255) : RGB(201, 201, 201), 120 + o);
+    if (i == 1 && d.known && !d.live.empty()) tx(dc, std::to_wstring(d.live.size()), 150 + o, y + step/2 - 8, g_f12, P.dim, 41, DT_RIGHT);
   }
   // The lobby beta's switch, right under the pages (owner 12-08: very obvious, both ways).
-  double beta_h = 0;
+  const double after_pages = start + step * 6;
   if (g_beta_toggle) {
     const bool on = g_beta;
-    frame_button(dc, 12, 52.5 + 40 * 6 + 8, 191 + o, 34, on ? L"Leave the Beta" : L"Try the Beta lobby", 16, A_BETA);
-    beta_h = 34 + 8;
+    frame_button(dc, 12, after_pages + 8, 191 + o, 34, on ? L"Leave the Beta" : L"Try the Beta lobby", 16, A_BETA);
+
+  }
+  const double tools_y = after_pages + 10 + beta_h;
+  const double row = step * .9;
+  const wchar_t* links[]={L"Match history",L"Leaderboard",L"Rulesets",L"Friends"};
+  const int acts[]={8,10,6,7}, art[]={I_FILM,I_PERSON,I_RULES,I_FRIEND};
+  for(int i=0;i<4;i++) {
+    const double y=tools_y+row*i;
+    if(is_hot(A_TOOL,acts[i])) fill_box(dc,12,y,191+o,row,7,P.raised);
+    icon(dc,art[i],24,y+row/2-9,17,P.text2);
+    mt(dc,links[i],56,y+row/2-8,18,P.text,140+o);
+    hit(R(12,y,191+o,row),A_TOOL,acts[i]);
   }
   // you, then the tools row
   const double my = (H * 96.0 / dpi()) - 88.5;   // 622.5 in a 711 px window
   // Bailey between the pages and your card, whole, centred in that space (as on the Classic rail)
   if (g_art && g_art_w > 0 && g_art_h > 0) {
-    const double top = 52.5 + 40 * 6 + 10 + beta_h, bottom = my - 10, bw = 191 + o - 16, bh = bottom - 14 - top;   // she fits between the pages and the card
+    const double top = tools_y + 4 * row, bottom = my - 10, bw = 191 + o - 16, bh = bottom - 14 - top;   // she fits between the pages and the card
     if (bh >= 56) {   // too little room (a short page): no Bailey rather than over the pages
       const double k = std::min(bw / g_art_w, bh / g_art_h) * dpi() / 96.0, k2 = std::min(k, 1.0);   // never larger than the picture as loaded (it would blur)
       const int dw = (int)std::lround(g_art_w * k2), dh = (int)std::lround(g_art_h * k2);
@@ -386,12 +444,22 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     }
     hit(R(12, my, 191 + o, 50.5), A_SIGN_IN);
   }
-  const int tools[4] = {I_GEAR, I_PALETTE, I_BUG, I_DISCORD}; double tx_[4];   // the language is in the Look menu (owner 11-30)
-  for (int i = 0; i < 4; ++i) tx_[i] = 12 + (i + 0.5) * (191 + o) / 4 - 9;   // spaced around, as the mockup's row
-  for (int i = 0; i < 4; ++i) {
+  const int tools[5] = {I_GEAR, I_PALETTE, I_BUG, I_DISCORD, I_GEAR}; double tx_[5];   // the language is in the Look menu (owner 11-30)
+  for (int i = 0; i < 5; ++i) tx_[i] = 12 + (i + 0.5) * (191 + o) / 5 - 9;   // spaced around, as the mockup's row
+  for (int i = 0; i < 5; ++i) {
     const double ty = my + 60.5;
     if (is_hot(A_TOOL, i)) fill_box(dc, tx_[i] - 7, ty - 5, 32, 28, 6, P.raised);
-    icon(dc, tools[i], tx_[i], ty, 18, P.dim); hit(R(tx_[i] - 7, ty - 5, 32, 28), A_TOOL, i);
+    if(i==4) {
+      Gdiplus::Graphics g(dc); g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+      g.TranslateTransform((float)X(tx_[i]),(float)X(ty)); g.ScaleTransform(dpi()/96.f,dpi()/96.f);
+      Gdiplus::Pen pen(gc(mute_chat?P.accent:P.text2),1.6f);
+      g.DrawArc(&pen,4,3,10,11,180,180); g.DrawLine(&pen,4,8,2,14); g.DrawLine(&pen,14,8,16,14);
+      g.DrawLine(&pen,2,14,16,14); g.DrawLine(&pen,8,16,10,16); g.DrawLine(&pen,9,1,9,3);
+      if(mute_chat) g.DrawLine(&pen,1,1,17,17);
+      else for(const auto& c:launcher::yglobby::dm_chats()) if(c.unread>0) {
+        Gdiplus::SolidBrush alert(gc(kLiveRed)); g.FillEllipse(&alert,12,0,6,6); break;
+      }
+    } else icon(dc, tools[i], tx_[i], ty, 18, P.dim); hit(R(tx_[i] - 7, ty - 5, 32, 28), A_TOOL, i);
   }
 }
 
@@ -709,7 +777,7 @@ void spectate_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
     tx(dc, std::to_wstring(d.live.size()) + (d.live.size() == 1 ? L" live match" : L" live matches"), tx0 + 13, 36.5, g_f13, P.text2); }
   if (!d.known || d.live.empty()) {
     RECT r = R(264, 140, 680, 60); HGDIOBJ o = SelectObject(dc, g_f13); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, P.dim);
-    const std::wstring s = d.known ? L10(L"No friends' matches are available to watch right now.") : status_line(L"matches being played");
+    const std::wstring s = GetWindowTextLengthW(g_live_search) ? L"No live matches for this search." : d.known ? L10(L"No friends' matches are available to watch right now.") : status_line(L"matches being played");
     DrawTextW(dc, s.c_str(), -1, &r, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX); SelectObject(dc, o);
     return;
   }
@@ -764,6 +832,7 @@ bool tag_should_move() {
   // start again); stopped only while minimized or hidden.
   return g_window && IsWindowVisible(g_window) && !IsIconic(GetAncestor(g_window, GA_ROOT));
 }
+bool beta_create_showing();
 void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
   const double L0 = W * 96.0 / dpi() - 272;   // 992 in a 1264 px window
   { RECT r{X(L0), 0, W, H}; HBRUSH b = CreateSolidBrush(P.shell); FillRect(dc, &r, b); DeleteObject(b);
@@ -786,13 +855,13 @@ void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
     const double ew = text_w(dc, g_f11, L"Elo") * 96.0 / dpi(); tx(dc, L"Elo", sx - 6 - ew, 20, g_f11, g_elo ? RGB(255, 255, 255) : P.dim);
     hit(R(sx - 12 - ew, 14, ew + 40, 28), A_ELO); }
   hline(dc, x0, 49, 247, P.soft_shell);
-  double top = 98;
-  if (g_beta) { const double py = beta_party(dc, d, x0, 57); if (py > 57) top = py; }   // PF2: your party in place of the search
-  if (top == 98) {
-    fill_box(dc, x0 + 4, 60, 239, 32, 7, P.page);
-    icon(dc, I_SEARCH, x0 + 14, 68, 16, P.dim);
-    place_edit(g_search, RECT{X(x0 + 38), X(68), X(x0 + 236), X(68) + X(17)});
-  } else if (g_search && IsWindowVisible(g_search)) ShowWindow(g_search, SW_HIDE);
+  const double sy = g_beta ? beta_party(dc,d,x0,57) : 57;
+  const double top = sy+41;
+  if (!g_beta || !beta_create_showing()) {
+    box(dc,x0+4,sy+3,239,32,7,&P.page,&P.soft_shell);
+    icon(dc,I_SEARCH,x0+14,sy+11,16,P.dim);
+    place_edit(g_search,R(x0+38,sy+11,198,17));
+  } else ShowWindow(g_search,SW_HIDE);
   double y = top;
   const double bottom = H * 96.0 / dpi() - (g_beta ? beta_rail_chat_height() : 0);
   if (!d.known || d.players.empty()) {
@@ -804,7 +873,7 @@ void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
   }
   wchar_t q[40] = {}; if (g_search) GetWindowTextW(g_search, q, 39);
   std::wstring filter = q; for (auto& c : filter) c = (wchar_t)towlower(c);
-  auto matches = [&](const launcher::yglobby::Player& pl) { if (filter.empty()) return true; std::wstring n = pl.name; for (auto& c : n) c = (wchar_t)towlower(c); return n.find(filter) != std::wstring::npos; };
+  auto matches = [&](const launcher::yglobby::Player& pl) { if (filter.empty()) return true; std::wstring n = pl.name + L" " + pl.code; for (auto& c : n) c = (wchar_t)towlower(c); return n.find(filter) != std::wstring::npos; };
   auto section = [&](const wchar_t* name) { tx(dc, name, x0 + 6, y + 8, g_f12, P.dim); y += 26; };
   auto row = [&](const launcher::yglobby::Player& pl) {
     const bool build = pl.build > 0 && pl.build < 4;
@@ -971,14 +1040,55 @@ void paint(HDC target) {
   sidebar(dc, d, H);
   const double bottom = H * 96.0 / dpi();
   g_pub_drawn = false;
-  if (g_page == 0) play_page(dc, d, bottom); else spectate_page(dc, d, bottom);
+  if (g_page == 0) { ShowWindow(g_live_search,SW_HIDE); play_page(dc,d,bottom); }
+  else {
+    box(dc,732,28,232,33,7,&P.shell,&P.line_strong);
+    place_edit(g_live_search,R(744,35,210,18));
+    wchar_t query[65]={}; GetWindowTextW(g_live_search,query,65);
+    if (!*query) spectate_page(dc,d,bottom);
+    else {
+      auto filtered=d;
+      auto& live=filtered.live;
+      live.erase(std::remove_if(live.begin(),live.end(),[&](const auto& match) {
+        for(auto team:{&match.a,&match.b}) for(const auto& player:*team)
+          {
+            if(FindStringOrdinal(FIND_FROMSTART,player.name.c_str(),-1,query,-1,TRUE)>=0)return false;
+            for(const auto& person:d.players)if(person.name==player.name &&
+              FindStringOrdinal(FIND_FROMSTART,person.code.c_str(),-1,query,-1,TRUE)>=0)return false;
+          }
+        return true;
+      }),live.end());
+      spectate_page(dc,filtered,bottom);
+    }
+  }
   if (!g_pub_drawn && g_pub_edit && IsWindowVisible(g_pub_edit)) ShowWindow(g_pub_edit, SW_HIDE);
   status_line_bar(dc, bottom);
   rail(dc, d, W, H);
   if (g_beta) beta_dms(dc, d, W, H);          // the chat windows (owner 12-04), over the page, under the menu
+  if (g_beta && g_pmenu<0 && !beta_create_showing() && g_hot_act==A_PLAYER_MENU && g_hot_arg>=kChatHitBase) {
+    const size_t n=g_hot_arg-kChatHitBase;
+    if(n<g_chat_hit_codes.size()) {
+      const auto& code=g_chat_hit_codes[n];
+      const auto it=std::find_if(d.players.begin(),d.players.end(),[&](const auto& pl){return _wcsicmp(pl.code.c_str(),code.c_str())==0;});
+      POINT pt{};
+      if(g_hot>=0 && g_hot<(int)g_hits.size()) {
+        auto anchor=g_hits[g_hot].r;
+        pt={anchor.left+20,anchor.bottom-9};
+      }
+      double x=std::clamp(pt.x*96./dpi()-25,10.,W*96./dpi()-220), y=pt.y*96./dpi()+20;
+      if(y+92>bottom) y-=130;
+      box(dc,x+2,y+4,206,86,9,&P.shell,nullptr);
+      box(dc,x,y,206,86,9,&P.shell,&P.line_strong);
+      avatar(dc,it==d.players.end()?-1:it->main,x+12,y+13,32,it==d.players.end()?std::string():it->avatar,g_chat_hit_names[n]);
+      tx(dc,g_chat_hit_names[n],x+53,y+12,g_f13b,P.text,142);
+      tx(dc,code.rfind(L"u-",0)==0?L"YouGame":code,x+53,y+31,g_f12,P.dim,142);
+      hline(dc,x+12,y+52,182,P.line_strong);
+      tx(dc,it!=d.players.end() && it->rating>=0 ? L"Rating  "+std::to_wstring(it->rating):L"Player options",x+13,y+61,g_f12,P.text2,180);
+    }
+  }
   if (g_beta) beta_player_menu(dc, d, W, H);   // over everything, under the toast
   if (g_beta) beta_create_dialog(dc, W, H);
-  if (g_beta) beta_invite_banner(dc, d, W);   // owner 12-07: a friend's invite as the old lobby's match request bar
+  if (g_beta && !mute_invites) beta_invite_banner(dc, d, W);   // owner 12-07: a friend's invite as the old lobby's match request bar
   if (!g_toast.empty() && GetTickCount64() < g_toast_until) {
     const double tw = text_w(dc, g_f13, g_toast) * 96.0 / dpi() + 28, tl = 216 + (W * 96.0 / dpi() - 488 - tw) / 2, tt = 12;   // owner 12-05: at the top, never over the chats docked on the bottom edge
     box(dc, tl, tt, tw, 34, 8, &P.raised, &P.line_strong); tx(dc, g_toast, tl, tt + 8.5, g_f13, P.text, tw, DT_CENTER);
@@ -1135,6 +1245,7 @@ void act(int a, int arg) {
     }
     case A_MY_MAIN: { POINT p{}; GetCursorPos(&p); launcher::yglobby::pick_main(g_window, p); break; }
     case A_TOOL:
+      if(arg>=4) { PostMessageW(g_main,WM_APP+184,arg==4?9:arg,0); return; }
       if (arg == 0 && g_cb.settings) g_cb.settings();
       if (arg == 1 && g_cb.look_menu) g_cb.look_menu();
       if (arg == 2 && g_cb.send_logs) g_cb.send_logs();
@@ -1151,7 +1262,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(w, &ps); paint(dc); EndPaint(w, &ps); return 0; }
     case WM_PRINT: case WM_PRINTCLIENT: paint((HDC)wp);
-      for (HWND e : {g_code, g_search, g_dm_edit}) if (m == WM_PRINT && e && IsWindowVisible(e)) {
+      for (HWND e : {g_code, g_search, g_live_search, g_dm_edit}) if (m == WM_PRINT && e && IsWindowVisible(e)) {
         RECT r{}; GetWindowRect(e, &r); MapWindowPoints(nullptr, w, (POINT*)&r, 2); const int s = SaveDC((HDC)wp);
         POINT o{}; GetViewportOrgEx((HDC)wp, &o); SetViewportOrgEx((HDC)wp, o.x + r.left, o.y + r.top, nullptr);
         SendMessageW(e, WM_PRINT, wp, PRF_CLIENT | PRF_ERASEBKGND); RestoreDC((HDC)wp, s); }
@@ -1160,6 +1271,10 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
       if (!IsRectEmpty(&g_tag_rect) && launcher::yglobby::tag_animating() && tag_should_move()) { SetTimer(w, kTagTimer, 50, nullptr); InvalidateRect(w, &g_tag_rect, FALSE); }
       break;
     case WM_TIMER:
+      if (wp == kGlowTimer) {
+        if (GetTickCount64()-glow_start>=3600 || !IsWindowVisible(w)) KillTimer(w,wp);
+        InvalidateRect(w,nullptr,FALSE); return 0;
+      }
       if (wp == kPressTimer) {
         if (g_press_held && !g_press_script && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) press_release();
         if (!g_press_held && press_depth() <= 0) KillTimer(w, wp);
@@ -1178,7 +1293,8 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_APP + 91: { std::unique_ptr<std::pair<std::string, std::wstring>> job((std::pair<std::string, std::wstring>*)lp);
       invite_to_party(job->first, job->second); InvalidateRect(w, nullptr, FALSE); return 0; }
     case WM_APP + 3: { std::unique_ptr<std::wstring> say((std::wstring*)lp); toast(*say); return 0; }   // a friend request's answer
-    case WM_COMMAND: if ((HWND)lp == g_search && HIWORD(wp) == EN_CHANGE) { g_rail_scroll.skip = 0; InvalidateRect(w, nullptr, FALSE); } return 0;
+    case WM_COMMAND: if ((HWND)lp==g_live_search && HIWORD(wp)==EN_CHANGE) {g_list_scroll.skip=0; InvalidateRect(w,nullptr,FALSE);return 0;}
+      if ((HWND)lp == g_search && HIWORD(wp) == EN_CHANGE) { g_rail_scroll.skip = 0; InvalidateRect(w, nullptr, FALSE); } return 0;
     case WM_MOUSEWHEEL: {
       POINT p{(short)LOWORD(lp), (short)HIWORD(lp)}; ScreenToClient(w, &p);
       if (wheel(p, GET_WHEEL_DELTA_WPARAM(wp))) InvalidateRect(w, nullptr, FALSE);
@@ -1282,8 +1398,11 @@ void show() {
     g_window = CreateWindowExW(WS_EX_ACCEPTFILES, L"MeleeUnlockedSkin", L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, client.right, client.bottom, g_main, nullptr, GetModuleHandleW(nullptr), nullptr);
     fonts();
     g_code = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, g_window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    g_live_search = CreateWindowExW(0,L"EDIT",L"",WS_CHILD|ES_AUTOHSCROLL,0,0,10,10,g_window,nullptr,GetModuleHandleW(nullptr),nullptr);
+    SendMessageW(g_live_search,EM_SETCUEBANNER,TRUE,(LPARAM)L"Search players");
+    SendMessageW(g_live_search,EM_LIMITTEXT,64,0);
     g_search = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, g_window, nullptr, GetModuleHandleW(nullptr), nullptr);
-    for (HWND e : {g_code, g_search, g_dm_edit}) SendMessageW(e, WM_SETFONT, (WPARAM)g_f13, FALSE);
+    for (HWND e : {g_code, g_search, g_live_search, g_dm_edit}) SendMessageW(e, WM_SETFONT, (WPARAM)g_f13, FALSE);
     SendMessageW(g_code, EM_SETCUEBANNER, TRUE, (LPARAM)L10(L"Room name, code or invite link").c_str()); SendMessageW(g_code, EM_LIMITTEXT, 512, 0);
     SetWindowSubclass(g_code, [](HWND e, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) -> LRESULT {
       // the launcher's dialog loop keeps Enter for itself unless the box asks for it
@@ -1378,6 +1497,12 @@ bool shown() { return g_window && IsWindowVisible(g_window); }
 void repaint() { if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 void set_busy(std::function<bool()> busy) { g_cb.busy = std::move(busy); repaint(); }
 void set_beta_switch(std::function<void()> toggle) { g_beta_toggle = std::move(toggle); repaint(); }
+bool dismiss_create() {
+  if (!shown() || !g_beta || !beta_create_showing()) return false;
+  act(A_CR_CANCEL, 0);
+  SetFocus(g_window);
+  return true;
+}
 bool is_compact() { return g_compact; }
 namespace {
 // Draws for another window in its pixels: the skin's units at that window's own DPI while it lasts.
@@ -1391,6 +1516,11 @@ void page_background(HDC dc, HWND w, RECT c) {
                     {c.right, std::min(c.bottom, (LONG)X(320)), (COLOR16)(GetRValue(P.page) << 8), (COLOR16)(GetGValue(P.page) << 8), (COLOR16)(GetBValue(P.page) << 8), 0}};
   GRADIENT_RECT g{0, 1}; GradientFill(dc, v, 2, &g, 1, GRADIENT_FILL_RECT_V);
   if (c.bottom > X(320)) { RECT rest{c.left, X(320), c.right, c.bottom}; HBRUSH b = CreateSolidBrush(P.page); FillRect(dc, &rest, b); DeleteObject(b); }
+}
+void nav_icon(HDC dc,HWND window,int group,int x,int y,COLORREF color){
+  PxScope scope(window);
+  const int ids[]={I_PLAY,I_EYE,I_BUILD,I_DISCORD,I_RULES,I_GLOBE,I_RULES,I_FRIEND,I_FILM,I_PEOPLE,I_PERSON,I_GEAR};
+  icon(dc,ids[std::clamp(group,0,11)],U(x),U(y),16,color);
 }
 void heading(HDC dc, HWND w, const std::wstring& s, int x, int y) { PxScope k(w); mt(dc, s, U(x), U(y), 40, RGB(255, 255, 255), 0, 12); }
 void melee_text(HDC dc, HWND w, const std::wstring& s, int x, int y, double size, COLORREF c, int max_w) { PxScope k(w); mt(dc, s, U(x), U(y), size, c, max_w > 0 ? U(max_w) : 0); }
@@ -1421,7 +1551,7 @@ void compact(int nav) {
   // The launcher's own rail controls go back (under this sidebar); the page's own are the launcher's to show.
   for (HWND c : g_hidden) if (IsWindow(c)) { RECT r{}; GetWindowRect(c, &r); MapWindowPoints(nullptr, g_main, (POINT*)&r, 2); if (r.left < rail) ShowWindow(c, SW_SHOWNA); }
   g_hidden.clear();
-  for (HWND e : {g_code, g_search, g_dm_edit}) if (e) ShowWindow(e, SW_HIDE);
+  for (HWND e : {g_code, g_search, g_live_search, g_dm_edit}) if (e) ShowWindow(e, SW_HIDE);
   g_compact = true; g_compact_nav = nav;
   RECT client{}; GetClientRect(g_main, &client);
   SetWindowPos(g_window, HWND_TOP, 0, 0, rail, client.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(g_window, nullptr, FALSE);

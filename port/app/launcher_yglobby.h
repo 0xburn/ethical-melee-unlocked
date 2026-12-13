@@ -35,7 +35,11 @@ struct Room { std::wstring name, host, rules; std::vector<int> members; int mode
               int attributes = -1; };
 struct Side { int main; std::wstring name; };
 struct Live { std::vector<Side> a, b; int kind = 0; std::wstring what, game; int viewers = 0; int build = 0; std::wstring code; };
+struct Standing { std::wstring name, user; int place, rating, wins, matches; };
+struct RankedResult { std::wstring at, result; int rating, change; };
 struct Data {
+  std::vector<RankedResult> results;
+  std::vector<Standing> leaders;
   bool known = false;
   int online = 0, in_match = 0, in_rooms = 0, waiting[3] = {}, playing[3] = {};
   std::vector<Player> players;
@@ -86,6 +90,7 @@ void sign_out_code();
 void friend_action(const std::string& username, bool accept, std::function<void(const std::wstring&)> done);
 void fit();   // the launcher window changed size
 void refresh();
+void refresh_history();
 bool me_pending();   // the YouGame app runs and its answer for you has not come yet   // a lobby setting changed outside the page (the skin): the launcher saves it
 void set_seen_mains(std::map<std::string, int> seen);   // other players' last characters in your replays (lower-case name or code)
 // What you are playing right now (a character 0-25, -1 none), asked by the worker at most every few seconds: shared
@@ -106,6 +111,7 @@ std::string party_pass(const std::string& code);
 // Challenge on a player (owner 12-01: "make a real room and invite the person I'm challenging"): their code from the names
 // the launchers share, then the game starts with this player's lobby open and that player invited (play(7)). False when
 // their code is not known (the lobby still opens; they type its code). take_challenge: the code for play(7).
+bool invite_with_rules(const std::string& user, int mode, int stocks, int items, int privacy, int seats);
 bool challenge(const std::string& username, std::wstring* say);
 std::string take_challenge();
 // This player's lobby in the game (User/lobby-now.json, written by the game): the same lobby both launcher looks show.

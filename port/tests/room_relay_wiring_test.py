@@ -98,8 +98,8 @@ class RoomRelayWiringTest(unittest.TestCase):
         self.assertIn("end_links", end_links)
         link = source("port/runtime/hle/yougame_link.cpp")
         self.assertIn("io.end_relay = [&r] { if (relay_running(&r)) { yg_enet_enable(0); relay_stop(&r); } };", link)
-        self.assertIn("~Socket() { relay_forget(this); close(); }", link)
-        self.assertIn("if (!relay_intercept(this, out)) return true;", link)
+        self.assertIn("~Socket() { relay_forget(this); arena_forget(this); close(); }", link)
+        self.assertIn("if (!relay_intercept(this, out) && !arena_intercept(this, out)) return true;", link)
 
     def test_console_path_relays(self):
         link = source("port/runtime/hle/yougame_link.cpp")

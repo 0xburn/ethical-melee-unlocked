@@ -352,6 +352,12 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
   hline(dc, kChatL + 1, rt + 59, kChatW - 2, P.soft_page);
   // Owner 12-06: public chat (YouGame's #general for the game, gameChat in the SDK), the same look as the rest; the
   // Typing stays at the bottom. Join cards and messages share a timestamp-ordered feed.
+  if(hide_public) {
+    g_chat_hit_codes.clear();g_chat_hit_names.clear();
+    tx(dc,L"Public chat hidden",kChatL+18,rt+84,g_f13,P.text2);
+    outline_button(dc,kChatL+18,rt+112,138,31,L"Notifications",false,false,A_TOOL,4);
+    return;
+  }
   auto pc = launcher::yglobby::public_chat();
   if (std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_PUBLIC_TIMES")) {
     pc.loaded = true;
@@ -469,6 +475,10 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
       const int saved = SaveDC(dc);
       IntersectClipRect(dc, X(x - 6), X(top), X(right + 8), X(msg_bottom));
       const bool me_named = !it->mine && names_me(it->body);
+      if (!grouped && is_hot(A_PLAYER_MENU,kChatHitBase+(int)g_chat_hit_codes.size()) && !it->mine && !me_named) {
+        fill_box(dc,x-6,y+3,right-x+12,h-5,7,P.raised);
+        line_box(dc,x-4,y+4,std::min(right-x+4,content_x-x+text_w(dc,g_chat_name,it->name)*96./dpi()+10),27,6,P.accent);
+      }
       if (me_named) {   // someone named you: the message on gold, a bar at its left
         fill_box(dc, x - 6, y + (grouped ? 0 : 3), right - x + 12, h - (grouped ? 0 : 5), 6, RGB(0x3A, 0x30, 0x14));
         fill_box(dc, x - 6, y + (grouped ? 0 : 3), 3, h - (grouped ? 0 : 5), 1, kAmber);
@@ -838,7 +848,8 @@ double beta_party(HDC dc, const launcher::yglobby::Data& d, double x0, double y)
 struct CreateDialog { bool open = false; int privacy = 1, size = 4, mode = 0, stocks = 4, items = 0; } g_create;   // items: 0 off, 1-5
 HWND g_cr_pass = nullptr;   // the Password row's box
 const wchar_t* const kCrItems[6] = {L"Off", L"Very low", L"Low", L"Medium", L"High", L"Very high"};
-void beta_create_open() { g_create.open = true; if (g_cr_pass) SetWindowTextW(g_cr_pass, L""); }
+void beta_create_open() {
+  g_create={true,saved_privacy,saved_size,saved_mode,saved_stocks,saved_items}; if (g_cr_pass) SetWindowTextW(g_cr_pass, L""); }
 bool beta_create_showing() { return g_create.open; }
 void beta_create_step(int row, int dir) {
   if (row == 0) g_create.privacy = (g_create.privacy + dir + 3) % 3;
@@ -865,9 +876,10 @@ void beta_create_dialog(HDC dc, int W, int H) {
   hit(R(0, 0, right, bottom), A_CR_KEEP);   // the page under it takes no clicks while it is open
   const double w = 440, rh = 40, h = 74 + 6 * (rh + 8) + 64, x = 216 + (right - 216 - 300 - w) / 2, y = (bottom - h) / 2;   // the page's middle (sidebar 216, rail 300)
   box(dc, x + 3, y + 4, w, h, 12, &P.shell, nullptr);
-  box(dc, x, y, w, h, 12, &P.raised, &P.accent);
+  box(dc, x, y, w, h, 12, &P.shell, &P.line_strong);
   hit(R(x, y, w, h), A_CR_KEEP);
   mt(dc, L"Create room", x + 22, y + 18, 23, RGB(255, 255, 255));
+  outline_button(dc,x+w-125,y+13,105,32,L"Rulesets",false,false,A_CR_STEP,12);
   hline(dc, x + 1, y + 60, w - 2, P.line_strong);
   const wchar_t* names[6] = {L"Privacy", L"Room size", L"Password", L"Mode", L"Stocks", L"Items"};
   const wchar_t* privacy[3] = {L"Public", L"Friends", L"Private"};
@@ -928,7 +940,7 @@ void beta_player_menu(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
   const double x = std::clamp(g_pmenu_x, 8.0, right - mw_ - 8), y = std::clamp(g_pmenu_y, 8.0, bottom - mh - 8);
   hit(R(0, 0, right, bottom), A_PMENU_CLOSE);   // a click anywhere else closes it (hits later in the list win)
   box(dc, x + 2, y + 3, mw_, mh, 9, &P.shell, nullptr);   // its shadow
-  box(dc, x, y, mw_, mh, 9, &P.raised, &P.accent);
+  box(dc, x, y, mw_, mh, 9, &P.shell, &P.line_strong);
   hit(R(x, y, mw_, mh), A_PMENU_KEEP);
   avatar(dc, pl.main, x + 11, y + 11, 26, pl.avatar, pl.name);
   tx(dc, pl.name, x + 44, y + 9, g_f13b, RGB(255, 255, 255), mw_ - 52);
@@ -1564,12 +1576,12 @@ void beta_dms(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
       if (!c.expanded) {
         // owner 12-06: folded chats sit just above the status bar, never over it (it cut "YouGame RETR#.." and the box)
         const double ty = bottom - tab_h - (g_cb.status ? 48 : 0);
-        const double tw = w, name_room = std::min(100.0, tw - 22 - (c.unread > 0 ? 54 : 32));
+        const double tw = w, name_room = std::min(100.0, tw - 22 - ((!mute_chat && c.unread > 0) ? 54 : 32));
         box(dc, x, ty, tw, tab_h, 7, &kDmWin, &P.line_strong);
         dot(dc, x + 12, ty + 15, 7, pl ? kOk : P.dim);
         tx(dc, c.name, x + 22, ty + 7, g_f13b, RGB(255, 255, 255), name_room);
         if (!c.code.empty() && tw >= 200) tx(dc, c.code, x + 22 + std::min(100.0, text_w(dc, g_f13b, c.name) * 96.0 / dpi()) + 6, ty + 8, g_f12, P.dim, 60);
-        if (c.unread > 0) { dot(dc, x + tw - 40, ty + 15, 17, RGB(0xE5, 0x3E, 0x3E)); tx(dc, std::to_wstring(std::min(c.unread, 9)), x + tw - 49, ty + 7, g_f12, RGB(255, 255, 255), 18, DT_CENTER); }
+        if ((!mute_chat && c.unread > 0)) { dot(dc, x + tw - 40, ty + 15, 17, RGB(0xE5, 0x3E, 0x3E)); tx(dc, std::to_wstring(std::min(c.unread, 9)), x + tw - 49, ty + 7, g_f12, RGB(255, 255, 255), 18, DT_CENTER); }
         tx(dc, L"×", x + tw - 22, ty + 4, g_f15, P.dim);
         hit(R(x, ty, tw - 28, tab_h), A_DM_TAB, idx);
         hit(R(x + tw - 28, ty, 28, tab_h), A_DM_CLOSE, idx);
@@ -1635,14 +1647,14 @@ void beta_dms(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
     }
     for (size_t i = 0; i < chats.size(); ++i) {
       const auto& c = chats[i];
-      const double w = std::min(c.unread > 0 ? 104.0 : 84.0, text_w(dc, g_f13, c.name) * 96.0 / dpi() + (c.unread > 0 ? 30 : 16));
+      const double w = std::min((!mute_chat && c.unread > 0) ? 104.0 : 84.0, text_w(dc, g_f13, c.name) * 96.0 / dpi() + ((!mute_chat && c.unread > 0) ? 30 : 16));
       if (tx0 + w > px + pw - 30) break;
       g_dm_users.push_back(c.user);
       const int idx = (int)g_dm_users.size() - 1;
       const bool on = !rail_all && g_party_chat_scope.empty() && c.user == g_dm_focus;
       if (on) fill_box(dc, tx0, py + 7, w, 24, 12, P.accent);
-      tx(dc, c.name, tx0 + 8, py + 10, g_f13, on ? RGB(255, 255, 255) : P.dim, w - (c.unread > 0 ? 24 : 12));
-      if (c.unread > 0) { dot(dc, tx0 + w - 11, py + 19, 15, RGB(0xE5, 0x3E, 0x3E)); tx(dc, std::to_wstring(std::min(c.unread, 9)), tx0 + w - 19, py + 12, g_f11, RGB(255, 255, 255), 16, DT_CENTER); }
+      tx(dc, c.name, tx0 + 8, py + 10, g_f13, on ? RGB(255, 255, 255) : P.dim, w - ((!mute_chat && c.unread > 0) ? 24 : 12));
+      if ((!mute_chat && c.unread > 0)) { dot(dc, tx0 + w - 11, py + 19, 15, RGB(0xE5, 0x3E, 0x3E)); tx(dc, std::to_wstring(std::min(c.unread, 9)), tx0 + w - 19, py + 12, g_f11, RGB(255, 255, 255), 16, DT_CENTER); }
       hit(R(tx0, py + 5, w, 28), A_DM_FOCUS, idx);
       tx0 += w + 4;
     }
@@ -1704,7 +1716,7 @@ void beta_dm_action(int a, int arg) {
     case A_DM_PICK_ITEM: picker_insert(arg); return;
     case A_SPLIT: g_split_drag = true; SetCapture(g_window); return;
     case A_CR_KEEP: return;
-    case A_CR_STEP: beta_create_step(arg / 2, arg % 2 ? 1 : -1); return;
+    case A_CR_STEP: if(arg==12){g_create.open=false;ShowWindow(g_cr_pass,SW_HIDE);PostMessageW(g_main,WM_APP+184,6,0);return;} beta_create_step(arg / 2, arg % 2 ? 1 : -1); return;
     case A_CR_CANCEL: g_create.open = false; return;
     case A_CR_GO: beta_create_go(); return;
     case A_DM_DRAG:

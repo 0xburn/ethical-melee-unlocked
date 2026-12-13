@@ -14,6 +14,7 @@ home lets B out.
 """
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -181,7 +182,8 @@ class KeyboardKeysOnTheOnlineScreensTest(unittest.TestCase):
             src = Path(tmp) / "t.c"
             src.write_text(source)
             exe = Path(tmp) / "t"
-            build = subprocess.run(["cc", "-std=c99", "-Wall", "-Werror", str(src), "-o", str(exe)],
+            compiler = shutil.which("cc") or shutil.which("gcc") or "cc"
+            build = subprocess.run([compiler, "-std=c99", "-Wall", "-Werror", str(src), "-o", str(exe)],
                                    capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run([str(exe)], capture_output=True, text=True)

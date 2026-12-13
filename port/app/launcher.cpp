@@ -66,6 +66,7 @@
 #include "launcher_beta.h"
 #include "../runtime/hle/yougame_friends_room_contract.h"
 #include "launcher_skin.h"
+#include "../runtime/gx/settings_search.h"
 #include "launcher_lobby_p2p.h"
 #include "launcher_yougame.h"
 #include "launcher_yougame_app.h"   // helper_main: the hidden copy that talks to the YouGame app
@@ -275,7 +276,14 @@ int g_seg_hot = -1;              // the GAME BUILD segment under the mouse, when
 bool g_tracking = false;
 int g_dpi = 96;
 constexpr COLORREF kDefaultSkinColor = RGB(0x4C, 0x5F, 0xD5);
-constexpr COLORREF kDefaultBetaSkinColor = RGB(0x6C, 0x5F, 0xC0);
+COLORREF edition_color() {
+  switch (launcher::skin::edition) {
+    case 1: return RGB(186,88,205);
+    case 2: return RGB(71,175,185);
+    case 3: return RGB(0x6C,0x5F,0xC0);
+    default: return kDefaultSkinColor;
+  }
+}
 std::atomic<COLORREF> g_skin_color{kDefaultSkinColor};  // committed colour, also read by the game's bridge
 std::atomic<bool> g_skin_color_saved{false};
 int g_skin_w = 0, g_skin_h = 0;   // client size at 96 dpi, 0 = the mockup's 1264 x 711
@@ -531,6 +539,8 @@ void load_ini() {
       else if (line.rfind("skinsize=", 0) == 0) { int w = 0, h = 0; if (std::sscanf(line.c_str() + 9, "%d,%d", &w, &h) == 2 && w >= 948 && h >= 420 && w <= 8000 && h <= 5000) { g_skin_w = w; g_skin_h = h; } }
       else if (line.rfind("lobbyiso=", 0) == 0) g_lobby_prefs.custom_iso = line.substr(9);
       else if (line.rfind("lobbyisoname=", 0) == 0) g_lobby_prefs.custom_name = line.substr(13);
+      else if (line.size()==10 && line.rfind("skinlook=",0)==0 && line[9]>='0' && line[9]<='3')
+        launcher::skin::edition=line[9]-'0';
       else if (line.rfind("skincolor=#", 0) == 0 && line.size() == 17 &&
                std::all_of(line.begin() + 11, line.end(), [](unsigned char c) { return std::isxdigit(c) != 0; })) {
         const unsigned v = std::strtoul(line.c_str() + 11, nullptr, 16);
@@ -603,6 +613,7 @@ void save_ini() {
     if (!g_lobby_prefs.open_to.empty() && g_lobby_prefs.open_to != "vanilla") f << "lobbyopen=" << g_lobby_prefs.open_to << "\n";
     if (!g_lobby_prefs.custom_iso.empty()) f << "lobbyiso=" << g_lobby_prefs.custom_iso << "\nlobbyisoname=" << g_lobby_prefs.custom_name << "\n";
     f << launcher::yougame::ini_lines();   // YouGame: the environment and the protected session
+    f << "skinlook=" << launcher::skin::edition << "\n";
     if (g_skin_color_saved) {
       const COLORREF skin = g_skin_color.load();
       char sc[24]; std::snprintf(sc, sizeof sc, "skincolor=#%02X%02X%02X", GetRValue(skin), GetGValue(skin), GetBValue(skin));
@@ -2291,7 +2302,11 @@ void choose_rail_image();
 void select_tab(int idx) {
   const int previous = g_tab;
   g_tab = idx;
-  for (HWND h : g_play) if (h && h != g_update_btn) ShowWindow(h, idx == 0 ? SW_SHOW : SW_HIDE);
+  for (HWND h : g_play) if (h && h != g_update_btn) {
+    // The sidebar already owns the beta switch, including on the Game page.
+    const bool duplicate = GetDlgCtrlID(h) == ID_BETA_SWITCH && (g_lobby_beta || launcher::skin::shown());
+    ShowWindow(h, idx == 0 && !duplicate ? SW_SHOW : SW_HIDE);
+  }
   for (HWND h : g_build) if (h) ShowWindow(h, idx == 1 ? SW_SHOW : SW_HIDE);
   replay_layout();
   if (idx != 2) launcher::lobby::hide();
@@ -2422,6 +2437,7 @@ void settings_standby_stop() {
   ResetEvent(g_settings_quit);
   CloseHandle(g_settings_standby); g_settings_standby = nullptr;
 }
+std::string standby_tab;
 void settings_standby_start() {
   if (wants_compat_build() && host::updater::compat_build_needed(active_dir())) return;
   const std::string exe = game_exe();
@@ -2433,7 +2449,7 @@ void settings_standby_start() {
   if (!g_settings_quit) g_settings_quit = CreateEventW(nullptr, FALSE, FALSE, (L"Local\\MeleeUnlockedSettingsQuit-" + std::to_wstring(pid)).c_str());
   if (!g_settings_show || !g_settings_quit) return;
   ResetEvent(g_settings_show);
-  const std::string cmd = "\"" + exe + "\" --settings-window --settings-standby " + std::to_string(pid) + " --settings-path \"" + settings_ini_path() + "\"";
+  const std::string cmd = "\"" + exe + "\" --settings-window --settings-standby " + std::to_string(pid) + (standby_tab.empty()?std::string():" --settings-tab "+standby_tab) + " --settings-path \"" + settings_ini_path() + "\"";
   PROCESS_INFORMATION pi{};
   if (launcher::start_process(widen(exe), widen(cmd), widen(work_dir()), 0, pi) != ERROR_SUCCESS) return;
   CloseHandle(pi.hThread);
@@ -2476,38 +2492,10 @@ void choose_rail_image() {
 // the panel's own start. A window already waiting in standby cannot change its tab, so a tab request
 // starts a fresh one.
 bool game_exe_version_mismatch(const std::string& exe);   // below
+#include "launcher_hub.inl"
 void open_settings(const std::string& tab) {
-  if (g_playing) return;
-  g_game_exe = game_exe();
-  if (!file_exists(g_game_exe)) {
-    select_tab(1); refresh_updater(); start_build(); return;
-  }
-  // Settings from another release's program shows that release's pages (owner 11-30, Bud: no Voice chat on 1.0.48):
-  // said, as Play says it, instead of opened.
-  if (game_exe_version_mismatch(g_game_exe)) return;
-  if (!tab.empty()) settings_standby_stop();
-  if (g_settings_standby && WaitForSingleObject(g_settings_standby, 0) == WAIT_TIMEOUT && g_settings_standby_exe == g_game_exe) {
-    AllowSetForegroundWindow(GetProcessId(g_settings_standby));
-    SetPriorityClass(g_settings_standby, ABOVE_NORMAL_PRIORITY_CLASS);   // smooth while the PC is busy (a build)
-    SetEvent(g_settings_show);
-    CloseHandle(g_settings_standby); g_settings_standby = nullptr;
-    SetTimer(g_main, ID_TIMER_STANDBY, 3000, nullptr);
-    return;
-  }
-  SetTimer(g_main, ID_TIMER_STANDBY, 3000, nullptr);
-  std::string cwd = work_dir();
-  // --settings-window: the panel alone, no disc, no match engine, no prewarm.
-  std::string cmd = "\"" + g_game_exe + "\" --settings-window --settings-path \"" + settings_ini_path() + "\"";
-  if (!tab.empty()) cmd += " --settings-tab " + tab;
-  PROCESS_INFORMATION pi{};
-  const DWORD error = launcher::start_process(widen(g_game_exe), widen(cmd), widen(cwd), 0, pi);
-  if (error != ERROR_SUCCESS) {
-    report_launch_error(error, g_game_exe, cwd);
-    return;
-  }
-  SetPriorityClass(pi.hProcess, ABOVE_NORMAL_PRIORITY_CLASS);   // the settings window stays smooth while the PC is busy
-  CloseHandle(pi.hThread);
-  CloseHandle(pi.hProcess);
+  hub::open(0);
+  if (!tab.empty()) hub::advanced(tab);
 }
 
 // engine-switch.request beside the launcher (host::request_engine_switch): taken once, and only when
@@ -3344,8 +3332,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       SetWindowTheme(g_log, L"DarkMode_Explorer", nullptr);   // a dark scrollbar where the OS has one
       create_replay_controls();
       select_tab(0);
+      {std::ifstream ed(std::filesystem::u8path(g_dir+"/edition.txt")); int val=0;
+       if(ed>>val)launcher::skin::edition=std::clamp(val,0,3);}
       load_ini();
-      if (!g_skin_color_saved) g_skin_color = g_lobby_beta ? kDefaultBetaSkinColor : kDefaultSkinColor;
+      if (g_lobby_beta) {
+        if (HWND toggle = GetDlgItem(hwnd, ID_BETA_SWITCH)) SetWindowTextW(toggle, L"Leave the Beta");
+      }
+      hub::load();
+      if (!g_skin_color_saved) g_skin_color = edition_color();
       if (launcher::yougame::adopt_staging_app()) {
         log_line("yougame: only the YouGame Staging app is installed: using YouGame Staging (launcher.ini yougame_env=staging)");
         save_ini();
@@ -3499,6 +3493,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             else if (op == "type") { std::string t; std::getline(ss, t); if (!t.empty() && t[0] == ' ') t.erase(0, 1);
               if (focus) { SendMessageW(focus, WM_SETFOCUS, 0, 0); for (char c : t) { PostMessageW(focus, WM_CHAR, (WPARAM)(unsigned char)c, 1); Sleep(30); } } Sleep(250); }
             else if (op == "key") { int vk = 0; ss >> vk; HWND w = focus ? focus : g_main; PostMessageW(w, WM_KEYDOWN, vk, 1); PostMessageW(w, WM_KEYUP, vk, 0xC0000001); Sleep(250); }
+            else if (op=="hub") {int n=0;ss>>n;SendMessageW(g_main,WM_APP+184,n,0);Sleep(150);}
             else if (op == "capture") { std::string n; ss >> n; SendMessageW(g_main, WM_APP + 73, 0, (LPARAM)new std::string(n + ".bmp")); }
             else if (op == "look") { int l = 0; ss >> l; SendMessageW(g_main, WM_APP + 74, l, 0); Sleep(500); }
             else if (op == "size") {   // the client area becomes w x h (96 dpi px), as a player dragging the border
@@ -3545,6 +3540,8 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           }
           log("done");
         }).detach();
+      if (const char* n=g_launcher_test?std::getenv("MU_TEST_HUB"):nullptr)
+        PostMessageW(hwnd,WM_APP+184,atoi(n),0);
       if (const char* ms = g_launcher_test ? std::getenv("MELEE_LAUNCHER_TEST_CAPTURE_MS") : nullptr)
         std::thread([ms = std::atoi(ms)] { Sleep(ms); PostMessageW(g_main, WM_APP + 41, 0, 0); }).detach();
       // Test runs only: YouGame's Connect is pressed after this many ms (the hidden responsiveness check).
@@ -3566,7 +3563,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
 #ifndef MELEE_YOUGAME_NO_UPSTREAM_UPDATES   // upstream's releases have no YouGame plugin: never offer them over this build
       // Test runs skip the update check, unless MELEE_LAUNCHER_TEST_UPDATER=1 asks for the real release
       // list (the version picker test reads it; nothing installs without a click).
-      if (!g_launcher_test || std::getenv("MELEE_LAUNCHER_TEST_UPDATER")) { host::updater::check(MELEE_PORT_VERSION); refresh_updater(); }
+      if ((!g_launcher_test && !file_exists(g_dir+"/edition.txt")) || std::getenv("MELEE_LAUNCHER_TEST_UPDATER")) { host::updater::check(MELEE_PORT_VERSION); refresh_updater(); }
 #endif
       if (!g_launcher_test) PostMessageW(hwnd, WM_APP + 77, 0, 0);   // offer DLSS 5 once the window is up
 #endif
@@ -3603,6 +3600,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     case WM_PRINTCLIENT: {
       RECT r; GetClientRect(hwnd, &r); paint(hwnd, (HDC)wp, r); print_client_children(hwnd, (HDC)wp); return 0;
     }
+    case WM_APP + 184: hub::open((int)wp); return 0;
     case WM_APP + 41: place_play_children(); capture_test_client(hwnd, "launcher-capture.bmp"); return 0;
     case WM_APP + 73: { std::unique_ptr<std::string> name((std::string*)lp); capture_test_client(hwnd, name->c_str()); return 0; }   // script: capture
     case WM_APP + 74: apply_look((int)wp); return 0;   // script: look
@@ -3612,14 +3610,14 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     case WM_APP + 90:   // the settings window left nothing in front: the launcher again (the controller drives it)
-      if (!IsIconic(hwnd)) { SetForegroundWindow(hwnd); BringWindowToTop(hwnd); }
+      if (!g_launcher_test && !IsIconic(hwnd)) { SetForegroundWindow(hwnd); BringWindowToTop(hwnd); }
       return 0;
     case WM_APP + 70:   // MELEE_LAUNCHER_TEST_PAGE=lobby, never an entry to the legacy view in a normal beta run
       if (g_launcher_test) { select_tab(2); launcher::yglobby::open(); }
       return 0;
     case WM_APP + 71: show_skin(); return 0;   // the launcher opens in the Brawl Online look
     case WM_SIZE:
-      launcher::skin::fit(); launcher::yglobby::fit();
+      launcher::skin::fit(); launcher::yglobby::fit(); hub::resize();
       if (wp == SIZE_RESTORED && launcher::skin::shown() && !launcher::skin::is_compact() && (GetWindowLongPtrW(hwnd, GWL_STYLE) & WS_THICKFRAME)) {
         g_skin_w = MulDiv(LOWORD(lp), 96, g_dpi); g_skin_h = MulDiv(HIWORD(lp), 96, g_dpi);
         SetTimer(hwnd, 0x5A1E, 1200, nullptr);   // saved once the drag settles
@@ -4341,7 +4339,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
     }
     if (what == 5) { const std::string code = launcher::yglobby::take_join_lobby(); if (!code.empty()) g_open_mode_args = " --join-lobby " + code; }
     // Challenge (owner 12-01): your lobby in the game, that player invited to it.
-    if (what == 7) { const std::string code = launcher::yglobby::take_challenge(); g_open_mode_args = code.empty() ? std::string(" --open-mode friends") : " --invite-code " + code; }
+    if (what == 7) { const std::string code = launcher::yglobby::take_challenge(); g_open_mode_args = code.empty() ? std::string(" --open-mode friends") : " --invite-code " + code;
+      const auto rules=launcher::yglobby::take_room_rules_want();
+      const auto options=launcher::yglobby::take_room_settings_want();
+      if(!rules.empty())g_open_mode_args+=" --room-rules "+rules;
+      if(!options.empty())g_open_mode_args+=" --room-settings "+options;
+    }
     start_game();
   },[] { save_ini(); }, std::string(MELEE_PORT_VERSION)});
   launcher::room::init({room_available,
@@ -4379,7 +4382,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   launcher::pad::init(hwnd);   // a GameCube controller (or XInput pad) moves Melee's hand around the launcher
   launcher::skin::init(hwnd, {[] { start_game(); },
                               [](int page) { HoldDrawing hold; if (page < 0) { show_skin(); return; } if (page == 0) { g_tab = -1; select_tab(0); } else if (page == 1) { g_tab = -1; select_tab(3); refresh_replays(); } else if (page == 2) mod_manager::open(); else { g_tab = -1; select_tab(1); } launcher::skin::compact(page + 2); },
-                              [] { if (test_scripted()) { test_action("settings"); return; } open_settings(); }, [] { show_look_menu(); },
+                              [] { if (test_scripted()) test_action("settings"); open_settings(); }, [] { show_look_menu(); },
                               [] { PostMessageW(g_main, WM_COMMAND, ID_SEND_LOGS, 0); },   // the launcher's own Send logs
                               [] { PostMessageW(g_main, WM_COMMAND, ID_LANGUAGE, 0); },
                               [] { choose_rail_image(); },   // clicking Bailey in the skin
@@ -4511,7 +4514,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   launcher::lobby::set_prefs(g_lobby_prefs);
   launcher::lobby::on_prefs_changed([] { g_lobby_prefs = launcher::lobby::prefs(); save_ini(); });
   if (g_launcher_test) SetWindowPos(hwnd, nullptr, -10000, -10000, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
-  if (!g_launcher_test) register_link_scheme(exe);
+  if (!g_launcher_test && !file_exists(g_dir+"/edition.txt")) register_link_scheme(exe);
   // Walter's Play buttons: meleeunlocked://play/<mode> starts the game on that mode's select, the launcher kept in
   // the background (minimized), as Play does.
   const std::string link_mode = cmdline ? link_play_mode(cmdline) : std::string();
@@ -4531,6 +4534,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   }
   MSG m;
   while (GetMessageW(&m, nullptr, 0, 0)) {
+    if(!hub::page && m.message==WM_KEYDOWN && m.wParam==VK_ESCAPE && launcher::skin::dismiss_create()) continue;
+    if(hub::page && !hub::panel) {
+      if(m.message==WM_KEYDOWN && m.wParam==VK_ESCAPE){hub::close();continue;}
+      if(m.message==WM_KEYDOWN && m.wParam=='F' && GetKeyState(VK_CONTROL)<0){SetFocus(hub::search);SendMessageW(hub::search,EM_SETSEL,0,-1);continue;}
+      if(m.message==WM_MOUSEWHEEL){SendMessageW(hub::page,m.message,m.wParam,m.lParam);continue;}
+    }
     if (!IsDialogMessageW(hwnd, &m)) { TranslateMessage(&m); DispatchMessageW(&m); }
   }
   return 0;

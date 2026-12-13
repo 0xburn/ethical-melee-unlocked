@@ -84,8 +84,8 @@ class FriendsRoomFull(unittest.TestCase):
                                 'friends::events.room_full(m.error, now_ms());'])
         self.assertNotIn('m.retry = true', failed)
         search = body(link, 'Match find_match(')
-        first = search.index('if (!adopted && !room->socket->open_session(url, pass, room_code, &error, 10000, cancelled)) {')
-        self.assertLess(search.index('return fail_room_full(room_code);', first),
+        first = search.index('bool opened = adopted || room->socket->open_session(url, pass, room_code, &error, 10000, cancelled);')
+        self.assertLess(search.index('if ((friends_mode || invited) && !cancelled() && room->socket->room_full()) return fail_room_full(room_code);', first),
                         search.index('return fail(friends::events.refusal_text(room_code, error, false), !direct);', first))
         join = search[search.index('if (t == "error") return fail(m.value("error", m.value("message",'):]
         self.assertIn('friends_mode && t == "command-error" && m.value("action", "") == "join"', join[:400])
@@ -94,7 +94,8 @@ class FriendsRoomFull(unittest.TestCase):
         closed = closed[:closed.index('continue;')]
         in_order(self, closed, ['const auto seats_full = [&] { return friends_mode && room->socket->room_full(); };',
                                 'if (seats_full()) return fail_room_full(room_code);',
-                                'if (!room->socket->recoverable())',
+                                'if (room->socket->room_locked()) return fail_room_locked(room_code);',
+                                'if (!room->socket->recoverable() && !room->socket->own_dropped())',
                                 'if (seats_full()) break;',
                                 'if (!reopened && !cancelled() && seats_full()) return fail_room_full(room_code);',
                                 'if (!reopened) return fail("Lost the connection to the YouGame room", !direct);'])
@@ -103,14 +104,15 @@ class FriendsRoomFull(unittest.TestCase):
 
         tick = body(read(HLE + 'native_practice.cpp'), 'void tick()')
         back = tick[tick.index('events.take_full_return(current_major() == kOnlineMajor,'):]
-        back = back[:back.index('if (yougame::console::console_active()) return;')]
+        back = back[:back.index('\n  }')]
         in_order(self, back, ['slippi::online::native_cleanup_match();',
                               'g_bridge(OP_FRIENDS_RETURN,a,1);', 'request_major(1);'])
 
     def test_b_out_of_the_friend_rooms_css_lands_on_friends(self):
         online = read(HLE + 'slippi_online.cpp')
         start = body(online, 'void start_find_match(')
-        self.assertTrue(start.lstrip('{').lstrip().startswith('if (!friend_room.empty()) g_friends_css = true;'))
+        in_order(self, start, ['if (friend_room.empty()) std::memcpy(g_last_find_payload, payload, sizeof g_last_find_payload);',
+                               'if (!friend_room.empty()) g_friends_css = true;', 'Matchmaking::MatchSearchSettings search;'])
         menu = online[online.index('    case CMD_YOUGAME_FRIENDS_MENU:'):online.index('    case CMD_YOUGAME_DATA:')]
         self.assertLess(menu.index('if (payload[0] == 14)'), menu.index('g_online_menu_visible = (payload[0] & 4) != 0;'))
         self.assertIn('q.assign(1, g_friends_css.exchange(false) ? 1 : 0);', menu)
@@ -119,11 +121,11 @@ class FriendsRoomFull(unittest.TestCase):
         # Asked before any early return, so every entry consumes the one-shot answer.
         self.assertLess(enter.index('u8 friends_query = 14'), enter.index('if (!mu_slippi_menus_enabled())'))
         back = enter[enter.index('if (previous_mode == GM_HANYU_CSS) {'):]
-        in_order(self, back, ['if (ranked_supported && from_friends_online) {', 'slippi_submenu = 0;',
+        in_order(self, back, ['if ((ranked_supported || (split_layout() && (yg_flags & YG_FRIENDS_FLOW))) && from_friends_online) {', 'slippi_submenu = 0;',
                               '*hovered = (u8) mu_online_menu_row(1, 0, MU_SLP_OPT_FRIENDS);',
-                              '} else if (ranked_supported) {'])
+                              '} else if (pages()) {'])
         # Leaving the friend room's CSS still ends the room: nothing here keeps it.
-        self.assertNotIn('friends_lobby', back[:back.index('} else if (ranked_supported) {')])
+        self.assertNotIn('friends_lobby', back[:back.index('} else if (pages()) {')])
 
     def test_header_cases_run(self):
         compiler = shutil.which('c++') or shutil.which('g++') or shutil.which('clang++')

@@ -640,6 +640,8 @@ std::wstring bare_name(const std::wstring& n) { const size_t h = n.find(L'#'); r
 struct PendingInvite { std::wstring name; std::string user; ULONGLONG at = 0; };
 std::vector<PendingInvite> g_invites;
 std::pair<std::string, std::string> g_party_error_shown;
+std::string g_pass_retry_code;              // a room that asked for its password: asked of the player, then joined again
+constexpr UINT kPassRetryMsg = WM_APP + 141;   // posted from the paint (no dialog while painting)
 launcher::yglobby::GameLobby party_lobby() {
   launcher::yglobby::GameLobby lobby = launcher::yglobby::game_lobby();
   if (lobby.active) return lobby;
@@ -838,7 +840,14 @@ double beta_party(HDC dc, const launcher::yglobby::Data& d, double x0, double y)
   const auto room = launcher::room::current();
   if (!room.connected && !room.error.empty()) {
     const auto error = std::make_pair(room.code, room.error);
-    if (g_party_error_shown != error) { g_party_error_shown = error; toast(w(room.error)); }
+    if (g_party_error_shown != error) {
+      g_party_error_shown = error;
+      // Owner 12-13: a room that wants its password asks for it now and joins again (also before the lock mark arrives).
+      if (room.error == "This room needs a password." || room.error == "Wrong password.") {
+        g_pass_retry_code = room.code;
+        PostMessageW(g_window, kPassRetryMsg, 0, 0);
+      } else toast(w(room.error));
+    }
   } else g_party_error_shown = {};
   const auto lobby = party_lobby();
   if (!lobby.active) {

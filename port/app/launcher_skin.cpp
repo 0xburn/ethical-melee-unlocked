@@ -1325,6 +1325,18 @@ void act(int a, int arg) {
 
 LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   switch (m) {
+    case kPassRetryMsg: {   // a room asked for its password (beta_party): ask, then join it again with it
+      const std::string code = std::exchange(g_pass_retry_code, std::string());
+      if (code.empty()) return 0;
+      std::string pass;
+      if (!launcher::yglobby::ask_room_password(&pass)) { toast(L"Join cancelled."); return 0; }
+      launcher::yglobby::set_party_pass(code, pass);
+      launcher::yglobby::note_room_locked(code);
+      g_party_error_shown = {};
+      launcher::room::open(code, 0, false, launcher::room::kPublic, pass);
+      InvalidateRect(w, nullptr, FALSE);
+      return 0;
+    }
     case WM_DROPFILES: return SendMessageW(GetParent(w), WM_DROPFILES, wp, lp);   // the launcher's own handler
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(w, &ps); paint(dc); EndPaint(w, &ps); return 0; }

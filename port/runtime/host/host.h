@@ -417,6 +417,15 @@ void input_test_hold(uint16_t buttons);
 uint32_t gcadapter_poll(PadState out[4]);
 uint32_t gcadapter2_poll(PadState out[4]);   // a second adapter's four sockets (Triples pads 5 and 6)
 // PhobGCC settings for an adapter port (phob.h): applied to every report while enabled.
+// PhobGCC slots (owner 12-12, a HayBox with a PhobGCC stick that shows up as an Xbox controller): 0-3 the adapter's
+// sockets, 4-7 Xbox controllers 1-4, through the same calibration, filters and scope.
+inline constexpr int kPhobSlots = 8;
+// An Xbox controller's sticks through its PhobGCC slot (4 + pad). Only while that slot is on or the PhobGCC menu shows it;
+// true when the sticks were replaced by the slot's output.
+bool gcadapter_phob_xinput(int pad, int16_t lx, int16_t ly, int16_t rx, int16_t ry, uint8_t lt, uint8_t rt,
+                           int8_t& sx, int8_t& sy, int8_t& cx, int8_t& cy);
+// The same slot's last output without a new step (the early-input sampler reads what the game read). False when off.
+bool gcadapter_phob_xinput_last(int pad, int8_t& sx, int8_t& sy, int8_t& cx, int8_t& cy);
 void gcadapter_phob_set(int port, const phob::Settings& settings);
 phob::Settings gcadapter_phob_get(int port);
 // The controller on `port` as the adapter reports it right now, for calibration. False if none.

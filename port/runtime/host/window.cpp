@@ -2505,6 +2505,10 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
     // than the game's own deadzone, and exactly where a box controller in XInput mode puts some of its
     // modifier coordinates, which then did nothing. The game already ignores a resting stick.
     int sx = axis(g.sThumbLX), sy = axis(g.sThumbLY), cx = axis(g.sThumbRX), cy = axis(g.sThumbRY);
+    // A PhobGCC stick in an Xbox-mode pad (a HayBox, owner 12-12): its PhobGCC slot's calibration and filters, when on.
+    { int8_t px, py, pcx, pcy;
+      if (gcadapter_phob_xinput(idx, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY, g.bLeftTrigger, g.bRightTrigger, px, py, pcx, pcy)) {
+        sx = px; sy = py; cx = pcx; cy = pcy; } }
     if (const uint8_t inv = g_xinput_stick_invert[idx & 3]) {   // Controls: a direction the pad reports reversed
       auto flip = [](int v) { return std::clamp(-v, -128, 127); };
       if (inv & HID_INVERT_STICK_X) sx = flip(sx);
@@ -3381,6 +3385,8 @@ void input_debug_snapshot(InputDebugSnapshot& snapshot) {
     auto axis = [&det](SHORT v) { return (int)box_xinput_axis(det, v); };
     // Same reading as input_poll: no deadzone, no trigger floor.
     int sx = axis(g.sThumbLX), sy = axis(g.sThumbLY), cx = axis(g.sThumbRX), cy = axis(g.sThumbRY);
+    { int8_t px, py, pcx, pcy;   // the PhobGCC slot's output the game read (no second step)
+      if (gcadapter_phob_xinput_last(idx, px, py, pcx, pcy)) { sx = px; sy = py; cx = pcx; cy = pcy; } }
     if (const uint8_t inv = g_xinput_stick_invert[idx & 3]) {   // Controls: a direction the pad reports reversed
       auto flip = [](int v) { return std::clamp(-v, -128, 127); };
       if (inv & HID_INVERT_STICK_X) sx = flip(sx);

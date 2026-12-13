@@ -15,7 +15,10 @@ namespace {
 std::mutex g_store_mutex;
 std::filesystem::path g_folder;
 
-std::filesystem::path port_file(int port) { return g_folder / ("port" + std::to_string(port + 1) + ".ini"); }
+// Adapter sockets port1-4.ini, Xbox controllers (PhobGCC slots 4-7) xbox1-4.ini.
+std::filesystem::path port_file(int port) {
+  return g_folder / (port < 4 ? "port" + std::to_string(port + 1) + ".ini" : "xbox" + std::to_string(port - 3) + ".ini");
+}
 std::filesystem::path setup_folder() { return g_folder / "Setups"; }
 std::filesystem::path backup_folder() { return g_folder / "Backups"; }
 constexpr size_t kBackupsKept = 20;
@@ -56,7 +59,7 @@ std::vector<std::filesystem::path> backups_of(int port) {
 // Player reports 11-26: a controller setup lost to a reset or a setup load could not be brought back. The port's
 // file as it is now goes to Backups, unless the newest backup already holds the same text. Caller holds the lock.
 void backup_locked(int port) {
-  if (g_folder.empty() || port < 0 || port > 3) return;
+  if (g_folder.empty() || port < 0 || port >= kPhobSlots) return;
   std::string text;
   if (!read_text(port_file(port), text) || text.empty()) return;
   auto list = backups_of(port);
@@ -88,7 +91,7 @@ void phob_backup(int port) {
 
 bool phob_backup_restore(int port, phob::Settings& s) {
   std::lock_guard<std::mutex> lock(g_store_mutex);
-  if (g_folder.empty() || port < 0 || port > 3) return false;
+  if (g_folder.empty() || port < 0 || port >= kPhobSlots) return false;
   const std::string now = phob::serialize(s);
   auto list = backups_of(port);
   for (auto it = list.rbegin(); it != list.rend(); ++it) {
@@ -108,7 +111,7 @@ bool phob_backup_restore(int port, phob::Settings& s) {
 void phob_store_load(const std::string& settings_path) {
   std::lock_guard<std::mutex> lock(g_store_mutex);
   g_folder = std::filesystem::u8path(settings_path).parent_path() / "PhobGCC";
-  for (int port = 0; port < 4; ++port) {
+  for (int port = 0; port < kPhobSlots; ++port) {
     phob::Settings s;
     std::string text;
     if (read_text(port_file(port), text)) phob::parse(text, s);
@@ -125,7 +128,7 @@ std::string phob_store_folder() {
 bool phob_store_save(int port, const phob::Settings& s) {
   gcadapter_phob_set(port, s);
   std::lock_guard<std::mutex> lock(g_store_mutex);
-  if (g_folder.empty() || port < 0 || port > 3) return false;
+  if (g_folder.empty() || port < 0 || port >= kPhobSlots) return false;
   return write_text(port_file(port), phob::serialize(s));
 }
 

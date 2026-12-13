@@ -139,7 +139,7 @@ struct MenuState {
   std::string status;
   double status_until = 0;
 };
-MenuState g_menu[4];
+MenuState g_menu[host::kPhobSlots];   // adapter sockets 1-4, Xbox controllers 1-4
 bool g_open = false;
 bool g_scopes_only = false;   // opened as the Controls tab's "Controller test": PhobScope is the top screen
 int g_port = 0;
@@ -305,7 +305,9 @@ std::vector<Row> rows_for(int port, MenuState& m) {
       rows.push_back(page(SETUPS, m.active_setup));
       static int sock;
       sock = port;
-      Row p = value("Socket", &sock, 0, 3, "The adapter socket this menu sets up.", [](int v) { return std::to_string(v + 1); });
+      // Adapter sockets 1-4, then Xbox controllers 1-4 (owner 12-12: a HayBox with a PhobGCC stick shows up as an Xbox pad).
+      Row p = value("Controller", &sock, 0, host::kPhobSlots - 1, "The adapter socket or Xbox controller this menu sets up.",
+                    [](int v) { return v < 4 ? "Socket " + std::to_string(v + 1) : "Xbox " + std::to_string(v - 3); });
       p.act = []() { g_port = sock; g_changed_at = g_in.time; };
       rows.push_back(p);
       break;
@@ -804,7 +806,7 @@ bool run_calibration(ImDrawList* dl, int port, MenuState& m, float gx0, float gy
   const float tx0 = cx + r + 40 * u, tw0 = c.x1 - 28 * u - tx0;
   const ImU32 soft = with_alpha(IM_COL32(200, 185, 150, 255), a);
   char line[96];
-  if (!have) para(dl, tx0, c.y0 + 52 * u, tw0, 20 * u, with_alpha(kOrange, a), "Plug a controller into socket " + std::to_string(port + 1) + ".");
+  if (!have) para(dl, tx0, c.y0 + 52 * u, tw0, 20 * u, with_alpha(kOrange, a), (port < 4 ? "Plug a controller into socket " + std::to_string(port + 1) + "." : "Connect Xbox controller " + std::to_string(port - 3) + "."));
   float y = c.y0 + 100 * u;
   if (m.cal.step < kCalPoints) {
     std::snprintf(line, sizeof line, "Measurement   Step %d of %d", m.cal.step + 1, kCalPoints);
@@ -1125,7 +1127,8 @@ void draw_card(ImDrawList* dl, int port, MenuState& m, float x0, float y0, float
               yougame::stdio_bridge() ? "mirror" : have ? "direct" : "none", have ? 1 : 0, (int)s.ax, (int)s.ay);
   const Card c = card(dl, x0, y0, x1, y1, u, m.screen == PHOBCHECK ? "HOLD A NOTCH" : "LIVE STICK", a);
   char sub[64];
-  std::snprintf(sub, sizeof sub, "Socket %d   Adapter %d Hz", port + 1, (int)std::lround(host::gcadapter_poll_rate_hz()));
+  if (port < 4) std::snprintf(sub, sizeof sub, "Socket %d   Adapter %d Hz", port + 1, (int)std::lround(host::gcadapter_poll_rate_hz()));
+  else std::snprintf(sub, sizeof sub, "Xbox controller %d", port - 3);
   text(dl, c.x0 + 20 * u, c.y0 + 44 * u, 16 * u, with_alpha(IM_COL32(180, 165, 130, 255), a), have ? sub : "No controller in this socket");
   const bool c_stick = m.screen == CSNAPBACK || m.screen == CWAVE;
   const float r = std::min(W * 0.36f, (y1 - y0 - 240 * u) * 0.5f);
@@ -1187,7 +1190,7 @@ void load_port(int port) {
 bool phob_native_open() { return g_open; }
 void phob_native_request(int port, bool scopes_only) {
   g_open = true;
-  g_port = std::clamp(port, 0, 3);
+  g_port = std::clamp(port, 0, host::kPhobSlots - 1);
   g_prev = 0xFFFF;
   g_socket_armed = false;
   g_changed_at = ImGui::GetTime();
@@ -1462,7 +1465,9 @@ bool draw_phob_menu(int port) {
   std::string state = s.phob_hardware ? "PhobGCC controller: PhobScope and Phob Check"
                     : !s.enabled ? "Off"
                     : std::string("On") + (s.a_cal.measured ? ", left stick calibrated" : "") + (s.c_cal.measured ? ", C-stick calibrated" : "");
-  ImGui::TextWrapped("PhobGCC's calibration, notches, snapback filter, trigger modes, PhobScope and Phob Check for this socket.");
+  ImGui::TextWrapped(port < 4 ? "PhobGCC's calibration, notches, snapback filter, trigger modes, PhobScope and Phob Check for this socket."
+                              : "PhobGCC's calibration, notches, snapback filter, PhobScope and Phob Check for this Xbox controller's sticks "
+                                "(a box with a PhobGCC stick, such as a HayBox in Xbox mode).");
   ImGui::TextDisabled("%s", state.c_str());
   if (ImGui::Button("Open PhobGCC menu", ImVec2(260, 0))) phob_native_request(port);
   ImGui::TextDisabled("From PhobGCC by Phobos132, FrostSSBM, CarVac, NiceMitch and contributors.");

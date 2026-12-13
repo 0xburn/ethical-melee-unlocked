@@ -21,6 +21,8 @@ phob::Settings gcadapter_phob_get(int port) {
   return g_phob_settings[port];
 }
 bool gcadapter_phob_raw(int, phob::HardwareInput&) { return false; }
+bool gcadapter_phob_xinput(int, int16_t, int16_t, int16_t, int16_t, uint8_t, uint8_t, int8_t&, int8_t&, int8_t&, int8_t&) { return false; }
+bool gcadapter_phob_xinput_last(int, int8_t&, int8_t&, int8_t&, int8_t&) { return false; }
 int gcadapter_scope(int, GCScopeSample*, int) { return 0; }
 // MELEE_TEST_ADAPTER_SCRIPT plays through the libusb adapter's report path, which macOS doesn't have.
 void gcadapter_test_script_start() {}
@@ -175,21 +177,22 @@ void take_origin(int port, const uint8_t* c) {
 // PhobGCC settings per adapter port (phob.h). The firmware's loop runs on the reader thread, once
 // per millisecond of adapter reports, so its filters see every report the adapter sends; the poll
 // then hands the game the latest result. All of it under g_mutex.
-phob::Prepared g_phob[4];
-phob::PortState g_phob_state[4];
-phob::Output g_phob_out[4];
-bool g_phob_live[4] = {};
+phob::Prepared g_phob[kPhobSlots];
+phob::PortState g_phob_state[kPhobSlots];
+phob::Output g_phob_out[kPhobSlots];
+bool g_phob_live[kPhobSlots] = {};
 std::chrono::steady_clock::time_point g_phob_last;
 bool g_phob_have_last = false;
 // Every report as read and as the Phob settings shaped it, for the Phob scope menus.
 constexpr int kScopeLen = 4096;
-GCScopeSample g_scope[4][kScopeLen];
-uint32_t g_scope_head[4] = {};
+GCScopeSample g_scope[kPhobSlots][kScopeLen];
+uint32_t g_scope_head[kPhobSlots] = {};
 
 phob::HardwareInput phob_input(const uint8_t* c, const Origin& o) {
   return phob::adapter_input(c, o);
 }
 
+void phob_slot(int port, const phob::HardwareInput& in, uint32_t t, int steps);
 // Called with g_mutex held, for each new report.
 void phob_process(const uint8_t* report, std::chrono::steady_clock::time_point now) {
   int steps = 1;
@@ -204,32 +207,35 @@ void phob_process(const uint8_t* report, std::chrono::steady_clock::time_point n
   for (int port = 0; port < 4; ++port) {
     const uint8_t* c = report + 1 + port * 9;
     if (!(c[0] & 0x30) || !g_origin[port].set) { g_phob_live[port] = false; g_phob_state[port].primed = false; continue; }
-    const phob::HardwareInput in = phob_input(c, g_origin[port]);
-    GCScopeSample& s = g_scope[port][g_scope_head[port] % kScopeLen];
-    s.time_us = t;
-    s.raw_ax = (int8_t)((int)in.ax - in.ax0); s.raw_ay = (int8_t)((int)in.ay - in.ay0);
-    s.raw_cx = (int8_t)((int)in.cx - in.cx0); s.raw_cy = (int8_t)((int)in.cy - in.cy0);
-    s.raw_l = in.la; s.raw_r = in.ra;
-    s.raw_buttons = in.buttons; s.hw_ax = in.ax; s.hw_ay = in.ay; s.hw_cx = in.cx; s.hw_cy = in.cy;
-    if (g_phob[port].s.enabled) {
-      g_phob_out[port] = phob::step(g_phob[port], g_phob_state[port], in, steps);
-      g_phob_live[port] = true;
-      // The firmware's "unfiltered" stick: through the calibration, before the filters.
-      auto unf = [](float v) { const long r = std::lround(v); return (int8_t)(r > 127 ? 127 : r < -128 ? -128 : r); };
-      s.raw_ax = unf(g_phob_state[port].ax_unfilt); s.raw_ay = unf(g_phob_state[port].ay_unfilt);
-      s.raw_cx = unf(g_phob_state[port].cx_unfilt); s.raw_cy = unf(g_phob_state[port].cy_unfilt);
-      s.ax = g_phob_out[port].stick_x; s.ay = g_phob_out[port].stick_y;
-      s.cx = g_phob_out[port].sub_x; s.cy = g_phob_out[port].sub_y;
-      s.l = g_phob_out[port].trig_l; s.r = g_phob_out[port].trig_r;
-      s.buttons = g_phob_out[port].buttons;
-    } else {
-      g_phob_live[port] = false;
-      g_phob_state[port].primed = false;
-      s.ax = s.raw_ax; s.ay = s.raw_ay; s.cx = s.raw_cx; s.cy = s.raw_cy;
-      s.l = s.raw_l; s.r = s.raw_r; s.buttons = s.raw_buttons;
-    }
-    ++g_scope_head[port];
+    phob_slot(port, phob_input(c, g_origin[port]), t, steps);
   }
+}
+// One PhobGCC slot's reading: the scope's sample and, with the slot on, the firmware's output. g_mutex held.
+void phob_slot(int port, const phob::HardwareInput& in, uint32_t t, int steps) {
+  GCScopeSample& s = g_scope[port][g_scope_head[port] % kScopeLen];
+  s.time_us = t;
+  s.raw_ax = (int8_t)((int)in.ax - in.ax0); s.raw_ay = (int8_t)((int)in.ay - in.ay0);
+  s.raw_cx = (int8_t)((int)in.cx - in.cx0); s.raw_cy = (int8_t)((int)in.cy - in.cy0);
+  s.raw_l = in.la; s.raw_r = in.ra;
+  s.raw_buttons = in.buttons; s.hw_ax = in.ax; s.hw_ay = in.ay; s.hw_cx = in.cx; s.hw_cy = in.cy;
+  if (g_phob[port].s.enabled) {
+    g_phob_out[port] = phob::step(g_phob[port], g_phob_state[port], in, steps);
+    g_phob_live[port] = true;
+    // The firmware's "unfiltered" stick: through the calibration, before the filters.
+    auto unf = [](float v) { const long r = std::lround(v); return (int8_t)(r > 127 ? 127 : r < -128 ? -128 : r); };
+    s.raw_ax = unf(g_phob_state[port].ax_unfilt); s.raw_ay = unf(g_phob_state[port].ay_unfilt);
+    s.raw_cx = unf(g_phob_state[port].cx_unfilt); s.raw_cy = unf(g_phob_state[port].cy_unfilt);
+    s.ax = g_phob_out[port].stick_x; s.ay = g_phob_out[port].stick_y;
+    s.cx = g_phob_out[port].sub_x; s.cy = g_phob_out[port].sub_y;
+    s.l = g_phob_out[port].trig_l; s.r = g_phob_out[port].trig_r;
+    s.buttons = g_phob_out[port].buttons;
+  } else {
+    g_phob_live[port] = false;
+    g_phob_state[port].primed = false;
+    s.ax = s.raw_ax; s.ay = s.raw_ay; s.cx = s.raw_cx; s.cy = s.raw_cy;
+    s.l = s.raw_l; s.r = s.raw_r; s.buttons = s.raw_buttons;
+  }
+  ++g_scope_head[port];
 }
 std::atomic<uint8_t> g_rumble[4]{};
 std::atomic<bool> g_rumble_dirty{false};
@@ -1384,22 +1390,78 @@ void gcadapter_shutdown() {
 
 bool steam_running() { return steam_is_running(); }
 
+// Xbox controllers in PhobGCC slots 4-7: the pad's last sticks and triggers as one adapter socket's 9 bytes (centre 128),
+// whether the slot is on, and when the PhobGCC menu last looked at it (the slot is read only then, or while on).
+namespace {
+uint8_t g_xin_sock[4][9] = {};
+std::chrono::steady_clock::time_point g_xin_at[4];
+std::atomic<bool> g_xin_on[4] = {};
+std::atomic<int64_t> g_xin_viewed_ms[4] = {};
+int64_t steady_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+const Origin kXinOrigin = [] { Origin o; o.set = true; return o; }();   // 128 centres, triggers from 0
+}  // namespace
+
+bool gcadapter_phob_xinput(int pad, int16_t lx, int16_t ly, int16_t rx, int16_t ry, uint8_t lt, uint8_t rt,
+                           int8_t& sx, int8_t& sy, int8_t& cx, int8_t& cy) {
+  if (pad < 0 || pad > 3) return false;
+  if (!g_xin_on[pad].load(std::memory_order_relaxed) && steady_ms() - g_xin_viewed_ms[pad].load(std::memory_order_relaxed) > 1000)
+    return false;   // the slot is off and the menu is not showing it: nothing to do
+  auto to8 = [](int16_t v) { const int x = v / 256 + 128; return (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x); };
+  const uint8_t c[9] = {0x10, 0, 0, to8(lx), to8(ly), to8(rx), to8(ry), lt, rt};
+  const auto now = std::chrono::steady_clock::now();
+  const int slot = 4 + pad;
+  std::lock_guard<std::mutex> lk(g_mutex);
+  int steps = 1;
+  if (g_xin_at[pad].time_since_epoch().count()) {
+    const double ms = std::chrono::duration<double, std::milli>(now - g_xin_at[pad]).count();
+    steps = std::clamp((int)(ms + 0.5), 1, 50);
+  }
+  g_xin_at[pad] = now;
+  std::memcpy(g_xin_sock[pad], c, sizeof c);
+  phob_slot(slot, phob_input(c, kXinOrigin),
+            (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), steps);
+  if (!g_phob_live[slot]) return false;
+  sx = g_phob_out[slot].stick_x; sy = g_phob_out[slot].stick_y;
+  cx = g_phob_out[slot].sub_x; cy = g_phob_out[slot].sub_y;
+  return true;
+}
+
+bool gcadapter_phob_xinput_last(int pad, int8_t& sx, int8_t& sy, int8_t& cx, int8_t& cy) {
+  if (pad < 0 || pad > 3 || !g_xin_on[pad].load(std::memory_order_relaxed)) return false;
+  std::lock_guard<std::mutex> lk(g_mutex);
+  const int slot = 4 + pad;
+  if (!g_phob_live[slot]) return false;
+  sx = g_phob_out[slot].stick_x; sy = g_phob_out[slot].stick_y;
+  cx = g_phob_out[slot].sub_x; cy = g_phob_out[slot].sub_y;
+  return true;
+}
+
 void gcadapter_phob_set(int port, const phob::Settings& settings) {
-  if (port < 0 || port > 3) return;
+  if (port < 0 || port >= kPhobSlots) return;
   phob::Prepared prepared;
   phob::prepare(settings, prepared);   // the calibration fit runs outside the lock
   std::lock_guard<std::mutex> lk(g_mutex);
   g_phob[port] = prepared;
   g_phob_state[port].primed = false;
+  if (port >= 4) g_xin_on[port - 4].store(settings.enabled, std::memory_order_relaxed);
 }
 
 phob::Settings gcadapter_phob_get(int port) {
-  if (port < 0 || port > 3) return {};
+  if (port < 0 || port >= kPhobSlots) return {};
   std::lock_guard<std::mutex> lk(g_mutex);
   return g_phob[port].s;
 }
 
 bool gcadapter_phob_raw(int port, phob::HardwareInput& in) {
+  if (port >= 4 && port < kPhobSlots) {   // an Xbox controller's slot: its last reading, if it is recent
+    g_xin_viewed_ms[port - 4].store(steady_ms(), std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (std::chrono::steady_clock::now() - g_xin_at[port - 4] > std::chrono::milliseconds(500)) return false;
+    in = phob_input(g_xin_sock[port - 4], kXinOrigin);
+    return true;
+  }
   if (port < 0 || port > 3 || options.no_gc_adapter) return false;
   std::lock_guard<std::mutex> lk(g_mutex);
   if (yougame::stdio_bridge()) {
@@ -1415,7 +1477,8 @@ bool gcadapter_phob_raw(int port, phob::HardwareInput& in) {
 }
 
 int gcadapter_scope(int port, GCScopeSample* out, int max) {
-  if (port < 0 || port > 3 || max <= 0) return 0;
+  if (port < 0 || port >= kPhobSlots || max <= 0) return 0;
+  if (port >= 4) g_xin_viewed_ms[port - 4].store(steady_ms(), std::memory_order_relaxed);
   if (yougame::stdio_bridge()) {
     phob::HardwareInput in;
     if (!gcadapter_phob_raw(port, in)) return 0;

@@ -13396,9 +13396,11 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           draw_controller_test(tab_index);
           ImGui::PopID();
         }
-        if (tab_kind == host::CaptureDevice::GCAdapter && settings_widgets::CollapsingHeader("PhobGCC")) {
+        // An Xbox-mode pad's sticks have a PhobGCC slot too (4 + pad; owner 12-12, a HayBox with a PhobGCC stick).
+        if ((tab_kind == host::CaptureDevice::GCAdapter || tab_kind == host::CaptureDevice::XInputPad) &&
+            settings_widgets::CollapsingHeader("PhobGCC")) {
           ImGui::PushID("phob");
-          draw_phob_menu(tab_index);
+          draw_phob_menu(tab_kind == host::CaptureDevice::XInputPad ? 4 + (tab_index & 3) : tab_index);
           ImGui::PopID();
         }
         // XInput pads (a Frame1 or another box in XInput mode, owner 12-11): a direction reported reversed is turned

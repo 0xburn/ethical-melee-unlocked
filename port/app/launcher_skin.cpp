@@ -362,7 +362,8 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   mt(dc, L"Melee Unlocked", 22, 17, 25, RGB(242, 242, 242));
   const double height = H * 96.0 / dpi();
   const double start = height < 530 ? 43 : 52.5;
-  const double beta_h = g_beta_toggle ? 42 : 0;
+  // The Beta switch and Stage Builder's "Opponent stages" switch sit under the pages, 42 each.
+  const double beta_h = (g_beta_toggle ? 42 : 0) + (g_sb_downloads_toggle ? 42 : 0);
   // Reserve the account and footer first. The four secondary rows use 90% spacing.
   const double step = std::min(40., (height - 94 - start - beta_h - 10) / 9.6);
   const int icons[6] = {I_PLAY, I_EYE, I_RULES, I_FILM, I_MODS, I_BUILD};
@@ -397,9 +398,8 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   }
   // Stage Builder's "Opponent stages" switch, right under the Beta's, the same way.
   if (g_sb_downloads_toggle) {
-    frame_button(dc, 12, 52.5 + 40 * 6 + 8 + beta_h, 191 + o, 34,
+    frame_button(dc, 12, start + step * 6 + 8 + (g_beta_toggle ? 42 : 0), 191 + o, 34,
                  g_sb_downloads ? L"Opponent stages: On" : L"Opponent stages: Off", 16, A_SB_DOWNLOADS);
-    beta_h += 34 + 8;
   }
   // you, then the tools row
   const double my = (H * 96.0 / dpi()) - 88.5;   // 622.5 in a 711 px window

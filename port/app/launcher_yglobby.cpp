@@ -73,6 +73,9 @@ Data preview_data() {
   d.waiting[0] = 3; d.waiting[1] = 1; d.waiting[2] = 0; d.playing[0] = 38; d.playing[1] = 52; d.playing[2] = 6;
   d.me = {L"hero", L"HERO#984", 2, false, false, 1520, 0};
   d.me_matches = 24; d.me_wins = 14; d.me_losses = 10; d.me_label = L"Gold";
+  // preview only (lobbypreview=1): a ladder for the Leaderboard page's pictures
+  d.leaders = {{L"knee", L"KNEE#1", 1, 2104, 61, 80}, {L"shine4days", L"SHNE#22", 2, 1987, 48, 70}, {L"wavedash_wendy", L"WEND#7", 3, 1902, 40, 61},
+               {L"Moonwalker", L"MOON#3", 4, 1811, 33, 52}, {L"Pichu4L", L"PCHU#4", 5, 1760, 29, 47}, {L"puffpuff", L"PUFF#9", 6, 1702, 27, 45}};
   d.me_history = {1440, 1452, 1447, 1466, 1471, 1460, 1478, 1490, 1486, 1499, 1493, 1505, 1512, 1504, 1511, 1520};
   d.players = {
     {L"Hero88go", L"hero88go", 9, false, true, 1180, 0},   // a tagged row (DEV), matched by username like the live list

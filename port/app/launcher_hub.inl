@@ -323,15 +323,47 @@ void draw(HWND w,HDC dc){
       }
       if(data.results.empty()) line(L"No ranked results",L"Sign in to YouGame to see your recent ranked matches.",L"",muted);
     } else if(category==10){
-      detail_text(L"YouGame   /   Ranked singles   /   Top 10",left,y,span-190,muted);
-      detail_text(L"Rating           W - L",right-166,y,160,muted);y+=32;
-      bool any=false;
+      // Brawl Online's leaderboard (owner 12-12: match it): a table of position, rank badge, player and code, main,
+      // rating and record; your row tinted in the accent, and pinned under the table when you are not in it.
+      auto rtext=[&](W t,int x,int yy,int a,COLORREF c,bool bold=false){
+        RECT rc=rect(x,yy,a,19);auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,c);
+        DrawTextW(dc,t.c_str(),-1,&rc,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX);SelectObject(dc,old);(void)bold;
+      };
+      auto blend=[](COLORREF a,COLORREF b,double k){return RGB((int)(GetRValue(a)*(1-k)+GetRValue(b)*k),(int)(GetGValue(a)*(1-k)+GetGValue(b)*k),(int)(GetBValue(a)*(1-k)+GetBValue(b)*k));};
+      const int cPos=left+4, cBadge=left+50, cPlayer=left+88, cRec=right-70, cRate=right-150, cMain=right-210;
+      auto main_of=[&](const W& user){for(auto& pl:data.players) if(!user.empty()&&!_wcsicmp(user.c_str(),pl.code.c_str()))return pl.main;return -1;};
+      const W me_user=data.me_known?data.me.code:W();
+      auto row=[&](const yg::Standing& r,bool me){
+        const int h=44;
+        if(me) box(left,y,span,h,blend(p.page,p.accent,0.18),6);
+        else box(left,y+h-1,span,1,p.line);
+        rtext(r.place>0?std::to_wstring(r.place):W(),cPos,y+12,34,me?ink:p.text2);
+        yg::draw_badge(dc,r.rating,S(cBadge),S(y+9),S(26));
+        const int nameW=std::max(60,cMain-cPlayer-110);
+        label(r.name,cPlayer,y+15,nameW,ink,20);   // the Melee font is short: centred on the row with the code
+        const int nw=std::min(nameW,MulDiv(skin::melee_width(dc,w,r.name,20),96,g_dpi));
+        detail_text(r.user,cPlayer+nw+10,y+12,std::max(0,cMain-cPlayer-nw-16),muted);
+        const int mm=main_of(r.user);
+        if(mm>=0) yg::draw_stock(dc,mm,S(cMain+8),S(y+10),S(24));
+        rtext(r.rating>=0?std::to_wstring(r.rating):W(),cRate,y+12,70,ink);
+        rtext(r.matches>=r.wins&&r.wins>=0?std::to_wstring(r.wins)+L" - "+std::to_wstring(r.matches-r.wins):W(),cRec,y+12,66,p.text2);
+        y+=h;
+      };
+      detail_text(L"Melee Unlocked  \u00B7  Ranked singles  \u00B7  Top 10",left,y,span-190,muted); y+=28;
+      detail_text(L"#",cPos+20,y,20,muted); detail_text(L"Player",cPlayer,y,120,muted); detail_text(L"Main",cMain,y,50,muted);
+      rtext(L"Rating",cRate,y,70,muted); rtext(L"W - L",cRec,y,66,muted); y+=24;
+      box(left,y,span,1,p.line); y+=2;
+      bool any=false, me_listed=false;
       for(auto& r:data.leaders) if(matches(r.name+L" "+r.user)&&(!friends_only||isfriend(r.user))) {
-        any=true;
-        W record=r.matches>=r.wins && r.wins>=0?std::to_wstring(r.wins)+L" - "+std::to_wstring(r.matches-r.wins):L"";
-        line(L"#"+std::to_wstring(r.place)+L"    "+r.name,r.user,std::to_wstring(r.rating)+L"       "+record,ink,r.rating);
+        any=true; const bool me=!me_user.empty()&&!_wcsicmp(me_user.c_str(),r.user.c_str()); me_listed|=me;
+        row(r,me);
       }
       if(!any)line(data.leaders.empty()?L"Leaderboard unavailable":L"No matches in the top 10",L"Results come from the public YouGame ladder.",L"",muted);
+      if(any&&!me_listed&&data.me_known&&data.me.rating>=0&&!*q){   // you, under the table
+        y+=10; box(left,y,span,1,p.line); y+=8;
+        yg::Standing mine{data.me.name,data.me.code,0,data.me.rating,-1,-1};
+        row(mine,true);
+      }
     } else {
       detail_text(L"Choose a YouGame friend to open a room and invite them.",left,y,span,muted); y+=34;
       bool any=false;

@@ -424,14 +424,9 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     mt(dc, names[i], 56, y + step/2 - 8.2, 21, sel ? RGB(255, 255, 255) : RGB(201, 201, 201), 120 + o);
     if (i == 1 && d.known && !d.live.empty()) tx(dc, std::to_wstring(d.live.size()), 150 + o, y + step/2 - 8, g_f12, P.dim, 41, DT_RIGHT);
   }
-  // The lobby beta's switch, right under the pages (owner 12-08: very obvious, both ways).
+  // Owner 12-13: the pages, then Leaderboard and Friends, then the lobby Beta and Opponent stages switches under them.
   const double after_pages = start + step * 6;
-  if (g_beta_toggle) {
-    const bool on = g_beta;
-    frame_button(dc, 12, after_pages + 8, 191 + o, 34, on ? L"Leave the lobby Beta" : L"Try the lobby Beta", 16, A_BETA);
-
-  }
-  const double tools_y = after_pages + 10 + beta_h;
+  const double tools_y = after_pages + 10;
   const double row = step * .9;
   // Match history moved to the Replays page (owner 12-12: one place for what you played).
   // Rulesets is hidden until it is finished (owner 12-12: it only opened Create room).
@@ -444,11 +439,11 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     mt(dc,links[i],56,y+row/2-8,18,P.text,140+o);
     hit(R(12,y,191+o,row),A_TOOL,acts[i]);
   }
-  // Stage Builder's "Opponent stages" switch, right under the Beta's, the same way.
-  if (g_sb_downloads_toggle) {
-    frame_button(dc, 12, start + step * 6 + 8 + (g_beta_toggle ? 42 : 0), 191 + o, 34,
+  const double switches_y = tools_y + row * 2 + 10;   // under Leaderboard and Friends
+  if (g_beta_toggle) frame_button(dc, 12, switches_y, 191 + o, 34, g_beta ? L"Leave the lobby Beta" : L"Try the lobby Beta", 16, A_BETA);
+  if (g_sb_downloads_toggle)   // Stage Builder's "Opponent stages" switch, under the Beta's
+    frame_button(dc, 12, switches_y + (g_beta_toggle ? 42 : 0), 191 + o, 34,
                  g_sb_downloads ? L"Opponent stages: On" : L"Opponent stages: Off", 16, A_SB_DOWNLOADS);
-  }
   // you, then the tools row
   const double my = (H * 96.0 / dpi()) - 88.5;   // 622.5 in a 711 px window
   // Bailey between the pages and your card, whole, centred in that space (as on the Classic rail)

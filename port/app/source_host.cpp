@@ -5636,6 +5636,7 @@ uint8_t replay_gate(int32_t frame, uint8_t phase) {
   if (!g_replay) return 0;
   if (phase == 0) {
     replay_hold_for_live_frame(frame);
+    render_dump::wait_for_room();   // Export video (--dump-unpaced): the encoders keep up with the unpaced replay
     // slp2mp4 (--cout): the last frame once, then each frame as it plays, as Slippi Dolphin prints them.
     if (render_dump::g_cout.load()) {
       static bool told_end = false;

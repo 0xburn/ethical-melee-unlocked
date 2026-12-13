@@ -3,6 +3,7 @@
 #pragma once
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "pc_settings_lang.h"
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -83,7 +84,18 @@ inline void label_focused_parts(const char* label) {
 namespace gx::settings_widgets {
 // Preserve widget IDs, arguments, return values and default parameters. Record the public label
 // before a combo/popup submits its own items; never inspect the value being edited.
+// A widget that shows its label shows it in the player's language (pc_settings_lang.h): "Shown###English", so its
+// id is the same in every language. An id-only label ("##x") or one already in that form is passed as it is.
 #define SETTINGS_OBSERVED_WIDGET(name) \
+  template<class... Args> bool name(const char* english, Args&&... args) { \
+    const char* label = settings_lang::widget_label(english); \
+    if (settings_page::observer) settings_page::observer->label(ImGui::GetID(label), label); \
+    const bool result = ImGui::name(label, std::forward<Args>(args)...); \
+    settings_page::label_focused_parts(label); \
+    return result; \
+  }
+// Widgets whose label is an id only, never shown.
+#define SETTINGS_OBSERVED_ID_WIDGET(name) \
   template<class... Args> bool name(const char* label, Args&&... args) { \
     if (settings_page::observer) settings_page::observer->label(ImGui::GetID(label), label); \
     const bool result = ImGui::name(label, std::forward<Args>(args)...); \
@@ -106,14 +118,15 @@ SETTINGS_OBSERVED_WIDGET(InputTextMultiline)
 SETTINGS_OBSERVED_WIDGET(ColorEdit3)
 SETTINGS_OBSERVED_WIDGET(ColorEdit4)
 SETTINGS_OBSERVED_WIDGET(ColorPicker3)
-SETTINGS_OBSERVED_WIDGET(ColorButton)
+SETTINGS_OBSERVED_ID_WIDGET(ColorButton)
 SETTINGS_OBSERVED_WIDGET(RadioButton)
 SETTINGS_OBSERVED_WIDGET(Selectable)
 SETTINGS_OBSERVED_WIDGET(CollapsingHeader)
 SETTINGS_OBSERVED_WIDGET(TreeNode)
 SETTINGS_OBSERVED_WIDGET(TreeNodeEx)
 SETTINGS_OBSERVED_WIDGET(BeginTabItem)
-SETTINGS_OBSERVED_WIDGET(ArrowButton)
-SETTINGS_OBSERVED_WIDGET(ImageButton)
+SETTINGS_OBSERVED_ID_WIDGET(ArrowButton)
+SETTINGS_OBSERVED_ID_WIDGET(ImageButton)
 #undef SETTINGS_OBSERVED_WIDGET
+#undef SETTINGS_OBSERVED_ID_WIDGET
 }  // namespace gx::settings_widgets

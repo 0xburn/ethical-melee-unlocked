@@ -487,7 +487,11 @@ void window_prefer_background(bool on) {
 bool g_vulkan_window = false;
 void window_prefer_vulkan(bool on) { g_vulkan_window = on; }
 
+static bool g_export_window = false, g_fill_display = false;
+void window_export(bool fill_display) { g_export_window = true; g_fill_display = fill_display; }
+
 void* window_create(int w, int h, const wchar_t* title, bool visible) {
+  if (g_export_window) visible = false;   // Export video: never on screen (window_export)
   // Claim before SDL initialization and the Mac/X11 adapters, including their startup pumps.
   g_sdl_video_thread.claim();
   g_window_thread.store(std::this_thread::get_id(), std::memory_order_release);
@@ -510,6 +514,13 @@ void* window_create(int w, int h, const wchar_t* title, bool visible) {
 #endif
   if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)
     die("cannot start SDL video: %s", SDL_GetError());
+  if (g_fill_display) {   // Export video: the main display's size (window_fill_display)
+    SDL_DisplayMode mode{};
+    if (SDL_GetDesktopDisplayMode(0, &mode) == 0 && mode.w >= 320 && mode.h >= 240) {
+      w = mode.w; h = mode.h;
+      host::log("window: export window %dx%d, the main display's size", w, h);
+    }
+  }
 #ifdef MELEE_LINUX_X11_EMBED
   if (const char* driver = SDL_GetCurrentVideoDriver(); driver && std::strcmp(driver, "x11") == 0) {
     XSetErrorHandler(x_error_logged);   // after SDL's own safety-net handler, which exits

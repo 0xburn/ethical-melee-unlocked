@@ -41,6 +41,9 @@
 #ifndef MELEE_NO_SLIPPI
 #include "slippi_arena.h"
 #include "render_dump.h"   // slp2mp4: --output-directory
+#ifdef MELEE_SOURCE_PORT
+#include "video_export.h"   // --mux-video: Replays page > Export video
+#endif
 #include "native_practice.h"
 #include "yougame_friends.h"
 #endif
@@ -1638,6 +1641,11 @@ static void apply_launcher_replay_choice(std::string& replay_dir) {
 }
 
 static int guarded_main(int argc, char** argv) {
+#ifdef MELEE_SOURCE_PORT
+  // Replays page > Export video: join a rendered replay (--output-directory) into one MP4, and nothing else. It
+  // starts no window, sound or game, so it runs before any of them (video_export.h).
+  if (argc == 4 && std::strcmp(argv[1], "--mux-video") == 0) return video_export::run_cli(argv[2], argv[3]);
+#endif
   // The same for an exception that escapes any other thread: the C++ runtime ends the program
   // there (terminate, then abort) without passing through the crash report. The terminate handler
   // is per thread, the abort signal is not, so the report is written from both.
@@ -2308,6 +2316,7 @@ static int melee_main(int argc, char** argv) {
     // that mean nothing here (Dolphin's video backend, its seek bar, its user folder).
     else if (a == "--output-directory") render_dump_dir = next();
     else if (a == "--cout") render_dump::g_cout = true;
+    else if (a == "--dump-unpaced") render_dump::g_unpaced = true;   // with --output-directory: faster than real time
     else if (a == "--video_backend" || a == "--user") (void)next();
     else if (a == "--hide-seekbar") {}
 #else
@@ -2751,6 +2760,7 @@ static int melee_main(int argc, char** argv) {
   if (yougame::embedded()) gfx.exclusive_fullscreen = false;
 #endif
   std::unique_ptr<gx::Backend> backend;
+  bool dump_hidden = false;   // Export video: the window is never shown (see --dump-unpaced below)
   // slp2mp4: the replay as framedump0.avi and dspdump.wav in its folder, a frame saved for every one shown at 60.
   if (!render_dump_dir.empty()) {
     gfx.capture_path = (std::filesystem::u8path(render_dump_dir) / "fd").u8string();
@@ -2759,6 +2769,27 @@ static int melee_main(int argc, char** argv) {
     o.audio_dump = (std::filesystem::u8path(render_dump_dir) / "dspdump.wav").u8string();
     render_dump::start(render_dump_dir);
     std::atexit([] { render_dump::finish(); });
+    gx::RenderOptions::force_clean_replays().store(true);   // no viewer buttons or overlays in the video
+    // --dump-unpaced (Export video): the replay as fast as it can be drawn. Every frame must still be drawn and saved
+    // once, so the game draws on its own thread (the render thread shows only the newest of frames that come faster
+    // than it presents), with no V-Sync and none of the host's 60 Hz pacing. The sound is the game's own at console
+    // time, so the WAV is the same as at normal speed. render_dump::wait_for_room holds the game when encoding is behind.
+    if (render_dump::g_unpaced.load()) {
+      o.fast = true;
+      threaded = false;
+      gfx.vsync = false;
+      gfx.vsync_auto = false;
+      gfx.fps_cap = 0;
+      // Not on screen, but as big as the screen: the window is made hidden at the main display's size (or --window's),
+      // so the video has full-screen resolution and the desktop stays free. Never full screen, which would show it.
+      // No PC settings panel either: none in the video, and this run's overrides above are never saved as the
+      // player's settings (a mod scan saves while the panel is closed).
+      dump_hidden = true;
+      gfx.pc_settings = false;
+      gfx.fullscreen = false;
+      gfx.exclusive_fullscreen = false;
+      host::window_export(!gfx.window_pinned);
+    }
   }
   bool window_made = false;
   auto make_window = [&] {
@@ -2771,7 +2802,7 @@ static int melee_main(int argc, char** argv) {
     }
     // A visible game window opens where it was last closed (window.h window_remember_place).
     // Tests only (MELEE_TEST_WINDOW_PLACE=1): a hidden run's window does it too, so a hidden test can check it.
-    if (!headless && (!hidden || host::test_env::getenv("MELEE_TEST_WINDOW_PLACE")))
+    if (!headless && !dump_hidden && (!hidden || host::test_env::getenv("MELEE_TEST_WINDOW_PLACE")))
       host::window_remember_place(gfx.settings_path);
     if (!headless && threaded) {
       backend = gx::create_threaded_backend(gfx, !hidden);
@@ -2796,6 +2827,7 @@ static int melee_main(int argc, char** argv) {
 #ifdef _WIN32
       if (yougame::embed_toplevel()) host::window_client_size(&client_w, &client_h);
 #endif
+      if (dump_hidden) host::window_client_size(&client_w, &client_h);   // the display's size (window_export)
       // As on the render thread (threaded_backend.cpp): the window keeps answering while the renderer starts.
       host::window_responsive([&] { backend.reset(gx::create_render_backend(hwnd, client_w, client_h, gfx)); });
       host::window_set_resize_callback([renderer = backend.get()](int w, int h) { gx::render_resize(renderer, w, h); });

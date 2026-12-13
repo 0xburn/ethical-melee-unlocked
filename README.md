@@ -120,6 +120,10 @@ are included with Melee Unlocked.
   Simple), each with its own colour palettes, plus the previous compact menu on F11. Video, Audio,
   Game, Controls, Overlays, Customize, and Gecko Codes have their own pages. See the
   [full v0.7 feature list](docs/v0.7-feature-list.md).
+  The panel follows the launcher's language (Español, Português, Français, Deutsch, Русский, 日本語, 简体中文,
+  한국어): page names, section headers, setting names and their choices. Search finds a setting by either its
+  translated or its English name. Tooltips and longer help text are still English. Translations live in
+  `lang/pc-settings/<code>.txt` ("English text = translation"); a line that is missing shows in English.
 - Fountain of Dreams reflections are on by default. The Video page can turn on Lagless FoD;
   changing this only affects the optional visual code, not match rules.
 - Cosmetic DAT/ZIP and Nucleus vault imports for costumes, stage visuals, and move level effects.
@@ -142,7 +146,8 @@ for one session while preserving the engine's native mod support and saved mod c
 
 Download `MeleeUnlocked-<version>-win64.zip` from [Releases](https://github.com/hero88go/melee-unlocked/releases)
 and extract it anywhere. On Linux, download `MeleeUnlocked-<version>-linux-x86_64.tar.gz`, extract it
-and run `./MeleeUnlocked` (its README covers GameCube adapter setup). Mac is experimental: build it
+and run `./MeleeUnlocked` (its README covers GameCube adapter setup). Or take the single-file
+`MeleeUnlocked-<version>-x86_64.AppImage` instead (see [Linux AppImage](#linux-appimage)). Mac is experimental: build it
 from source with `port/mac/build_full.py`. The RTX Pack (NVIDIA RTX and RTX Remix) downloads from
 Video > Ray tracing in the game. Then pick one of two ways to run it. **The launcher is optional**;
 the game does not depend on it, and the manual way is complete on its own.
@@ -159,6 +164,23 @@ the game does not depend on it, and the manual way is complete on its own.
 Native DualShock 4 support is experimental. Connect a DS4 by USB or Bluetooth, open PC
 settings with F1, select a DS4 tab, rebind its actions if needed, and assign it to a game
 port. It uses Windows Raw Input directly; DS4Windows is not required.
+
+### Linux AppImage
+
+One file, nothing to extract: `chmod +x MeleeUnlocked-<version>-x86_64.AppImage`, then run it (or double-click
+it; on Steam Deck, add it to Steam as a non-Steam game and use Game Mode). The game keeps its settings, saves and
+replays beside itself, so on its first start the AppImage copies the game into `~/.local/share/MeleeUnlocked`
+(`MELEE_UNLOCKED_HOME` picks another folder) and runs it from there. A newer AppImage refreshes that copy; the
+launcher's own updates work as usual, and an older AppImage never replaces a newer copy. Your files there are
+never touched.
+
+- GameCube adapter, box controllers, PlayStation and Switch Pro pads need permission once:
+  `./MeleeUnlocked-<version>-x86_64.AppImage --install-udev-rules` (asks for your password), then reconnect them.
+- `--data-folder` prints where the game lives; any other arguments (`--play`, `--update` ...) go to the launcher.
+- Without FUSE (some containers and minimal installs), run it with `--appimage-extract-and-run`.
+
+Release builders: `python3 tools/package_linux_appimage.py --check` after `tools/package_linux_release.py`
+(`tools/build_linux_release.sh` runs both; it needs `desktop-file-utils`).
 
 ### Melee Unlocked Launcher (optional)
 
@@ -343,6 +365,24 @@ melee_source.exe -i comm.json -b -e "C:/path/to/melee.iso"
 ```
 
 Add `--hidden` to play it without a window, and `--volume 0` for no sound.
+
+### Export a replay as a video
+
+Right-click a replay on the launcher's Replays page and choose **Export video (MP4)**. The replay plays
+once out of sight, in a hidden window the size of your main display (so the video has full-screen
+resolution), as fast as your PC can draw it, with every frame and all of the sound kept. Right-click any
+replay and choose **Cancel video export** to stop it. Then it is saved as an H.264 + AAC MP4 in
+`Videos\Melee Unlocked` (Linux: `~/Videos/Melee Unlocked`, or a `Videos` folder beside the replays). The
+viewer's buttons and overlays are left out of the video. Windows uses its own Media Foundation encoders (on
+Windows N editions, install the Media Feature Pack); Linux uses the FFmpeg libraries the game already ships.
+
+The same two steps from the command line: render the replay into a folder, then join it into one file. Leave out
+`--dump-unpaced` to render at normal speed.
+
+```powershell
+melee_source.exe --iso "C:/path/to/melee.iso" --replay "C:/path/to/Game.slp" --output-directory work --dump-unpaced --volume 0
+melee_source.exe --mux-video work "Game.mp4"
+```
 
 ## Slippi online
 

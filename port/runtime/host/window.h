@@ -108,6 +108,9 @@ void window_presented(uint64_t frame);    // SDL hosts (Mac, Linux): after each 
 // Resize the client area, as the resolution picker in the PC settings panel does. Ignored while
 // the window is fullscreen (there the client area is the monitor) and clamped to the monitor.
 void window_set_client_size(int w, int h);
+// Export video (--dump-unpaced), before window_create: the window it makes is never shown, and with fill_display its
+// client area is the size of the main display whatever size it is asked for, so the video has full-screen resolution.
+void window_export(bool fill_display);
 bool window_take_fullscreen_toggle();   // true once per Alt+Enter press in the game window
 // True once each time the game window comes back to the front: exclusive fullscreen, which Windows
 // leaves on Alt+Tab, is entered again then.

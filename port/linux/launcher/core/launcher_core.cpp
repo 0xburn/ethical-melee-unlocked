@@ -599,7 +599,7 @@ fs::path live_spectate_folder() {
   return home ? fs::path(home) / "Slippi" / "Spectate" : fs::path();
 }
 enum class ReplayStart { Started, Skipped, Failed };
-ReplayStart replay_start(const fs::path& file) {
+ReplayStart replay_start(const fs::path& file, const std::vector<std::string>& extra = {}) {
   if (playing()) { status("Close the running game before opening a replay."); return ReplayStart::Failed; }
   std::string why;
   if (g_iso.empty() || !verify_iso(g_iso, &why)) { status("Choose your Melee disc image on the Play page first."); return ReplayStart::Failed; }
@@ -612,6 +612,7 @@ ReplayStart replay_start(const fs::path& file) {
   if (!file_exists(sys + "/codehandler.bin")) sys = g_dir + "/Sys";
   a.insert(a.end(), {"--sys-dir", sys, "--replay", file.string()});
   if (g_replay_as_played && file_exists(fs::path(file).replace_extension(".trace").string())) a.push_back("--as-experienced");   // Game_X.trace, as the game writes it
+  a.insert(a.end(), extra.begin(), extra.end());
   if (!start_process(a)) return ReplayStart::Failed;
   g_replay_active = true;
   status("Watching " + file.filename().string());
@@ -639,6 +640,133 @@ bool replay_queue_next() {
                           : std::string("Queue finished."));
   g_replay_playing.clear();
   return false;
+}
+
+// Replays page > Export video (video_export.h). Two steps: the game plays the replay into a work folder
+// (--output-directory: framedump0.avi and dspdump.wav), then `melee_source --mux-video` joins them into the MP4 on a
+// worker thread. The work folder is removed either way; only the finished MP4 is left.
+struct VideoExport {
+  std::string replay, out, work;
+  bool rendering = false;
+  bool cancelled = false;    // Cancel video export: the hidden game was stopped on purpose
+  std::atomic<bool> muxing{false};
+  std::atomic<int> percent{0};
+  std::mutex mutex;
+  std::string result;        // the mux step's outcome, for the status line (set by the worker)
+  bool result_ready = false;
+};
+VideoExport g_export;
+
+// ~/Videos/Melee Unlocked when the desktop has a Videos folder, else a Videos folder beside the replays.
+fs::path video_export_folder() {
+  std::error_code ec;
+  if (const char* home = std::getenv("HOME"); home && *home && fs::is_directory(fs::path(home) / "Videos", ec))
+    return fs::path(home) / "Videos" / "Melee Unlocked";
+  return fs::u8path(replay_dir()) / "Videos";
+}
+
+void video_export_start(const fs::path& file) {
+  if (g_export.rendering || g_export.muxing.load()) { status("A video is already being exported."); return; }
+  std::error_code ec;
+  const fs::path folder = video_export_folder();
+  fs::create_directories(folder, ec);
+  fs::path out = folder / (file.stem().string() + ".mp4");
+  for (int n = 2; fs::exists(out, ec); ++n) out = folder / (file.stem().string() + " (" + std::to_string(n) + ").mp4");
+  const fs::path work = fs::path(g_dir) / "VideoExport";
+  fs::remove_all(work, ec);
+  fs::create_directories(work, ec);
+  g_export.replay = file.filename().string();
+  g_export.out = out.string();
+  g_export.work = work.string();
+  g_export.cancelled = false;
+  g_replay_playing.clear();
+  if (replay_start(file, {"--output-directory", work.string(), "--dump-unpaced", "--volume", "0"}) != ReplayStart::Started) {
+    fs::remove_all(work, ec);
+    return;
+  }
+  g_export.rendering = true;
+  status("Exporting " + g_export.replay + ": the replay plays once, out of sight and as fast as your PC can draw it. "
+         "Right-click a replay to cancel.");
+}
+
+// The game has ended while exporting: join the files, or clean up after a stop.
+void video_export_game_ended(int code) {
+  g_export.rendering = false;
+  if (g_export.cancelled) code = 4;
+  std::error_code ec;
+  if (code != 0) {
+    fs::remove_all(g_export.work, ec);
+    status(code == 4 ? "Video export cancelled." : "Video export stopped: the replay ended with an error. Check melee_port.log.");
+    return;
+  }
+  g_export.muxing = true;
+  g_export.percent = 0;
+  status("Saving the video of " + g_export.replay + "...");
+  std::thread([exe = game_exe(), work = g_export.work, out = g_export.out, dir = g_dir] {
+    std::string result;
+    int pipe_fd[2] = {-1, -1};
+    if (pipe(pipe_fd) != 0) pipe_fd[0] = pipe_fd[1] = -1;
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addchdir_np(&actions, dir.c_str());
+    if (pipe_fd[1] >= 0) {
+      posix_spawn_file_actions_adddup2(&actions, pipe_fd[1], 1);
+      posix_spawn_file_actions_adddup2(&actions, pipe_fd[1], 2);
+      posix_spawn_file_actions_addclose(&actions, pipe_fd[0]);
+    }
+    std::vector<std::string> argv_store = {exe, "--mux-video", work, out};
+    std::vector<char*> argv;
+    for (auto& a : argv_store) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    pid_t pid = 0;
+    const int spawned = posix_spawn(&pid, exe.c_str(), &actions, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
+    if (pipe_fd[1] >= 0) close(pipe_fd[1]);
+    std::string last_error;
+    if (spawned == 0 && pipe_fd[0] >= 0) {
+      // "[MUX] done total" progress lines; anything else is kept as the reason when it fails.
+      std::string line;
+      char buffer[512];
+      ssize_t n;
+      while ((n = read(pipe_fd[0], buffer, sizeof buffer)) > 0)
+        for (ssize_t i = 0; i < n; ++i) {
+          if (buffer[i] != '\n') { line += buffer[i]; continue; }
+          unsigned long done = 0, total = 0;
+          if (std::sscanf(line.c_str(), "[MUX] %lu %lu", &done, &total) == 2 && total) {
+            g_export.percent = int(done * 100 / total);
+            core::wake();
+          } else if (line.rfind("video export: ", 0) == 0) {
+            last_error = line.substr(14);
+          }
+          line.clear();
+        }
+    }
+    if (pipe_fd[0] >= 0) close(pipe_fd[0]);
+    int st = 0;
+    const bool ok = spawned == 0 && waitpid(pid, &st, 0) == pid && WIFEXITED(st) && WEXITSTATUS(st) == 0;
+    std::error_code ec;
+    fs::remove_all(work, ec);
+    if (ok) result = "Video saved: " + out;
+    else result = "The video could not be saved" + (last_error.empty() ? std::string(".") : ": " + last_error + ".");
+    {
+      std::lock_guard<std::mutex> lock(g_export.mutex);
+      g_export.result = result;
+      g_export.result_ready = true;
+    }
+    g_export.muxing = false;
+    core::wake();
+  }).detach();
+}
+
+void video_export_tick() {
+  if (g_export.muxing.load()) {
+    status("Saving the video of " + g_export.replay + ": " + std::to_string(g_export.percent.load()) + "%");
+    return;
+  }
+  std::lock_guard<std::mutex> lock(g_export.mutex);
+  if (!g_export.result_ready) return;
+  g_export.result_ready = false;
+  status(g_export.result);
 }
 
 // Delete to the trash: gio (the desktop's own, any drive), else the freedesktop trash in the home folder (same drive
@@ -1232,7 +1360,10 @@ TickResult tick() {
   if (in::g_game_done.exchange(false) && !in::start_yougame_older()) {
     const int code = in::g_game_code.load();
     if (in::crash_newer_than_launch()) in::g_crash_offer = "Melee Unlocked stopped with an error. Send the crash report to the developer?";
-    if (in::g_replay_active) {
+    if (in::g_replay_active && in::g_export.rendering) {
+      in::g_replay_active = false;
+      in::video_export_game_ended(code);
+    } else if (in::g_replay_active) {
       in::g_replay_active = false;
       if (in::g_live_watch) {
         if (code == 4) { in::g_live_watch = false; in::status("Stopped watching live."); }
@@ -1250,6 +1381,7 @@ TickResult tick() {
     result.game_ended = true;
   }
   in::live_tick();
+  in::video_export_tick();
   in::lobby_tick();
   in::poll_unpack();
   if (!in::g_version_pending.empty() && host::updater::rollback_state() != host::updater::RollbackState::Downloading) {
@@ -1626,6 +1758,16 @@ void play_queue() {
 }
 bool live_watching() { return in::g_live_watch; }
 void live_toggle() { in::live_toggle(); }
+void export_video(const std::string& path) { in::video_export_start(fs::path(path)); }
+bool exporting_video() { return in::g_export.rendering || in::g_export.muxing.load(); }
+bool rendering_video() { return in::g_export.rendering; }
+// The export's game has no window on screen to close: stop it from here.
+void cancel_video_export() {
+  if (!in::g_export.rendering) return;
+  in::g_export.cancelled = true;
+  if (const pid_t pid = in::g_game_pid.load()) kill(pid, SIGTERM);
+}
+std::string video_folder() { return in::video_export_folder().string(); }
 }  // namespace replays
 
 // ---------------------------------------------------------------------------- crash reports

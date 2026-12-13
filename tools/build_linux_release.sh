@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds the native Linux game, Source Port and launcher from this tree and packages
-# release/MeleeUnlocked-<version>-linux-x86_64.tar.gz. Run under Linux or WSL (Ubuntu 24.04):
+# release/MeleeUnlocked-<version>-linux-x86_64.tar.gz, then the same folder as
+# release/MeleeUnlocked-<version>-x86_64.AppImage (needs desktop-file-utils). Run under Linux or WSL (Ubuntu 24.04):
 #   bash tools/build_linux_release.sh
 # publish_release.ps1 runs it before every publish, so each release carries the Linux package.
 set -euo pipefail
@@ -14,3 +15,5 @@ python3 tools/build_linux.py --squad-strike --doubles --cpu SSE2 --build-dir bui
 #   python3 tools/gecko_functions.py --linux --objdump objdump build-linux-game/melee_game.dbg build-linux-game-compat/melee_game.dbg
 python3 tools/gecko_functions.py --check --linux --objdump objdump build-linux-game/melee_game.dbg build-linux-game-compat/melee_game.dbg
 python3 tools/package_linux_release.py
+# The AppImage: the folder above with an AppRun that installs it into ~/.local/share/MeleeUnlocked.
+python3 tools/package_linux_appimage.py --check

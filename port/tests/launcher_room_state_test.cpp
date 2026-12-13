@@ -29,10 +29,11 @@ int main(int argc, char** argv) {
   const json roster = json::array({{{"id","host"},{"name","Host"}},{{"id","guest"},{"name","Guest"}}});
   assert(host.receive({{"t","welcome"},{"me","host"},{"host","host"},{"players",roster},{"revision",1}}));
   host.ready(true);
-  assert(!host.can_start());
+  assert(host.can_start());   // 12-13: a host may start alone
   host.receive({{"t","msg"},{"from","intruder"},{"d",{{"kind","mu-launcher-ready"},{"ready",true}}}});
-  assert(!host.can_start());
+  assert(host.can_start() && !host.admitted.count("intruder"));   // an outsider's ready changes nothing
   host.receive({{"t","msg"},{"from","guest"},{"d",{{"kind","mu-launcher-hello"}}}});   // a launcher says hello first (12-13: admission)
+  assert(!host.can_start());  // a member let in but not ready yet holds the start
   host.receive({{"t","msg"},{"from","guest"},{"d",{{"kind","mu-launcher-ready"},{"ready",true}}}});
   assert(host.can_start());
   assert(host.start());

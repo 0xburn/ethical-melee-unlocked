@@ -51,7 +51,7 @@ struct State {
       if (!member.second.ready) return false;
       ++in;
     }
-    return in >= 2;
+    return in >= 1;   // owner 12-13: the host may start alone; anyone let in later is brought into the game room
   }
   static std::string lower(std::string v) { for (char& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a'); return v; }
   // Host: may this member in? "" yes, else why not (sent to them).

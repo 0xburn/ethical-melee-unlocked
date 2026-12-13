@@ -1191,8 +1191,7 @@ void act(int a, int arg) {
     case A_PARTY_INVITE: if (g_beta) party_invite_menu(); return;
     case A_PARTY_START: {   // the party's Create room: everyone's game opens into one room
       const auto party = launcher::room::current();
-      if (party.can_start()) { launcher::room::start(); toast(L"Creating a room with your party: everyone's game opens into it."); }
-      else if (party.members.size() < 2) toast(L"Invite a friend to your party first.");
+      if (party.can_start()) { launcher::room::start(); toast(party.members.size() < 2 ? L"Starting: your game opens the room. Anyone who joins comes straight in." : L"Starting: everyone's game opens into the room."); }
       else if (party.started || party.launching) toast(L"Your party's room is already starting.");
       else toast(L"Waiting for everyone in your party: each needs Melee set up in the launcher.");
       return;

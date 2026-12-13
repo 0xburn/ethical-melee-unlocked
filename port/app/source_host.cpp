@@ -3404,7 +3404,7 @@ int32_t h_slippi_command(uint8_t command, const uint8_t* payload, uint32_t paylo
           // Never in an online match or a replay, whatever the game library asks.
           const bool offline = !g_replaying && !slippi::online::is_online_match();
           if (offline && n == 2 && p[0] < 4 &&
-              (p[1] == 0 || p[1] == 1 || p[1] == 3 || p[1] == 4 || p[1] >= 0xFE)) {
+              ((p[1] <= 7 && p[1] != 2) || p[1] >= 0xFE)) {   // set_vs_pro keeps only released pros (Wizzrobe, RapMonster, Jmook too: therajah 12-12)
             practice_cpu::set_vs_pro(p[0], p[1] >= 0xFE ? -1 : p[1]);
             if (p[1] == 0xFE) gx::RenderOptions::live_cpu_20xx() = true;
           }

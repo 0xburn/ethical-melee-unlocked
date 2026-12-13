@@ -21,12 +21,15 @@ std::mutex g_mutex;
 Slot g_slots[XUSER_MAX_COUNT];
 bool g_ready = false;
 
-bool skipped(uint16_t vendor, uint16_t product) {
+bool skipped(uint16_t vendor, uint16_t product, bool steam_virtual) {
   // A Steam Controller's own receiver and cable (Valve 28DE: 1102, 1142, 1302, 1304): without Steam it is a mouse and
   // keyboard, and its gamepad side kept dropping out and being opened again, each time holding up the game (player
   // reports 1.0.67 and 1.0.69, "frame drops when Steam isn't open"). With Steam, the pad comes through Steam's own
   // virtual controller (28DE:11FF), which is kept. The Steam Deck's controls (28DE:1205) are kept too.
-  if (vendor == 0x28DE && (product == 0x1102 || product == 0x1142 || product == 0x1302 || product == 0x1304)) return true;
+  // Only while Steam's own virtual controller is there to read instead (party 12-13, the newest Steam Controller on
+  // SteamOS: "no input at all when opening on Steam"; Steam gave the game no virtual pad, and the raw one was skipped).
+  // Without it the raw pad is read; the drop-out guard below still holds one that keeps reconnecting.
+  if (vendor == 0x28DE && (product == 0x1102 || product == 0x1142 || product == 0x1302 || product == 0x1304)) return steam_virtual;
   return (vendor == 0x057E && product == 0x0337) ||   // Nintendo's Wii U / Switch GameCube adapter
          (vendor == 0x2E8A && product == 0x102B);     // the Lossless adapter in its lag-test mode
 }
@@ -75,11 +78,18 @@ void rescan() {
   }
   for (auto* pad : gone) SDL_GameControllerClose(pad);
   const int count = SDL_NumJoysticks();
+  bool steam_virtual = false;   // Steam Input's virtual controller (28DE:11FF) is attached
+  for (int i = 0; i < count; ++i)
+    if (SDL_JoystickGetDeviceVendor(i) == 0x28DE && SDL_JoystickGetDeviceProduct(i) == 0x11FF) steam_virtual = true;
   for (int i = 0; i < count; ++i) {
     if (!SDL_IsGameController(i)) continue;
     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
     const uint16_t vendor = SDL_JoystickGetDeviceVendor(i), product = SDL_JoystickGetDeviceProduct(i);
-    if (skipped(vendor, product)) continue;
+    if (skipped(vendor, product, steam_virtual)) continue;
+    if (vendor == 0x28DE && product != 0x11FF && product != 0x1205) {
+      static bool said = false;
+      if (!said) { said = true; host::log("pads: Steam Controller %04X read directly (Steam gave no virtual controller)", unsigned(product)); }
+    }
     {
       std::lock_guard<std::mutex> lock(g_mutex);
       if (std::any_of(std::begin(g_slots), std::end(g_slots), [&](const Slot& s) { return s.pad && s.id == id; })) continue;

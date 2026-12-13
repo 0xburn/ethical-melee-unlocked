@@ -137,7 +137,12 @@ bool pick_main(HWND owner, POINT screen);   // the character menu; true when the
 // (0 loading, 1 answering, 2 not opened to the launcher yet, 3 not reachable), and its actions.
 Data current();
 std::string hosted_friends_room();
-bool room_settings_public();          // the Create room dialog's privacy is Public   // the Friends room this PC's game hosts now, "" otherwise
+bool room_settings_public();
+// Reactions on a public chat line (owner 12-13, as Discord): each emoji, who reacted, and whether you did; a toggle adds or
+// takes off yours (shown at once, everyone's at the next refresh).
+struct Reaction { std::string emoji; std::vector<std::string> users; bool mine = false; };
+std::vector<Reaction> reactions(const std::string& message_id);
+void toggle_reaction(const std::string& message_id, const std::string& emoji);          // the Create room dialog's privacy is Public   // the Friends room this PC's game hosts now, "" otherwise
 int source_state();
 void game_wants_view();
 void set_game_running(bool on);   // while a game this launcher started runs, the lobby stays fresh for its YouGame page   // the game's YouGame page asked for the lobby (muLobbyView): keep it fresh for 15 s

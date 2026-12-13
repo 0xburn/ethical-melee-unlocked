@@ -8,10 +8,14 @@ struct Callbacks {
   std::function<void(int, const std::string&, bool, const std::string&)> launch;
   std::function<void()> changed;
   std::string version, directory;
-  std::function<std::string()> hosted_room;   // this PC's game: the Friends room it hosts now, "" while none (Start)
+  std::function<std::string()> hosted_room;
+  std::function<bool(const std::string& user, const std::string& name)> is_friend;   // the host's YouGame friend check   // this PC's game: the Friends room it hosts now, "" while none (Start)
 };
 void init(Callbacks callbacks);
-void open(const std::string& code, int variant, bool public_room);
+// privacy (Privacy, launcher_room_state.h) and pass: a room this launcher creates; pass when joining: the one typed.
+void open(const std::string& code, int variant, bool public_room, int privacy = kPublic, const std::string& pass = {});
+void allow(const std::string& user);   // host: an invited player may join even a friends-only or private room
+std::string locked_code();             // host: this room's code while it has a password, else ""
 void start();
 void invite();
 bool chat_send(const std::string& expected_room_code, const std::string& text);

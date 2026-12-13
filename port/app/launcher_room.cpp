@@ -239,7 +239,7 @@ void leave() {
   { std::lock_guard<std::mutex> lock(mutex); state = {}; commands.clear(); }
   notify();
 }
-void open(const std::string& code, int variant, bool public_room) {
+void open(const std::string& code, int variant, bool public_room, int privacy, const std::string& pass) {
   if (!code.empty() && !valid_code(code)) { failure("A room code has 6 to 12 letters or numbers."); return; }
   leave();
   if (code.empty()) {
@@ -253,6 +253,8 @@ void open(const std::string& code, int variant, bool public_room) {
   {
     std::lock_guard<std::mutex> lock(mutex);
     state.code = selected; state.variant = variant;
+    state.privacy = creating ? privacy : kPublic; state.pass = pass;   // host: the room's rule; guest: the password it offers
+    state.is_friend = callbacks.is_friend;
     state.name = yougame::account().name + "'s room";
     state.arena = yougame::new_room_code();
   }
@@ -262,6 +264,14 @@ void open(const std::string& code, int variant, bool public_room) {
   notify();
 }
 void start() { std::lock_guard<std::mutex> lock(mutex); commands.push_back(1); }
+void allow(const std::string& user) {
+  std::lock_guard<std::mutex> lock(mutex);
+  if (!user.empty()) state.invited.insert(State::lower(user));
+}
+std::string locked_code() {
+  std::lock_guard<std::mutex> lock(mutex);
+  return state.hosting() && !state.pass.empty() ? state.code : std::string();
+}
 void invite() { std::lock_guard<std::mutex> lock(mutex); commands.push_back(2); }
 bool chat_send(const std::string& expected_room_code, const std::string& text) {
   bool sent;

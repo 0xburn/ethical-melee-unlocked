@@ -271,7 +271,7 @@ bool g_lobby_beta_saved = false;   // the ini's line, kept while this build does
 bool g_sb_downloads = false;   // launcher.ini sbdownloads=1: "Opponent stages", Stage Builder custom stages downloaded
                                // from Slippi Direct opponents (MELEE_SB_DOWNLOADS; off: never downloaded)
 HWND g_sb_downloads_btn = nullptr;
-bool g_lobby_beta = false;   // launcher.ini lobbybeta=1: "Beta: new lobby system" (launcher_beta.h, owner 12-04)
+bool g_lobby_beta = launcher::beta::kShips;   // on by default (owner 12-13); launcher.ini lobbybeta=0: the player left it
 int g_look_saved = -1;       // the beta shows the Brawl Online look; the player's own look stays saved (-1: not in the beta)
 bool g_slippi_missing = false;
 int g_tab = 0, g_nav_hot = -1;
@@ -522,6 +522,7 @@ void load_ini() {
       else if (line == "autoupdate=1") g_auto_update = true;
       else if (line == "sbdownloads=1") g_sb_downloads = true;
       else if (line == launcher::beta::kIniLine) { g_lobby_beta_saved = true; g_lobby_beta = launcher::beta::kShips; }
+      else if (line == launcher::beta::kIniOff) { g_lobby_beta_saved = false; g_lobby_beta = false; }
       else if (line.rfind("selectionlauncher=", 0) == 0) saved_launcher_version = line.substr(18);
       else if (line.rfind("notesseen=", 0) == 0) g_notes_seen = line.substr(10);
       else if (line == "dlss5asked=1") g_dlss5_asked = true;
@@ -590,6 +591,7 @@ void save_ini() {
     if (g_warm_cache_on_play) f << "warmcache=1\n";
     if (g_auto_update) f << "autoupdate=1\n";
     if (launcher::beta::kShips ? g_lobby_beta : g_lobby_beta_saved) f << launcher::beta::kIniLine << "\n";
+    else if (launcher::beta::kShips) f << launcher::beta::kIniOff << "\n";   // left: stays off (the default is on)
     if (g_sb_downloads) f << "sbdownloads=1\n";
     if (!g_notes_seen.empty()) f << "notesseen=" << g_notes_seen << "\n";
     if (g_dlss5_asked) f << "dlss5asked=1\n";
@@ -3342,7 +3344,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       g_play[i++] = make(L"BUTTON", L"Send recent game logs", BS_OWNERDRAW, send_x, 348, 150, 32, ID_SEND_LOGS);
       // The lobby beta's switch on this look's Play page too (owner 12-08: "it needs to be very obvious"); the beta itself
       // always shows the sidebar look, whose button reads Leave the Beta.
-      g_play[i++] = launcher::beta::kShips ? make(L"BUTTON", L"Try the Beta lobby", BS_OWNERDRAW, 554, 22, 144, 28, ID_BETA_SWITCH) : nullptr;
+      g_play[i++] = launcher::beta::kShips ? make(L"BUTTON", L"Try the lobby Beta", BS_OWNERDRAW, 554, 22, 144, 28, ID_BETA_SWITCH) : nullptr;
       // Stage Builder: its "Opponent stages" switch beside the Beta's, the same way (Classic look).
       g_play[i++] = g_sb_downloads_btn = make(L"BUTTON", sb_downloads_label(), BS_OWNERDRAW, 404, 22, 144, 28, ID_SB_DOWNLOADS);
       g_play[i++] = make(L"BUTTON", L"Wii Setup", BS_OWNERDRAW, 602, 58, 96, 34, ID_WII_SETUP);
@@ -3365,7 +3367,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
        if(ed>>val)launcher::skin::edition=std::clamp(val,0,3);}
       load_ini();
       if (g_lobby_beta) {
-        if (HWND toggle = GetDlgItem(hwnd, ID_BETA_SWITCH)) SetWindowTextW(toggle, L"Leave the Beta");
+        if (HWND toggle = GetDlgItem(hwnd, ID_BETA_SWITCH)) SetWindowTextW(toggle, L"Leave the lobby Beta");
       }
       hub::load();
       if (!g_skin_color_saved) g_skin_color = edition_color();
@@ -4034,6 +4036,11 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           return 0;
         }
         g_open_mode_args = " --join-friends-room " + launch->code + " 6";
+        // The room's password goes with the join (the game room has the same one as the launcher room).
+        if (const std::string pass = launcher::yglobby::party_pass(launcher::room::current().code); !pass.empty()) {
+          std::string hex; for (unsigned char c : pass) { char b[3]; std::snprintf(b, sizeof b, "%02x", c); hex += b; }
+          g_open_mode_args += " --room-pass " + hex;
+        }
         start_game();
       }
       return 0;
@@ -4387,7 +4394,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
         PostMessageW(hwnd, WM_APP_ROOM_LAUNCH, 0, (LPARAM)new RoomLaunch{variant, code, host, ready});
       },
       [hwnd] { PostMessageW(hwnd, WM_APP+57, 0, 0); },
-      std::string(MELEE_PORT_VERSION), g_dir, [] { return launcher::yglobby::hosted_friends_room(); }});
+      std::string(MELEE_PORT_VERSION), g_dir, [] { return launcher::yglobby::hosted_friends_room(); },
+      [](const std::string& user, const std::string& name) {   // the host's YouGame friends (Friends-only rooms)
+        const auto d = launcher::yglobby::current();
+        auto same = [](const std::wstring& a, const std::string& b) {
+          return !b.empty() && a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](wchar_t x, char y) { return towlower(x) == (wchar_t)tolower((unsigned char)y); });
+        };
+        for (const auto& lists : {&d.players, &d.offline_friends})
+          for (const auto& p : *lists)
+            if ((p.friend_ || p.link == 1) && (same(p.code, user) || same(p.name, name) || same(p.code, name))) return true;
+        return false;
+      }});
   launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
   if (launcher::beta::kShips) launcher::skin::set_beta_switch([] { toggle_lobby_beta(); });
   launcher::skin::set_sb_downloads_switch(g_sb_downloads, [] { toggle_sb_downloads(); });

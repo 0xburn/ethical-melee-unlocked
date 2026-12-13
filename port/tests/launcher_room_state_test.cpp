@@ -32,6 +32,7 @@ int main(int argc, char** argv) {
   assert(!host.can_start());
   host.receive({{"t","msg"},{"from","intruder"},{"d",{{"kind","mu-launcher-ready"},{"ready",true}}}});
   assert(!host.can_start());
+  host.receive({{"t","msg"},{"from","guest"},{"d",{{"kind","mu-launcher-hello"}}}});   // a launcher says hello first (12-13: admission)
   host.receive({{"t","msg"},{"from","guest"},{"d",{{"kind","mu-launcher-ready"},{"ready",true}}}});
   assert(host.can_start());
   assert(host.start());

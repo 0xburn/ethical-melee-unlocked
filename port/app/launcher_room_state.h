@@ -4,7 +4,9 @@
 #include <nlohmann/json.hpp>
 #include "../runtime/hle/chat_wire.h"
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -19,23 +21,50 @@ inline bool valid_code(const std::string& code) {
   for (char c : code) if (!(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')) return false;
   return true;
 }
-struct Member { std::string name; bool ready = false; };
+struct Member { std::string name; bool ready = false; std::string user; };   // user: the YouGame account (roster "user"/"id")
+// Who may join a room this launcher hosts (owner 12-13): 0 everyone, 1 the host's YouGame friends, 2 only invited players;
+// a password on top of any of them.
+enum Privacy { kPublic = 0, kFriendsOnly = 1, kInviteOnly = 2 };
 struct PartyLine { std::string from, name, body; std::uint64_t at_ms = 0; bool self = false; };
 struct State {
   std::string code, me, host, name, arena, error;
   int variant = 0, revision = 0;
   bool connected = false, configured = false, started = false, launching = false, launch_due = false;
   std::map<std::string, Member> members;
+  // Admission (host only): the room's rule, its password, who was invited, and the friend check the launcher supplies.
+  int privacy = kPublic;
+  std::string pass;                 // host: the room's password ("" none); guest: the one typed to join it
+  std::set<std::string> invited;    // lower-case accounts or names the host invited
+  std::function<bool(const std::string& user, const std::string& name)> is_friend;
+  std::set<std::string> admitted;   // host: connections let in (they alone get the room and its Start)
   std::vector<json> out;
   std::vector<PartyLine> chat;
   ::chat::wire::RateLimit party_sent{3,5000};
   std::map<std::string, ::chat::wire::RateLimit> party_received;
   bool hosting() const { return connected && !me.empty() && me == host; }
+  bool admitted_member(const std::string& id) const { return id == me || admitted.count(id) != 0; }
   bool can_start() const {
-    if (!hosting() || started || launching || members.size() < 2) return false;
-    for (const auto& member : members) if (!member.second.ready) return false;
-    return true;
+    if (!hosting() || started || launching) return false;
+    int in = 0;
+    for (const auto& member : members) {
+      if (!admitted_member(member.first)) continue;   // a refused one is not waited for
+      if (!member.second.ready) return false;
+      ++in;
+    }
+    return in >= 2;
   }
+  static std::string lower(std::string v) { for (char& c : v) if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a'); return v; }
+  // Host: may this member in? "" yes, else why not (sent to them).
+  std::string admission(const Member& m, const std::string& offered_pass) const {
+    const bool was_invited = invited.count(lower(m.user)) || invited.count(lower(m.name));
+    if (privacy == kFriendsOnly && !was_invited && !(is_friend && is_friend(m.user, m.name)))
+      return "This room is for the host's friends only.";
+    if (privacy == kInviteOnly && !was_invited) return "This room is private: join it from the host's invite.";
+    if (!pass.empty() && offered_pass != pass) return offered_pass.empty() ? "This room needs a password." : "Wrong password.";
+    return {};
+  }
+  // The room's description to every member let in (never a broadcast: a refused one never learns its game room).
+  void describe_admitted() { for (const auto& id : admitted) if (members.count(id) && id != me) describe(id); }
   void send(json data, const std::string& to = {}) {
     json frame{{"t", "msg"}, {"d", std::move(data)}};
     if (!to.empty()) frame["to"] = to;
@@ -57,6 +86,7 @@ struct State {
     add_party_line(me, std::move(body), now, true);
     return true;
   }
+  json hello() const { json d{{"kind", "mu-launcher-hello"}}; if (!pass.empty()) d["pass"] = pass; return d; }
   void ready(bool available, const std::string& reason = {}) {
     if (members.count(me)) members[me].ready = available;
     send({{"kind", "mu-launcher-ready"}, {"ready", available}, {"reason", reason}}, host);
@@ -94,7 +124,8 @@ struct State {
         const std::string connection = player.value("connectionId", std::string());
         const std::string& id = connection.empty() ? fallback : connection;
         if (id.empty() || player.value("away", false)) continue;
-        roster[id] = {player.value("name", std::string("Player")), members.count(id) && members[id].ready};
+        roster[id] = {player.value("name", std::string("Player")), members.count(id) && members[id].ready,
+                      player.value("user", fallback)};
       }
       members = std::move(roster);
       for (auto it = party_received.begin(); it != party_received.end();) {
@@ -108,14 +139,15 @@ struct State {
       host = next_host;
       error.clear();
       for (auto& member : members) member.second.ready = false;
-      if (hosting() && valid_code(arena)) describe();
-      else if (!hosting()) send({{"kind", "mu-launcher-hello"}}, host);
+      // A new host keeps everyone the old one let in (it has no rule of its own to apply).
+      if (hosting()) for (const auto& member : members) admitted.insert(member.first);
+      if (hosting() && valid_code(arena)) describe_admitted();
+      else if (!hosting()) send(hello(), host);
       return true;  // each remaining launcher reports readiness to the new host
     }
     if (has_host) host = next_host;
     if (type == "welcome") {
-      if (hosting()) describe();
-      else send({{"kind", "mu-launcher-hello"}}, host);
+      if (!hosting()) send(hello(), host);
       return hosting();
     }
     if (type != "msg" || !frame.count("d") || !frame["d"].is_object()) return false;
@@ -130,11 +162,22 @@ struct State {
       if (limit->second.allow(now)) add_party_line(from, body, now, false);
       return false;
     }
-    if (hosting() && kind == "mu-launcher-hello" && members.count(from)) describe(from);
-    if (hosting() && kind == "mu-launcher-ready" && members.count(from)) {
+    if (hosting() && kind == "mu-launcher-hello" && members.count(from) && from != me) {
+      const std::string offered = data.value("pass", json()).is_string() ? data["pass"].get<std::string>() : std::string();
+      const std::string why = admission(members[from], offered);
+      if (why.empty()) { admitted.insert(from); describe(from); }
+      else { admitted.erase(from); members[from].ready = false; send({{"kind", "mu-launcher-denied"}, {"why", why}}, from); }
+    }
+    if (!hosting() && kind == "mu-launcher-denied" && from == host) {   // the host refused this launcher: leave
+      const std::string why = data.value("why", json()).is_string() ? data["why"].get<std::string>() : std::string();
+      error = why.empty() || why.size() > 120 ? std::string("The host did not let you in.") : why;
+      connected = false;
+      return false;
+    }
+    if (hosting() && kind == "mu-launcher-ready" && members.count(from) && admitted.count(from)) {
       members[from].ready = data.value("ready", false);
       if (!members[from].ready) error = data.value("reason", std::string("A player is missing this version."));
-      if (started && members[from].ready) describe(from);
+      if (started && members[from].ready) describe(from);   // admitted only (checked above)
     }
     if (kind != "mu-launcher-room" || from != host || hosting()) return false;
     const int proposed = data.value("variant", -1);
@@ -157,7 +200,7 @@ struct State {
   void host_ready(const std::string& friends_room = {}) {
     if (!hosting() || !launching) return;
     if (valid_code(friends_room)) arena = friends_room;
-    launching = false; started = true; describe();
+    launching = false; started = true; describe_admitted();
   }
 };
 }  // namespace launcher::room

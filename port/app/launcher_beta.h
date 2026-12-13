@@ -11,7 +11,8 @@ namespace launcher::beta {
 // 1.0.65 offers the beta again (owner 12-07): a regular patch whose launcher can switch to the beta launcher and game.
 // It stays off until the player turns it on. Set false to ship without it (no menu item, the saved line kept).
 constexpr bool kShips = true;
-constexpr const char* kIniLine = "lobbybeta=1";              // launcher.ini; no line = off
+constexpr const char* kIniLine = "lobbybeta=1";              // launcher.ini (older builds: no line = off)
+constexpr const char* kIniOff = "lobbybeta=0";               // owner 12-13: the Beta is on by default; this line = the player left it
 constexpr const char* kGameEnv = "MELEE_LOBBY_BETA";         // host/lobby_beta.h reads it in the game
 constexpr const char* kLabel = "Beta: new lobby system (restarts the launcher)";
 constexpr const char* kReportHeader = "X-MU-Beta: lobby";    // tools/crash_relay reads it

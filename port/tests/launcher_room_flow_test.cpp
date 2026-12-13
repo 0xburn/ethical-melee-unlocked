@@ -62,7 +62,7 @@ int main() {
   // A host whose game holds no valid room yet keeps waiting (an invalid code changes nothing).
   State h2 = State{}; h2.arena = "placeholder1";
   h2.receive({{"t", "welcome"}, {"me", "c-host"}, {"host", "c-host"}, {"players", roster}});
-  h2.members["c-guest"].ready = true; h2.members["c-host"].ready = true;
+  h2.members["c-guest"].ready = true; h2.members["c-host"].ready = true; h2.admitted.insert("c-guest");   // as its hello would
   assert(h2.start()); h2.host_ready("bad#code"); assert(h2.arena == "placeholder1" && h2.started);
 
   // 5. Thousands of random sequences: the room code changes at most once (at Start), never to an invalid code,

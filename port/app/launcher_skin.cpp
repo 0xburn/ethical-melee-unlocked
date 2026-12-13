@@ -121,7 +121,7 @@ enum Act { A_BUILD_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_STATUS, A_RAIL
            A_CHAT_TIMES, A_PMENU_CLOSE, A_PMENU_KEEP, A_PMENU_ITEM,
            A_DM_TAB, A_DM_FOCUS, A_DM_CLOSE, A_DM_STYLE, A_DM_ADD, A_DM_SEND, A_DM_JOIN, A_CHAT_PARTY, A_CHAT_RAIL_KEEP,
            A_DM_PICK, A_DM_PICK_ITEM, A_DM_PICK_KEEP, A_DM_DRAG, A_SPLIT,
-           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS, A_MENTION };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
+           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS, A_MENTION, A_REACT_LINE, A_REACT_ADD, A_REACT_CHIP };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
 // The lobby beta (set_beta, launcher_beta.h): the RS7 Play page and the PF2 rail. Off: this look exactly as before.
 bool g_beta = false;
 bool g_sb_downloads = false;               // Stage Builder: "Opponent stages" (launcher.cpp toggle_sb_downloads)
@@ -428,7 +428,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   const double after_pages = start + step * 6;
   if (g_beta_toggle) {
     const bool on = g_beta;
-    frame_button(dc, 12, after_pages + 8, 191 + o, 34, on ? L"Leave the Beta" : L"Try the Beta lobby", 16, A_BETA);
+    frame_button(dc, 12, after_pages + 8, 191 + o, 34, on ? L"Leave the lobby Beta" : L"Try the lobby Beta", 16, A_BETA);
 
   }
   const double tools_y = after_pages + 10 + beta_h;
@@ -1146,6 +1146,10 @@ void paint(HDC target) {
     }
   }
   if (g_beta) beta_player_menu(dc, d, W, H);   // over everything, under the toast
+  if (!g_react_tip.text.empty()) {   // who reacted (a reaction chip under the pointer), over the chat
+    box(dc, g_react_tip.x, g_react_tip.y, g_react_tip.w, 26, 6, &P.shell, &P.line_strong);
+    tx(dc, g_react_tip.text, g_react_tip.x + 9, g_react_tip.y + 5, g_f12, P.text, g_react_tip.w - 14);
+  }
   beta_create_dialog(dc, W, H);   // Create room's dialog in every look (owner 12-12: it opened the game instead)
   if (g_beta && !mute_invites) beta_invite_banner(dc, d, W);   // owner 12-07: a friend's invite as the old lobby's match request bar
   if (!g_toast.empty() && GetTickCount64() < g_toast_until) {
@@ -1255,6 +1259,8 @@ void act(int a, int arg) {
     case A_CR_KEEP: case A_CR_STEP: case A_CR_CANCEL: case A_CR_GO:
       beta_dm_action(a, arg); InvalidateRect(g_window, nullptr, FALSE); return;
     case A_MENTION: mention_complete(arg); return;
+    case A_REACT_LINE: return;   // hovering a message (its react button shows); a click on the line itself does nothing
+    case A_REACT_ADD: case A_REACT_CHIP: beta_react_action(a, arg); InvalidateRect(g_window, nullptr, FALSE); return;
     case A_CHAT_NEWEST: g_pub_scroll = 0; break;   // the chat's "Newest" button: back to the latest lines
     case A_PLAYER_MENU: if (g_beta && ((arg >= kChatHitBase && arg - kChatHitBase < (int)g_chat_hit_codes.size()) ||
                                        (arg >= 0 && arg < (int)g_player_hit_codes.size()))) {   // PF2: pin the displayed identity, not a live list index

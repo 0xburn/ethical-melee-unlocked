@@ -345,6 +345,21 @@ bool pub_chan_send(const std::wstring& text);   // false: All (the caller sends 
 void public_body_draw(HDC dc, const std::wstring& body, double x, double body_x, double right, double y, bool inline_body);
 double chat_body_h(const std::wstring& body, double w);          // a chat message's text, wrapped to w (owner 12-12 look)
 void chat_body_draw(HDC dc, const std::wstring& body, double x, double y, double w);
+// Each @name in a chat message as laid out by chat_body_draw: the name (no @) and its box in page units (owner 12-13).
+struct ChatMention { std::wstring name; double x, y, w, h; };
+// Reactions (owner 12-13): the react buttons and chips drawn this paint, what the picker reacts to when opened from one.
+std::vector<std::string> g_react_line_ids;                            // A_REACT_LINE / A_REACT_ADD arg -> message id
+std::vector<std::pair<std::string, std::string>> g_react_chip_hits;   // A_REACT_CHIP arg -> (message id, emoji)
+std::string g_pick_react_id;
+bool g_pick_open = false;
+double g_pick_x = 0, g_pick_y = 0;   // the button the panel opens over (mockup units)                                          // the picker adds a reaction to this message
+void beta_react_action(int a, int arg);
+struct ReactTip { std::wstring text; double x = 0, y = 0, w = 0; };
+ReactTip g_react_tip;
+// Defined after ctext (below): text with emoji and fighter codes, drawn the way chat draws it.
+std::wstring wide_of8(const std::string& utf8);
+void emoji_text_draw(HDC dc, const std::string& utf8, double x, double y, double size);
+std::vector<ChatMention> chat_mentions(const std::wstring& body, double x, double y, double w);
 void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
   line_box(dc, kChatL, rt, kChatW, rb - rt, 10, P.line_strong);
   mt(dc, L"Chat", kChatL + 16, rt + 21, 23, RGB(255, 255, 255));   // follows the divider (M8 / M10)
@@ -430,6 +445,7 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
   // Owner 12-11: scroll back through all of it; names and @mentions open the player's menu; a line that names you shows.
   g_pub_area = R(kChatL, top, kChatW, msg_bottom - top);
   g_chat_hit_codes.clear(); g_chat_hit_names.clear();
+  g_react_line_ids.clear(); g_react_chip_hits.clear(); g_react_tip = {};
   const std::wstring my_name = d.me.name, my_code = d.me.code;
   auto names_me = [&](const std::wstring& body) {
     for (const std::wstring& n : {my_name, my_code}) {
@@ -489,7 +505,9 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
     const auto* sender = public_chat_player(*it, d);
     const int main = it->main >= 0 ? it->main : sender ? sender->main : -1;
     const double body_h = chat_body_h(it->body, content_w);
-    const double head_h = grouped ? 0 : 21, h = head_h + body_h + (grouped ? 2 : 9);
+    const auto reacts = launcher::yglobby::reactions(it->id);
+    const double chips_h = reacts.empty() ? 0 : 28;   // a row of reaction chips under the message
+    const double head_h = grouped ? 0 : 21, h = head_h + body_h + (grouped ? 2 : 9) + chips_h;
     y -= h;
     if (y + h <= top) { reached_oldest = false; break; }   // above the panel: older lines are still there
     if (y < msg_bottom) {
@@ -512,25 +530,58 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
         tx(dc, it->name, content_x, y + 6, g_chat_name, nc, nw + 2);
         if (line_ms > 0) tx(dc, clock_of(line_ms), content_x + nw + 8, y + 9, g_f11, P.dim, 70);
       }
+      // Hovering the message shows its react button (Discord's): registered under the names and tags, which win.
+      const int line_i = (int)g_react_line_ids.size(); g_react_line_ids.push_back(it->id);
+      if (!it->id.empty()) {   // inside the chat's visible part only (a line half scrolled off never covers the header)
+        const double t0 = std::max(y + 2, top), t1 = std::min(y + h - 1, msg_bottom);
+        if (t1 > t0) hit(R(x - 6, t0, right - x + 12, t1 - t0), A_REACT_LINE, line_i);
+      }
       chat_body_draw(dc, it->body, content_x, by, content_w);
+      if (!reacts.empty()) {   // the chips: emoji and count, yours outlined; click toggles yours, hover names who reacted
+        double cx = content_x; const double cy = by + body_h + 3;
+        for (const auto& rx : reacts) {
+          const std::wstring count = std::to_wstring(rx.users.size());
+          const std::wstring em = wide_of8(rx.emoji);
+          const double cw = 26 + text_w(dc, g_f12, count) * 96.0 / dpi() + 12;
+          if (cx + cw > right) break;
+          const int chip = (int)g_react_chip_hits.size(); g_react_chip_hits.push_back({it->id, rx.emoji});
+          const bool hot = is_hot(A_REACT_CHIP, chip);
+          box(dc, cx, cy, cw, 22, 11, rx.mine ? &P.raised : &P.page, rx.mine ? &P.accent : (hot ? &P.line_strong : &P.soft_page));
+          emoji_text_draw(dc, rx.emoji, cx + 7, cy + 2, 13);
+          tx(dc, count, cx + 26, cy + 3, g_f12, rx.mine ? P.accent : P.text2, cw - 26);
+          hit(R(cx, cy, cw, 22), A_REACT_CHIP, chip);
+          if (hot) {   // who reacted, as Discord's tooltip
+            std::wstring who; size_t n = 0;
+            for (const auto& u : rx.users) { if (n == 8) break; who += (n ? L", " : L"") + wide_of8(u); ++n; }
+            if (rx.users.size() > n) who += L" and " + std::to_wstring(rx.users.size() - n) + L" more";
+            const std::wstring tip = em + L"  reacted by " + who;
+            const double tw = std::min(right - x, text_w(dc, g_f12, tip) * 96.0 / dpi() + 18);
+            const double tx0 = std::min(cx, right - tw);
+            g_react_tip = {tip, tx0, cy - 30, tw};
+          }
+          cx += cw + 6;
+        }
+      }
+      if (!it->id.empty() && (is_hot(A_REACT_LINE, line_i) || is_hot(A_REACT_ADD, line_i) || (g_pick_open && g_pick_react_id == it->id))) {
+        const double bx = right - 30, byy = y + 4;
+        box(dc, bx, byy, 28, 22, 11, &P.raised, &P.line_strong);
+        emoji_text_draw(dc, "\xF0\x9F\x99\x82", bx + 4, byy + 2, 13);
+        tx(dc, L"+", bx + 19, byy + 1, g_f12, P.text2, 10);
+        hit(R(bx, byy, 28, 22), A_REACT_ADD, line_i);
+        if (g_pick_react_id == it->id) { g_pick_x = bx; g_pick_y = byy + 26; }
+      }
       if (saved) RestoreDC(dc, saved);
       if (!it->mine && !grouped)
         clickable(!it->sender.empty() ? it->sender : sender ? sender->code : std::wstring(), it->name,
                   R(x, y + 5, content_x - x + std::min(content_w, text_w(dc, g_chat_name, it->name) * 96.0 / dpi()) + 4, 26));
-      if (body_h <= 22) {   // @name in a one-line message: that name opens its player's menu too
-        for (size_t at = it->body.find(L'@'); at != std::wstring::npos; at = it->body.find(L'@', at + 1)) {
-          size_t end = at + 1;
-          while (end < it->body.size() && (iswalnum(it->body[end]) || it->body[end] == L'_' || it->body[end] == L'#')) ++end;
-          if (end == at + 1) continue;
-          const std::wstring word = it->body.substr(at + 1, end - at - 1);
-          const launcher::yglobby::Player* who = nullptr;
-          for (const auto& pl : d.players)
-            if (_wcsicmp(pl.name.c_str(), word.c_str()) == 0 || _wcsicmp(pl.code.c_str(), word.c_str()) == 0) { who = &pl; break; }
-          if (!who || who->you) continue;
-          const double from = content_x + text_w(dc, g_f13, it->body.substr(0, at)) * 96.0 / dpi();
-          const double wide = text_w(dc, g_f13, it->body.substr(at, end - at)) * 96.0 / dpi();
-          clickable(who->code, who->name, R(from, by, wide, 20));
-        }
+      // Every @name, on any line of the message (owner 12-13: click a tag, get that player's menu, as their name does).
+      for (const auto& m : chat_mentions(it->body, content_x, by, content_w)) {
+        const launcher::yglobby::Player* who = nullptr;
+        for (const auto* list : {&d.players, &d.offline_friends})
+          for (const auto& pl : *list)
+            if (!who && (_wcsicmp(pl.name.c_str(), m.name.c_str()) == 0 || _wcsicmp(pl.code.c_str(), m.name.c_str()) == 0)) who = &pl;
+        if (who && who->you) continue;
+        clickable(who ? who->code : m.name, who ? who->name : m.name, R(m.x, m.y, m.w, m.h));   // not listed: by the name typed
       }
     }
     if (new_day && line_ms > 0) {   // the day's label above its first message
@@ -621,7 +672,12 @@ std::string invite_code_in(const std::string& text) {
 void invite_to_party(const std::string& user, const std::wstring& name) {
   if (user.empty()) return;
   std::string code = launcher::yglobby::game_lobby().active ? launcher::yglobby::game_lobby().code : launcher::room::current().code;
-  if (code.empty()) { launcher::room::open(std::string(), 0, false); code = launcher::room::current().code; }   // no game
+  // No room yet: a party is invite-only (owner 12-13: others can't join a private one); whoever is invited may join.
+  if (code.empty()) { launcher::room::open(std::string(), 0, false, launcher::room::kInviteOnly); code = launcher::room::current().code; }   // no game
+  launcher::room::allow(user);   // by their code and by the name the room shows them under (bare, no #tag)
+  { std::wstring bare = name; if (const size_t h = bare.find(L'#'); h != std::wstring::npos && h > 0) bare.resize(h);
+    std::string n8; for (wchar_t c : bare) n8 += c < 128 ? (char)c : '?';
+    launcher::room::allow(n8); }
   if (code.empty()) { toast(L"Couldn't open your party. Sign in to YouGame and try again."); return; }
   bool listed = false;
   for (auto& i : g_invites) if (i.user == user) { i.at = GetTickCount64(); listed = true; }
@@ -731,7 +787,7 @@ bool party_join(const std::string& code) {
     launcher::yglobby::set_party_pass(code, pass);
   }
   g_party_error_shown = {};
-  launcher::room::open(code, 0, false);
+  launcher::room::open(code, 0, false, launcher::room::kPublic, launcher::yglobby::party_pass(code));   // its password, if asked
   return true;
 }
 void beta_invite_action(int a) {
@@ -891,10 +947,13 @@ void beta_create_go() {
   // (Public, no password) with nobody's game open. Friends join it here; Start opens everyone's game into one Friends
   // room with these rules (WM_APP_ROOM_LAUNCH). A password keeps the room off the list: it is joined by invite.
   // The game's room needs no password then: only the room's members are given its code.
-  launcher::yglobby::set_room_settings_want(g_create.privacy, g_create.size, std::string());
-  launcher::room::open(std::string(), 0, g_create.privacy == 0 && p8.empty());
-  toast(p8.empty() && g_create.privacy == 0 ? L"Room created and listed. Press Start when everyone is in."
-                                            : L"Room created. Invite friends, then press Start.");
+  // Owner 12-13: Public is listed (with a lock when it has a password); Friends only lets in the host's friends, Private
+  // only invited players; the password is asked of anyone joining. The game room at Start gets the same rules.
+  launcher::yglobby::set_room_settings_want(g_create.privacy, g_create.size, p8);
+  launcher::room::open(std::string(), 0, g_create.privacy == 0, g_create.privacy, p8);
+  toast(g_create.privacy == 0 ? L"Room created and listed. Press Start when everyone is in."
+                               : g_create.privacy == 1 ? L"Friends-only room created. Invite friends, then press Start."
+                                                       : L"Private room created. Invite players, then press Start.");
 }
 void beta_create_dialog(HDC dc, int W, int H) {
   if (!g_create.open) { if (g_cr_pass && IsWindowVisible(g_cr_pass)) ShowWindow(g_cr_pass, SW_HIDE); return; }
@@ -1170,6 +1229,11 @@ void draw_laid(HDC dc, const Laid& l, float x0, float y0, float px, COLORREF c) 
   }
 }
 }  // namespace ctext
+std::wstring wide_of8(const std::string& utf8) { return ctext::wide8(utf8); }
+void emoji_text_draw(HDC dc, const std::string& utf8, double x, double y, double size) {
+  const float px = (float)X(size);
+  ctext::draw_laid(dc, ctext::lay(utf8, px, 1000.0f), (float)X(x), (float)X(y), px, P.text);
+}
 
 // ---------------------------------------------------------------- the emoji and fighter picker
 // One round button at the right end of every Message box; a panel above it: emoji on top, the 26 fighters' stock
@@ -1178,8 +1242,6 @@ const wchar_t* const kPickEmoji[] = {L"\U0001F602", L"\U0001F923", L"\U0001F62D"
                                      L"\U0001F44D", L"\U0001F44E", L"\U0001F44F", L"\U0001F64F", L"\U0001F480", L"\U0001F621",
                                      L"\U0001F62E", L"\U0001F914", L"\U0001F60F", L"\U0001F634", L"❤️", L"\U0001F4AF",
                                      L"\U0001F389", L"\U0001F440", L"\U0001F633", L"\U0001F91D", L"\U0001F624", L"\U0001F9C2"};
-bool g_pick_open = false;
-double g_pick_x = 0, g_pick_y = 0;   // the button the panel opens over (mockup units)
 bool g_pick_pub = false;   // the picker was opened from the public chat's box (owner 12-08), else a direct message's
 std::string public_body8(const std::wstring& w) {
   std::string s;
@@ -1207,6 +1269,23 @@ void chat_body_draw(HDC dc, const std::wstring& body, double x, double y, double
   const float px = (float)X(13);
   const ctext::Laid laid = ctext::lay(public_body8(body), px, (float)X(w));
   ctext::draw_laid(dc, laid, (float)X(x), (float)X(y), px, P.text);
+}
+std::vector<ChatMention> chat_mentions(const std::wstring& body, double x, double y, double w) {
+  std::vector<ChatMention> out;
+  if (body.find(L'@') == std::wstring::npos) return out;
+  const float px = (float)X(13);
+  const ctext::Laid laid = ctext::lay(public_body8(body), px, (float)X(w));
+  const double k = 96.0 / dpi();
+  for (const auto& [p, xy] : laid.at) {
+    if (p.fighter >= 0 || p.emote >= 0 || p.text.size() < 2 || p.text[0] != L'@' || iswspace(p.text[1])) continue;
+    std::wstring name = p.text.substr(1);
+    while (!name.empty() && !(iswalnum(name.back()) || name.back() == L'_' || name.back() == L'#')) name.pop_back();
+    if (name.empty()) continue;
+    float ww = 0, hh = 0;
+    if (!ctext::measure(L"@" + name, px, 10000.0f, &ww, &hh)) ww = px * 0.55f * (float)(name.size() + 1);
+    out.push_back({name, x + xy.first * k - 2, y + xy.second * k, ww * k + 4, px * 1.3 * k});
+  }
+  return out;
 }
 void picker_button(HDC dc, double x, double y, bool pub) {
   const bool hot = is_hot(A_DM_PICK, pub ? 1 : 0) || (g_pick_open && g_pick_pub == pub);
@@ -1248,6 +1327,15 @@ void picker_panel(HDC dc) {
     hit(R(cx, cy, cell - 2, cell - 2), A_DM_PICK_ITEM, 100 + i);
   }
 }
+void g_react_pick_reset() { g_pick_react_id.clear(); }   // the box's own picker types, never reacts
+void beta_react_action(int a, int arg) {
+  if (a == A_REACT_ADD && arg >= 0 && arg < (int)g_react_line_ids.size()) {   // the picker, reacting to this message
+    g_pick_react_id = g_react_line_ids[arg];
+    g_pick_open = true; g_pick_pub = true;
+  } else if (a == A_REACT_CHIP && arg >= 0 && arg < (int)g_react_chip_hits.size()) {
+    launcher::yglobby::toggle_reaction(g_react_chip_hits[arg].first, g_react_chip_hits[arg].second);
+  }
+}
 void picker_insert(int item) {
   std::wstring add;
   if (item == 200) add = L":walter:";
@@ -1256,6 +1344,11 @@ void picker_insert(int item) {
   else if (item >= 100 && item - 100 < (int)chat::wire::icon_codes().size()) {
     const std::string code = std::string(":") + chat::wire::icon_codes()[item - 100].code + ":";
     add = std::wstring(code.begin(), code.end());
+  }
+  if (!g_pick_react_id.empty()) {   // opened from a message's react button: the pick is a reaction
+    if (!add.empty()) launcher::yglobby::toggle_reaction(g_pick_react_id, public_body8(add));
+    g_pick_react_id.clear(); g_pick_open = false;
+    return;
   }
   HWND box = g_pick_pub ? g_pub_edit : g_dm_edit;
   if (add.empty() || !box) return;
@@ -1748,7 +1841,7 @@ void beta_dm_action(int a, int arg) {
         if (g_dm_edit && IsWindowVisible(g_dm_edit)) SetFocus(g_dm_edit);
       }
       return;
-    case A_DM_PICK: g_pick_open = !(g_pick_open && g_pick_pub == (arg == 1)); g_pick_pub = arg == 1; return;
+    case A_DM_PICK: g_react_pick_reset(); g_pick_open = !(g_pick_open && g_pick_pub == (arg == 1)); g_pick_pub = arg == 1; return;
     case A_DM_PICK_KEEP: return;
     case A_DM_PICK_ITEM: picker_insert(arg); return;
     case A_SPLIT: g_split_drag = true; SetCapture(g_window); return;

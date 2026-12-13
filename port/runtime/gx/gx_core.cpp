@@ -1316,10 +1316,10 @@ void set_hud_scales(int stocks_percent, int damage_percent, bool pal_stocks) {
 void set_low_poly_fighters(bool on) { g_low_poly_fighters.store(on, std::memory_order_relaxed); }
 // Lightweight level 1 and up includes the low poly fighters.
 bool low_poly_fighters_active() {
-  // An exact look shows its disc's fighters as that disc does: Crystal's costumes are the full models
-  // with their face and outfit textures, so the low poly swap stays off for it.
+  // An exact look shows its disc's fighters as that disc does: Diet Classic keeps the full models, Diet 64 and
+  // Crystal bring their own, so the game's low poly swap stays off for all three (measured 12-12 against each disc).
   const LookLive& look = look_live();
-  if (look.exact.load(std::memory_order_relaxed) && !look.exact_low_poly.load(std::memory_order_relaxed))
+  if (look.exact.load(std::memory_order_relaxed))
     return g_low_poly_fighters.load(std::memory_order_relaxed);
   // A look that keeps the full models (Silhouettes): the Lightweight level's low poly swap stays off.
   if (look.full_models.load(std::memory_order_relaxed))

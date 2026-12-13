@@ -2924,7 +2924,6 @@ static int melee_main(int argc, char** argv) {
     if (!mod_look.empty()) active = mod_look;
     host::cosmetics::set_active_look_pack(active);
     gx::look_live().exact.store(exact, std::memory_order_relaxed);
-    gx::look_live().exact_low_poly.store(!exact || active != "Crystal", std::memory_order_relaxed);   // Crystal's fighters are the full models
     if (exact) host::log("looks: %s from the player's pack", active.c_str());
   }
   if (host::gameplay::vanilla_only()) {

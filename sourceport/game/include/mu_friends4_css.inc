@@ -515,17 +515,21 @@ static u32 mu_friends4_css_start(u32 trigger, int ready)
     if (mu_f4.mode_pending || mu_f4.mode_seen != ((mu_f4.view.mode & (MU_LOBBY_M_SQUAD | MU_LOBBY_M_MELEEVS)) | (mu_f4.view.rules.teams ? 1 : 0))) {
         lbAudioAx_80024030(3);
         mu_f4_note(MU_LOBBY_HINT_CHANGED);
+        OSReport("friends lobby: START refused: the room's mode changed (pending %d, seen %u, room %u)\n", mu_f4.mode_pending,
+                 (unsigned) mu_f4.mode_seen, (unsigned) ((mu_f4.view.mode & (MU_LOBBY_M_SQUAD | MU_LOBBY_M_MELEEVS)) | (mu_f4.view.rules.teams ? 1 : 0)));
         return 0;
     }
     /* Squad refusals must be readable before vanilla has two locked coins. */
-    if (!ready && !(mu_f4.view.mode & MU_LOBBY_M_SQUAD)) return 0;
+    if (!ready && !(mu_f4.view.mode & MU_LOBBY_M_SQUAD)) { OSReport("friends lobby: START: not every fighter is locked in yet\n"); return 0; }
     if (!mu_f4.view_ok || !(mu_f4.view.flags & MU_LOBBY_F_HOST)) {
+        OSReport("friends lobby: START refused: %s\n", mu_f4.view_ok ? "not the host in the room's view" : "no room view yet");
         lbAudioAx_80024030(3);
         mu_f4_note(mu_f4.view_ok && (mu_f4.view.flags & MU_LOBBY_F_KNOWN) ? MU_LOBBY_HINT_WAIT_HOST
                                                                            : MU_LOBBY_HINT_OPENING);
         return 0;
     }
     if (mu_f4.view.block_hint != MU_LOBBY_HINT_PRESS_START) {
+        OSReport("friends lobby: START refused by the room's state (hint %u)\n", (unsigned) mu_f4.view.block_hint);
         lbAudioAx_80024030(3);
         mu_f4_note(mu_f4.view.block_hint);
         return 0;
@@ -1032,13 +1036,15 @@ static void mu_f4_draw(CSSData* css, int i, const MuLobbySeat* s)
     if (s->kind != MU_LOBBY_KIND_OPEN && (s->flags & MU_LOBBY_S_PICKED) && mu_f4_icon_of(s->pick_ch) < CSS_NONE) {
         /* The coin goes down on the fighter, as the player's own drop does (Melee's B-return helper). */
         if (hand->x5 == 1 && hand->x6 == i) hand->x5 = 2;
+        const int same_fighter = p->ckind == (s8) s->pick_ch;   /* a color change: the fighter stays */
         p->ckind = (s8) s->pick_ch;
         p->team = door->team = s->pick_team;
         {
             /* Redrawing the room's picks when the screen is built isn't anyone picking: no pick sounds or name
              * calls. 3 is the value FDEC already keeps quiet on, and sound is all it decides there. */
             const u8 scene = mnCharSel_804D6CF6;
-            if (mu_friends_css_frames < 2 || mu_lobby_curtain()) mnCharSel_804D6CF6 = 3;
+            /* A color change isn't a new pick either (1.0.78 report: "repeats the character's name when changing color"). */
+            if (mu_friends_css_frames < 2 || mu_lobby_curtain() || same_fighter) mnCharSel_804D6CF6 = 3;
             mnCharSel_8025FDEC((u8) i);
             mnCharSel_804D6CF6 = scene;
         }

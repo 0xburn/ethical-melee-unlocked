@@ -10,6 +10,7 @@
 #include "../runtime/hle/room_attributes.h"
 #include "../runtime/hle/room_theme.h"
 #include "launcher_pad.h"
+#include <unordered_map>
 #include <commctrl.h>
 #include <objidl.h>
 #include <gdiplus.h>
@@ -129,6 +130,10 @@ std::function<void()> g_sb_downloads_toggle;
 std::function<void()> g_beta_toggle;   // set_beta_switch: the sidebar's beta button (launcher.cpp toggle_lobby_beta)
 bool g_chat_times = true;                              // the beta chat's Times switch
 int g_pmenu = -1; double g_pmenu_x = 0, g_pmenu_y = 0;
+// Paint timing (Seimy 12-13: "the launcher runs at 1 FPS"): parts of a repaint in ms, and a slow one written down.
+double g_paint_ms[6] = {};   // 0 data, 1 sidebar, 2 page, 3 chat, 4 rail, 5 whole
+double ms_since(LARGE_INTEGER t0) { LARGE_INTEGER t1, f; QueryPerformanceCounter(&t1); QueryPerformanceFrequency(&f); return (t1.QuadPart - t0.QuadPart) * 1000.0 / f.QuadPart; }
+LARGE_INTEGER now_qpc() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t; }
 // The Play page's right edge in page units: 964 in the 1264 px window, and up to the right rail (its 28 px gap) in a
 // wider one, so the page fills a maximized window and the chat grows with it (owner 12-12).
 double page_right();
@@ -515,8 +520,10 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
 }
 
 bool g_pub_drawn = false;   // the public chat line was placed this paint
+RECT g_card_rect{}, g_card_prev{};   // the player card shown on a name in the chat (owner 12-13)
 void place_edit(HWND e, RECT r) {
   if (!e) return;
+  if (RECT hit{}; (e == g_pub_edit || e == g_dm_edit) && IntersectRect(&hit, &g_card_prev, &r)) { if (IsWindowVisible(e)) ShowWindow(e, SW_HIDE); return; }
   RECT cur{}; GetWindowRect(e, &cur); MapWindowPoints(nullptr, g_window, (POINT*)&cur, 2);
   // Moved without an erase (owner 12-08: the rail's buttons flashed a black box): the box paints itself once where it lands.
   if (!EqualRect(&cur, &r)) { SetWindowPos(e, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS); InvalidateRect(e, nullptr, FALSE); }
@@ -1069,6 +1076,17 @@ void grain(HDC dc, RECT r) {
 void toast(const std::wstring& s);
 #include "launcher_skin_beta.inl"
 
+void paint_note() {
+  const bool test = std::getenv("MELEE_LAUNCHER_TEST") != nullptr;
+  static ULONGLONG last = 0;
+  if (!test && (g_paint_ms[5] < 50 || GetTickCount64() - last < 10000)) return;
+  last = GetTickCount64();
+  if (FILE* f = std::fopen(test ? "launcher-script.log" : "launcher-paint.log", "ab")) {
+    std::fprintf(f, "  paint %.1f ms (data %.1f, sidebar %.1f, page %.1f, chat %.1f, rail %.1f)\n", g_paint_ms[5], g_paint_ms[0],
+                 g_paint_ms[1], g_paint_ms[2], g_paint_ms[3], g_paint_ms[4]);
+    std::fclose(f);
+  }
+}
 void paint(HDC target) {
   g_tag_rect = RECT{};
   struct TagTimer { ~TagTimer() {   // an animated tag on screen: its list repaints (only in front, never behind a game)
@@ -1080,22 +1098,25 @@ void paint(HDC target) {
     g_fit_dpi = std::max(48, (int)std::floor(real * f)); }
   HDC dc = CreateCompatibleDC(target); HBITMAP bm = CreateCompatibleBitmap(target, W, H); HGDIOBJ old = SelectObject(dc, bm);
   fonts(); palette(); g_hits.clear(); g_party_codes.clear(); g_watch_codes.clear(); g_elo = launcher::yglobby::elo();
+  LARGE_INTEGER t_data = now_qpc();
   const auto d = launcher::yglobby::current();
+  g_paint_ms[0] = ms_since(t_data);
   if (g_compact) {
     sidebar(dc, d, H, W * 96.0 / dpi());
     press_effect(dc);
     BitBlt(target, 0, 0, W, H, dc, 0, 0, SRCCOPY); SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc); return;
   }
+  g_card_prev = g_card_rect; g_card_rect = RECT{};   // last paint's player card: place_edit keeps a box under it hidden
   const RECT page = RECT{X(216), 0, W - X(272), H};
   TRIVERTEX v[2] = {{page.left, 0, (COLOR16)(GetRValue(P.page_top) << 8), (COLOR16)(GetGValue(P.page_top) << 8), (COLOR16)(GetBValue(P.page_top) << 8), 0},
                     {page.right, std::min(H, X(320)), (COLOR16)(GetRValue(P.page) << 8), (COLOR16)(GetGValue(P.page) << 8), (COLOR16)(GetBValue(P.page) << 8), 0}};
   GRADIENT_RECT g{0, 1}; GradientFill(dc, v, 2, &g, 1, GRADIENT_FILL_RECT_V);
   { RECT rest{page.left, std::min(H, X(320)), page.right, H}; HBRUSH b = CreateSolidBrush(P.page); FillRect(dc, &rest, b); DeleteObject(b); }
   grain(dc, page);
-  sidebar(dc, d, H);
+  { LARGE_INTEGER t = now_qpc(); sidebar(dc, d, H); g_paint_ms[1] = ms_since(t); }
   const double bottom = H * 96.0 / dpi();
   g_pub_drawn = false;
-  if (g_page == 0) { ShowWindow(g_live_search,SW_HIDE); play_page(dc,d,bottom); }
+  if (g_page == 0) { ShowWindow(g_live_search,SW_HIDE); LARGE_INTEGER t = now_qpc(); play_page(dc,d,bottom); g_paint_ms[2] = ms_since(t); }
   else {
     box(dc,732,28,232,33,7,&P.shell,&P.line_strong);
     place_edit(g_live_search,R(744,35,210,18));
@@ -1118,7 +1139,7 @@ void paint(HDC target) {
   }
   if (!g_pub_drawn && g_pub_edit && IsWindowVisible(g_pub_edit)) ShowWindow(g_pub_edit, SW_HIDE);
   status_line_bar(dc, bottom);
-  rail(dc, d, W, H);
+  { LARGE_INTEGER t = now_qpc(); rail(dc, d, W, H); g_paint_ms[4] = ms_since(t); }
   if (g_beta) beta_dms(dc, d, W, H);          // the chat windows (owner 12-04), over the page, under the menu
   if (g_beta && g_pmenu<0 && !beta_create_showing() && g_hot_act==A_PLAYER_MENU && g_hot_arg>=kChatHitBase) {
     const size_t n=g_hot_arg-kChatHitBase;
@@ -1132,6 +1153,14 @@ void paint(HDC target) {
       }
       double x=std::clamp(pt.x*96./dpi()-25,10.,W*96./dpi()-220), y=pt.y*96./dpi()+20;
       if(y+92>bottom) y-=130;
+      // The chat boxes are windows of their own and showed through the card (owner 12-13): the card goes above the
+      // name when it would cover one, and a box it still covers stays hidden while the card is up.
+      auto over_box=[&](double cy){ RECT c=R(x,cy,206,86), hit{};
+        for(HWND e:{g_pub_edit,g_dm_edit}) if(e && IsWindowVisible(e)) { RECT er{}; GetWindowRect(e,&er); MapWindowPoints(nullptr,g_window,(POINT*)&er,2); if(IntersectRect(&hit,&c,&er)) return true; }
+        return false; };
+      if(over_box(y) && pt.y*96./dpi()-86-22>=4) y=pt.y*96./dpi()-86-22;
+      g_card_rect=R(x,y,206,86);
+      for(HWND e:{g_pub_edit,g_dm_edit}) if(e && IsWindowVisible(e)) { RECT er{}, hit{}; GetWindowRect(e,&er); MapWindowPoints(nullptr,g_window,(POINT*)&er,2); if(IntersectRect(&hit,&g_card_rect,&er)) ShowWindow(e,SW_HIDE); }
       box(dc,x+2,y+4,206,86,9,&P.shell,nullptr);
       box(dc,x,y,206,86,9,&P.shell,&P.line_strong);
       avatar(dc,it==d.players.end()?-1:it->main,x+12,y+13,32,it==d.players.end()?std::string():it->avatar,g_chat_hit_names[n]);
@@ -1152,6 +1181,7 @@ void paint(HDC target) {
     const double tw = text_w(dc, g_f13, g_toast) * 96.0 / dpi() + 28, tl = 216 + (W * 96.0 / dpi() - 488 - tw) / 2, tt = 12;   // owner 12-05: at the top, never over the chats docked on the bottom edge
     box(dc, tl, tt, tw, 34, 8, &P.raised, &P.line_strong); tx(dc, g_toast, tl, tt + 8.5, g_f13, P.text, tw, DT_CENTER);
   }
+  if (IsRectEmpty(&g_card_rect) && !IsRectEmpty(&g_card_prev)) InvalidateRect(g_window, nullptr, FALSE);   // the card went: one more paint brings the box back
   press_effect(dc);
   BitBlt(target, 0, 0, W, H, dc, 0, 0, SRCCOPY);
   SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc);
@@ -1340,7 +1370,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     }
     case WM_DROPFILES: return SendMessageW(GetParent(w), WM_DROPFILES, wp, lp);   // the launcher's own handler
     case WM_ERASEBKGND: return 1;
-    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(w, &ps); paint(dc); EndPaint(w, &ps); return 0; }
+    case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(w, &ps); LARGE_INTEGER t = now_qpc(); paint(dc); g_paint_ms[5] = ms_since(t); EndPaint(w, &ps); paint_note(); return 0; }
     case WM_PRINT: case WM_PRINTCLIENT: paint((HDC)wp);
       for (HWND e : {g_code, g_search, g_live_search, g_dm_edit}) if (m == WM_PRINT && e && IsWindowVisible(e)) {
         RECT r{}; GetWindowRect(e, &r); MapWindowPoints(nullptr, w, (POINT*)&r, 2); const int s = SaveDC((HDC)wp);

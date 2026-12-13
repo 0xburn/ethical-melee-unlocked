@@ -348,6 +348,7 @@ int mu_slippi_splash_hide_stage(HSD_JObj* jobj)
 static int hud_canvas = -1;
 static HSD_Text* hud_text;
 static HSD_Text* hud_plate_texts[6];
+static HSD_Text* hud_wii_texts[6];   /* the Wii label after a Wii player's name */
 static HSD_Text* hud_delay_text;
 
 HSD_Text* mu_slippi_hud_text(void)
@@ -380,6 +381,9 @@ static void hud_cobj_cb(HSD_GObj* gobj, intptr_t pass)
         if (hud_plate_texts[i] != NULL) {
             hud_plate_texts[i]->hidden = hide;
         }
+        if (hud_wii_texts[i] != NULL) {
+            hud_wii_texts[i]->hidden = hide;
+        }
     }
     if (hud_delay_text != NULL) {
         hud_delay_text->hidden = hide;
@@ -401,7 +405,20 @@ static int tag_cmd_size(unsigned op)
     default: return 1;
     }
 }
+static int tag_width_raw(HSD_Text* t);
 static int tag_width(HSD_Text* t)
+{
+    int width = tag_width_raw(t);
+    if (width < 60) {
+        width = 60;
+    }
+    if (width > 144) {
+        width = 144;
+    }
+    return width;
+}
+/* The first sub-text's letters' width, unclamped (the Wii label goes after the name's real end). */
+static int tag_width_raw(HSD_Text* t)
 {
     s32 size = 0;
     int width = 0, guard = 0;
@@ -427,12 +444,6 @@ static int tag_width(HSD_Text* t)
         } else {
             cur += tag_cmd_size(op);
         }
-    }
-    if (width < 60) {
-        width = 60;
-    }
-    if (width > 144) {
-        width = 144;
     }
     return width;
 }
@@ -494,6 +505,7 @@ void mu_slippi_ingame_hud_init(void)
 
     for (i = 0; i < 6; i++) {
         hud_plate_texts[i] = NULL;
+        hud_wii_texts[i] = NULL;
     }
     for (i = 0; i < 6; i++) {
         float hud_x;
@@ -521,6 +533,42 @@ void mu_slippi_ingame_hud_init(void)
         /* P5 and P6 (Triples, chiakii 12-04: "P5 and P6 names are not visible"): the room's seat names */
         HSD_SisLib_803A6B98(t, 0.0f, 0.0f, "%s", i < 4 ? ms->names[i] : seat_name_plain(i));
         HSD_SisLib_803A7548(t, 0, 0.54f, 0.54f);
+        /* Melee for the Wii (owner 12-13: "a Wii badge next to their names, not over their heads"): "Wii" in the
+         * Wii menu's blue right after the name, a text of its own (the name's text fits everything in it to its box,
+         * so a second line in it was squeezed onto the name's last letters). The name and its plate are centred on
+         * pos_x. */
+        {
+            extern int mu_player_badge(int slot);   /* shim/mu_entry.c: 3 a player on Melee for the Wii */
+            hud_wii_texts[i] = NULL;
+            if (i < 4 && mu_player_badge(i) == 3) {
+                GXColor wii_blue = { 0x34, 0xBE, 0xED, 255 };
+                /* Measured on captures (12-13): a name's half width is about 0.44 units a letter-width unit, the plate's
+                 * half about 0.61 a clamped unit; the label starts 6 units after whichever ends further right. */
+                const float name_half = (float) tag_width_raw(t) * 0.44f, plate_half = (float) tag_width(t) * 0.61f;
+                HSD_Text* w;
+                w = HSD_SisLib_803A6754(2, hud_canvas);
+                hud_wii_texts[i] = w;
+                w->default_alignment = 0;
+                w->x4C = 1;
+                w->default_kerning = 1;
+                w->font_size.x = 0.06f;
+                w->font_size.y = 0.06f;
+                w->pos_x = t->pos_x + ((name_half > plate_half ? name_half : plate_half) + 6.0f) * 0.06f;
+                w->pos_y = t->pos_y;
+                w->pos_z = 0.0f;
+                /* a black shadow under the blue letters, so they read on bright stages (a text box's own background
+                 * is not drawn on this canvas) */
+                {
+                    GXColor shadow = { 0, 0, 0, 255 };
+                    HSD_SisLib_803A6B98(w, 2.5f, 2.5f, "Wii");
+                    HSD_SisLib_803A7548(w, 0, 0.54f, 0.54f);
+                    HSD_SisLib_803A74F0(w, 0, &shadow);
+                }
+                HSD_SisLib_803A6B98(w, 0.0f, 0.0f, "Wii");
+                HSD_SisLib_803A7548(w, 1, 0.54f, 0.54f);
+                HSD_SisLib_803A74F0(w, 1, &wii_blue);
+            }
+        }
 
         if (tag_joint == NULL) {
             continue;

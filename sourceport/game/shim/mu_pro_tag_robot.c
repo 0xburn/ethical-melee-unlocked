@@ -286,7 +286,7 @@ static void picture_quad(HSD_Text* text, float cx, float cy, float half, float w
 }
 
 /* One quad (480 units, y down), corners given clockwise from the top left. */
-static void wii_quad(HSD_Text* text, float ws, float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3)
+__attribute__((unused)) static void wii_quad(HSD_Text* text, float ws, float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3)
 {
     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
     GXPosition3f32(x0 * ws, -y0, text->pos_z); GXTexCoord2f32(0, 0);
@@ -297,7 +297,7 @@ static void wii_quad(HSD_Text* text, float ws, float x0, float y0, float x1, flo
 }
 /* A rounded pill (ends of radius h/2) as strips, centred on cx (unwidened units), filled with c0 at the top to c1 at
  * the bottom (the strips are vertical: the gradient is drawn as two halves). */
-static void wii_pill(HSD_Text* text, float ws, float cx, float cy, float w, float h, unsigned c0, unsigned c1)
+__attribute__((unused)) static void wii_pill(HSD_Text* text, float ws, float cx, float cy, float w, float h, unsigned c0, unsigned c1)
 {
     const int strips = 24;
     const float r = h * 0.5f, left = cx - w * 0.5f;
@@ -316,7 +316,7 @@ static void wii_pill(HSD_Text* text, float ws, float cx, float cy, float w, floa
 }
 /* Melee for the Wii (owner 12-11: "a Wii badge next to the player name like the DEV tag, in the style of the Wii"):
  * the Wii menu's look, a white channel plate with its light blue edge and grey "Wii" letters, right of the P letters. */
-static void wii_badge_draw(HSD_Text* text, float x, float y)
+__attribute__((unused)) static void wii_badge_draw(HSD_Text* text, float x, float y)
 {
     const float ws = mu_widescreen() ? 0.26952344f / 0.4f : 1.0f;
     const float h = 11.0f, w = 25.0f, edge = 1.1f;
@@ -551,7 +551,7 @@ void mu_pro_tag_robot_draw(void* object)
         {
             const int icon = mu_pro_tag_icon(slot, &dx, &width) && width > 0.0f;
             const int badge = mu_player_badge(slot), dev = badge == 1 || badge == 2;   /* 3: the Wii badge */
-            if (badge == 3) { wii_badge_draw(text, x, y); state_set = 0; }
+            /* 3, Melee for the Wii: by the name on the HUD (mu_slippi_splash.c), never over the head (owner 12-13) */
             /* The developer's DEV always shows (owner 11-30), with the icon's room or, without one, a tag's usual room. */
             const float room_dx = icon ? dx : 6.0f, room_w = icon ? width : 12.0f;
             const float tag_half = dev ? (2.0f * room_dx + room_w) * 0.5f : (icon ? dx + width : 24.0f);   /* "P2" is about 30 units wide with its shadow */

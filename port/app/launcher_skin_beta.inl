@@ -627,7 +627,7 @@ void beta_play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
   const double rt = 226, rb = bottom - (g_cb.status ? 50 : 18);
   split_layout();
   beta_rooms(dc, d, rt, rb);
-  beta_chat(dc, d, rt, rb);
+  { LARGE_INTEGER t = now_qpc(); beta_chat(dc, d, rt, rb); g_paint_ms[3] = ms_since(t); }
   // the divider: the gap between the panels; a grip shows on hover and while dragged
   hit(R(kRoomsL + kRoomsW, rt, 12, rb - rt), A_SPLIT, 0);
   if (g_split_drag || is_hot(A_SPLIT, 0)) fill_box(dc, kRoomsL + kRoomsW + 4, (rt + rb) / 2 - 22, 4, 44, 2, P.accent);
@@ -1193,7 +1193,21 @@ std::vector<Piece> pieces(const std::string& utf8) {
 }
 // Size of a line laid out at maxw (icons are 1.35 em squares inline; text wraps by words).
 struct Laid { float w = 0, h = 0; std::vector<std::pair<Piece, std::pair<float, float>>> at; };
+Laid lay_uncached(const std::string& utf8, float px, float maxw);
+// Seimy 12-13 ("the launcher runs at 1 FPS"): each chat line was laid out word by word with DirectWrite on every repaint,
+// two or three times a line (about 100 ms a repaint with a full chat). A line's layout depends only on its text, size and
+// width, so it is kept and reused; the cache starts over once it holds 2000 layouts.
 Laid lay(const std::string& utf8, float px, float maxw) {
+  static std::unordered_map<std::string, Laid> cache;
+  std::string key; key.reserve(utf8.size() + 24);
+  key.append(std::to_string((int)(px * 10))).push_back('|');
+  key.append(std::to_string((int)maxw)).push_back('|');
+  key.append(utf8);
+  if (const auto it = cache.find(key); it != cache.end()) return it->second;
+  if (cache.size() >= 2000) cache.clear();
+  return cache.emplace(std::move(key), lay_uncached(utf8, px, maxw)).first->second;
+}
+Laid lay_uncached(const std::string& utf8, float px, float maxw) {
   Laid out;
   const float icon = px * 1.35f, line_h = px * 1.45f;
   float x = 0, y = 0, row_h = line_h;

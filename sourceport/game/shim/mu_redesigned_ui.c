@@ -1876,7 +1876,12 @@ void mu_rui_publish_frame(void)
                 char raw_online[32];
                 mu_slippi_rui_player_name(slot, raw_online, sizeof(raw_online));
                 if (raw_online[0] != '\0') {
+                    extern int mu_player_badge(int slot);   /* 3: a player on Melee for the Wii (owner 12-13) */
                     rui_decode_sjis_name(hp->name, sizeof(hp->name), raw_online);
+                    if (mu_player_badge(slot) == 3) {   /* "Wii" after the name, as on the classic HUD */
+                        const unsigned long n = (unsigned long) __builtin_strlen(hp->name);
+                        if (n + 5 <= sizeof(hp->name)) __builtin_memcpy(hp->name + n, " Wii", 5);
+                    }
                 }
             }
             if (hp->name[0] == '\0') {

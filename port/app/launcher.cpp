@@ -3105,7 +3105,8 @@ void refresh_updater() {
   }
   // Always on the Play page (owner 11-27): Check for updates asks GitHub again, so a release published while the
   // launcher is open shows without restarting it; with one found it is the Update button.
-  ShowWindow(g_update_btn, g_tab == 0 ? SW_SHOW : SW_HIDE);
+  // Not while the settings hub covers the page (owner 12-12: it kept flashing through it in the Classic look).
+  ShowWindow(g_update_btn, g_tab == 0 && !(hub::page && IsWindowVisible(hub::page)) ? SW_SHOW : SW_HIDE);
   set_text(g_update_btn, st == State::Failed ? "Retry" : st == State::UpdateAvailable ? "Update and restart"
                          : st == State::Checking ? "Checking..." : st == State::Downloading || st == State::ReadyToInstall ? "Updating..."
                          : "Check for updates");
@@ -3810,6 +3811,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           break;
         case ID_REPLAY_BROWSE: browse_replay(); break;
         case ID_REPLAY_FOLDER: pick_replay_folder(); break;
+        case ID_REPLAY_HISTORY: PostMessageW(hwnd, WM_APP + 184, 8, 0); break;   // the hub on Match history
         case ID_REPLAY_WATCH: watch_replay(); break;
         case ID_REPLAY_REFRESH: refresh_replays(); break;
         case ID_REPLAY_LIST: if(HIWORD(wp)==LBN_SELCHANGE) replay_selection_changed(); break;

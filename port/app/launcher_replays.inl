@@ -5,13 +5,14 @@
 #include <memory>
 #include <tuple>
 enum { ID_REPLAY_LIST=800, ID_REPLAY_BROWSE, ID_REPLAY_WATCH, ID_REPLAY_REFRESH, ID_REPLAY_BACK, ID_REPLAY_PREV, ID_REPLAY_NEXT, ID_REPLAY_ASPLAYED,
-       ID_REPLAY_SEARCH, ID_REPLAY_SORT, ID_REPLAY_HIDESHORT, ID_REPLAY_QUEUE, ID_REPLAY_QUEUE_CLEAR, ID_REPLAY_SAVE, ID_REPLAY_LIVE, ID_REPLAY_FOLDER };
+       ID_REPLAY_SEARCH, ID_REPLAY_SORT, ID_REPLAY_HIDESHORT, ID_REPLAY_QUEUE, ID_REPLAY_QUEUE_CLEAR, ID_REPLAY_SAVE, ID_REPLAY_LIVE, ID_REPLAY_FOLDER,
+       ID_REPLAY_HISTORY };
 const UINT WM_APP_REPLAYS_LISTED = WM_APP + 20;   // lParam: heap ReplayScan*
 const UINT WM_APP_REPLAY_LOADED = WM_APP + 21;    // lParam: heap ReplayLoaded*
 const UINT WM_APP_REPLAYS_MORE = WM_APP + 22;     // lParam: heap ReplayScan* (the next replays, appended)
-HWND g_replays[16]{};            // list, browse, watch, refresh, back, prev, next, "as it was played",
+HWND g_replays[17]{};            // list, browse, watch, refresh, back, prev, next, "as it was played",
                                  // search, sort, "hide short games", watch queue, clear queue, "save replays",
-                                 // "watch live", "replay folder"
+                                 // "watch live", "replay folder", "match history"
 HWND g_replay_stats=nullptr;     // the scrolling stats page
 std::atomic<bool> g_replay_compressing{false};   // "Compress all replays now" is running
 void compress_replay_folder(bool uncompress=false);
@@ -680,7 +681,7 @@ void replay_layout() {
   // Typing must not reach a search box that is no longer shown.
   if(!list&&g_replays[8]&&GetFocus()==g_replays[8]) SetFocus(g_main);
   if(g_replays[0]) ShowWindow(g_replays[0],list&&!g_replay_visible.empty()?SW_SHOW:SW_HIDE);
-  for(int i:{1,3,8,9,10,13,14,15}) if(g_replays[i]) ShowWindow(g_replays[i],list?SW_SHOW:SW_HIDE);
+  for(int i:{1,3,8,9,10,13,14,15,16}) if(g_replays[i]) ShowWindow(g_replays[i],list?SW_SHOW:SW_HIDE);
   for(int i:{4,5,6}) if(g_replays[i]) ShowWindow(g_replays[i],stats?SW_SHOW:SW_HIDE);
   if(g_replays[7]) { ShowWindow(g_replays[7],on?SW_SHOW:SW_HIDE); replay_trace_changed(); }
   if(g_replay_stats) ShowWindow(g_replay_stats,stats?SW_SHOW:SW_HIDE);
@@ -1599,6 +1600,8 @@ void create_replay_controls() {
 #endif
   // Where replays are saved: a menu to choose a folder, open it, or go back to Replays next to the launcher.
   g_replays[15]=make(L"BUTTON",L"Replay folder...",BS_OWNERDRAW,808,26,150,30,ID_REPLAY_FOLDER);
+  // Owner 12-12: Match history lives with the replays (it was its own sidebar row): your YouGame ranked results.
+  g_replays[16]=make(L"BUTTON",L"Match history",BS_OWNERDRAW,650,26,150,30,ID_REPLAY_HISTORY);
   WNDCLASSEXW wc{sizeof wc}; wc.lpfnWndProc=stats_proc; wc.hInstance=GetModuleHandleW(nullptr);
   wc.hCursor=LoadCursorW(nullptr,IDC_ARROW); wc.lpszClassName=L"MeleeUnlockedReplayStats";
   RegisterClassExW(&wc);

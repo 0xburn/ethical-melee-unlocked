@@ -904,9 +904,11 @@ void parse_players(const json& players, Data& d) {
 // YouGame's friends list (social?part=friends: { friends: [{ username, name, online, here, playing }] }). The players
 // list has only people with the game open, so a friend with just the launcher (or YouGame) open was missing and the
 // Friends tab said 0 (runs yg1206_launch inv4/inv5). Friends on YouGame now are added (marked friends) so Invite
-// reaches them; a friend already listed is marked a friend. Offline friends stay out.
+// reaches them; a friend already listed is marked a friend. Offline friends go to offline_friends (the Friends tab's
+// Offline list, owner 12-12), never into the online players.
 void merge_friends(const json& j, Data& d) {
   if (!j.is_object() || !j.count("friends") || !j["friends"].is_array()) return;
+  d.offline_friends.clear();
   int added = 0, marked = 0;
   for (const auto& f : j["friends"]) {
     if (!f.is_object()) continue;
@@ -924,7 +926,13 @@ void merge_friends(const json& j, Data& d) {
       found = true; ++marked;
     }
     const bool on = f.value("online", false) || f.value("here", false);
-    if (found || (!on && !pending)) continue;
+    if (!found && !on && !pending) {
+      Player x; x.code = user; x.name = wide(str(f, "name")); if (x.name.empty()) x.name = user;
+      x.friend_ = true; x.link = friend_reply::Friends; x.main = -1; x.rating = rating;
+      d.offline_friends.push_back(x);
+      continue;
+    }
+    if (found) continue;
     Player x; x.code = user; x.name = wide(str(f, "name")); if (x.name.empty()) x.name = user;
     x.friend_ = !pending; x.link = pending ? relation : friend_reply::Friends; x.main = -1; x.rating = rating;
     d.players.push_back(x); ++added;
@@ -1748,7 +1756,7 @@ void online_list(HDC dc, const Data& d, RECT p) {
       hit(e, A_PLAYER_WATCH, index);
     }
     badge(dc, t, badgeX + S(1), midY + S(1), 22);
-    if (g_elo) text(dc, q.rating >= 0 ? std::to_wstring(q.rating) : L"\u2013", rc(x1 - S(30), midY, S(30), S(24)), g_f.btn, t >= 0 ? kTierColor[t] : C_FAINT, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+    if (g_elo && q.rating >= 0) text(dc, std::to_wstring(q.rating), rc(x1 - S(30), midY, S(30), S(24)), g_f.btn, t >= 0 ? kTierColor[t] : C_FAINT, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
     y += h + S(2);
     return true;
   };

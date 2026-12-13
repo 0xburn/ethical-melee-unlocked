@@ -50,7 +50,51 @@ namespace launcher::skin {
 namespace {
 #include "launcher_skin_icons.inc"
 
-HWND g_main = nullptr, g_window = nullptr, g_code = nullptr, g_live_search = nullptr, g_search = nullptr, g_dm_edit = nullptr, g_pub_edit = nullptr;   // g_pub_edit: the public chat line   // g_dm_edit: the beta's Message box
+HWND g_main = nullptr, g_window = nullptr, g_code = nullptr, g_live_search = nullptr, g_search = nullptr, g_dm_edit = nullptr, g_pub_edit = nullptr;
+// Owner 12-12 ("I still can't @ players"): typing @ in the public chat box lists the matching players (the ones online and
+// everyone in the chat, filled at each paint); Tab or a click puts in the whole name.
+std::vector<std::wstring> g_mention_pool, g_mention_hits;
+// The "@word" right before the caret: its '@' index into *text, or -1.
+int mention_at(std::wstring* text, std::wstring* prefix, DWORD* caret) {
+  if (!g_pub_edit) return -1;
+  const int n = GetWindowTextLengthW(g_pub_edit);
+  text->assign(n, L'\0'); if (n > 0) GetWindowTextW(g_pub_edit, text->data(), n + 1);
+  DWORD a = 0, b = 0; SendMessageW(g_pub_edit, EM_GETSEL, (WPARAM)&a, (LPARAM)&b);
+  if (a != b || b > (DWORD)n) return -1;
+  *caret = b;
+  int i = (int)b - 1;
+  while (i >= 0 && (*text)[i] != L'@' && !iswspace((*text)[i])) --i;
+  if (i < 0 || (*text)[i] != L'@' || (i > 0 && !iswspace((*text)[i - 1]))) return -1;
+  *prefix = text->substr(i + 1, b - i - 1);
+  return i;
+}
+void mention_refresh() {
+  g_mention_hits.clear();
+  std::wstring text, prefix; DWORD caret = 0;
+  if (!g_pub_edit || !IsWindowVisible(g_pub_edit) || mention_at(&text, &prefix, &caret) < 0) return;
+  for (const auto& name : g_mention_pool)
+    if (name.size() >= prefix.size() && _wcsnicmp(name.c_str(), prefix.c_str(), prefix.size()) == 0 &&
+        std::find_if(g_mention_hits.begin(), g_mention_hits.end(), [&](const std::wstring& h) { return _wcsicmp(h.c_str(), name.c_str()) == 0; }) == g_mention_hits.end()) {
+      g_mention_hits.push_back(name);
+      if (g_mention_hits.size() == 5) break;
+    }
+}
+bool mention_complete(int i) {
+  mention_refresh();
+  if (i < 0 || i >= (int)g_mention_hits.size()) return false;
+  std::wstring text, prefix; DWORD caret = 0;
+  const int at = mention_at(&text, &prefix, &caret);
+  if (at < 0) return false;
+  const std::wstring put = L"@" + g_mention_hits[i] + L" ";
+  text.replace(at, caret - at, put);
+  SetWindowTextW(g_pub_edit, text.c_str());
+  const DWORD end = (DWORD)(at + put.size());
+  SendMessageW(g_pub_edit, EM_SETSEL, end, end);
+  SetFocus(g_pub_edit);
+  g_mention_hits.clear();
+  if (g_window) InvalidateRect(g_window, nullptr, FALSE);
+  return true;
+}   // g_pub_edit: the public chat line   // g_dm_edit: the beta's Message box
 std::vector<HWND> g_hidden;   // the Classic controls the skin hid, shown again when it goes
 Callbacks g_cb;
 std::vector<std::wstring> g_party_codes;   // this paint's "Ask to join" buttons: each one's party (host code)
@@ -77,7 +121,7 @@ enum Act { A_BUILD_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_STATUS, A_RAIL
            A_CHAT_TIMES, A_PMENU_CLOSE, A_PMENU_KEEP, A_PMENU_ITEM,
            A_DM_TAB, A_DM_FOCUS, A_DM_CLOSE, A_DM_STYLE, A_DM_ADD, A_DM_SEND, A_DM_JOIN, A_CHAT_PARTY, A_CHAT_RAIL_KEEP,
            A_DM_PICK, A_DM_PICK_ITEM, A_DM_PICK_KEEP, A_DM_DRAG, A_SPLIT,
-           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
+           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS, A_MENTION };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
 // The lobby beta (set_beta, launcher_beta.h): the RS7 Play page and the PF2 rail. Off: this look exactly as before.
 bool g_beta = false;
 bool g_sb_downloads = false;               // Stage Builder: "Opponent stages" (launcher.cpp toggle_sb_downloads)
@@ -85,6 +129,9 @@ std::function<void()> g_sb_downloads_toggle;
 std::function<void()> g_beta_toggle;   // set_beta_switch: the sidebar's beta button (launcher.cpp toggle_lobby_beta)
 bool g_chat_times = true;                              // the beta chat's Times switch
 int g_pmenu = -1; double g_pmenu_x = 0, g_pmenu_y = 0;
+// The Play page's right edge in page units: 964 in the 1264 px window, and up to the right rail (its 28 px gap) in a
+// wider one, so the page fills a maximized window and the chat grows with it (owner 12-12).
+double page_right();
 std::wstring g_pmenu_user;
 std::vector<std::wstring> g_player_hit_codes;
 // Owner 12-11 chat asks: the public chat scrolls back as far as there is history (g_pub_scroll: units up from the newest
@@ -104,6 +151,10 @@ std::vector<Hit> g_hits;
 // screen shrinks it), so the page is never covered by the rail. Set at the start of each paint.
 int g_fit_dpi = 0;
 int dpi() { return g_fit_dpi ? g_fit_dpi : g_window ? GetDpiForWindow(g_window) : 96; }
+double page_right() {
+  RECT c{}; if (!g_window || !GetClientRect(g_window, &c)) return 964;
+  return std::max(964.0, c.right * 96.0 / dpi() - 300);
+}
 int S(int n) { return MulDiv(n, dpi(), 96); }
 int X(double v) { return (int)std::lround(v * dpi() / 96.0); }   // a mockup coordinate in this window's pixels
 RECT rc(int x, int y, int w, int h) { return RECT{x, y, x + w, y + h}; }
@@ -319,12 +370,7 @@ void room_glow(HDC dc,double x,double y,double w,double h) {
 }
 void frame_button(HDC dc, double x, double y, double w, double h, const std::wstring& label, double n, int act, int arg = 0, bool dark = false) {
   const RECT r = R(x, y, w, h); if (!dark) hit(r, act, arg); const bool hot = !dark && is_hot(act, arg);
-  if ((act==A_CREATE || act==A_PARTY_START) && !dark) {
-    room_glow(dc,x,y,w,h);
-    box(dc,x,y,w,h,9,hot?&P.raised:&P.page,&P.line_strong);
-    mt(dc,label,x,y+(h-n*.78)/2,n,RGB(255,255,255),w,0,DT_CENTER);
-    return;
-  }
+  // Create room is the same blue button as every other (owner 12-12: its gold glow looked off).
   const COLORREF top = dark ? darker(P.accent, 0.45) : hot ? P.accent_hi : P.accent, bot = dark ? darker(P.accent2, 0.45) : P.accent2;
   if (!launcher::melee_look::button(dc, r, top, bot, dark ? darker(P.rim, 0.6) : P.rim, true, true)) fill_box(dc, x, y, w, h, 6, top);
   mt(dc, label, x, y + (h - n * 0.78) / 2, n, dark ? RGB(150, 150, 160) : RGB(255, 255, 255), w, 0, DT_CENTER);
@@ -387,9 +433,11 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   }
   const double tools_y = after_pages + 10 + beta_h;
   const double row = step * .9;
-  const wchar_t* links[]={L"Match history",L"Leaderboard",L"Rulesets",L"Friends"};
-  const int acts[]={8,10,6,7}, art[]={I_FILM,I_PERSON,I_RULES,I_FRIEND};
-  for(int i=0;i<4;i++) {
+  // Match history moved to the Replays page (owner 12-12: one place for what you played).
+  // Rulesets is hidden until it is finished (owner 12-12: it only opened Create room).
+  const wchar_t* links[]={L"Leaderboard",L"Friends"};
+  const int acts[]={10,7}, art[]={I_PERSON,I_FRIEND};
+  for(int i=0;i<2;i++) {
     const double y=tools_y+row*i;
     if(is_hot(A_TOOL,acts[i])) fill_box(dc,12,y,191+o,row,7,P.raised);
     icon(dc,art[i],24,y+row/2-9,17,P.text2);
@@ -531,9 +579,9 @@ void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
     dot(dc, tx0 + 3.5, 45, 7, kOk); tx(dc, fill(d.online == 1 ? L"{} player in-game" : L"{} players in-game", std::to_wstring(d.online)), tx0 + 13, 36.5, g_f13, P.text2);
   }
   // The main way in: Melee itself (every mode, online too, from its own menus), as big as the page's heading.
-  { const double w = std::max(190.0, mw(dc, L"Play Melee", 26) * 96.0 / dpi() + 48); frame_button(dc, 964 - w, 20, w, 44, L"Play Melee", 26, A_PLAY_OFFLINE, 0, busy); }
+  { const double w = std::max(190.0, mw(dc, L"Play Melee", 26) * 96.0 / dpi() + 48); frame_button(dc, page_right() - w, 20, w, 44, L"Play Melee", 26, A_PLAY_OFFLINE, 0, busy); }
   // the queues and your rank
-  fill_box(dc, 244, 80, 720, 130, 10, P.raised);
+  fill_box(dc, 244, 80, page_right() - 244, 130, 10, P.raised);
   const wchar_t* q[3] = {L"Play unranked", L"Play ranked", L"Play 2v2"};
   // YouGame has not listed this release yet (it refuses its modes until it does): the way to the one it lists, in
   // place of the queue counts, which are not this release's (owner 11-29: "make the message clearer ... and a
@@ -908,13 +956,16 @@ void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
       const bool by_badge = tag && launcher::yglobby::tag_beside_badge();
       const double tag_right = (pl.in_match && !pl.you) ? x0 + 180 : x0 + 213;
       const double room = by_badge ? tag_right - 12 - tw - nx : x0 + 177 - nx - (tag ? tw + 5 : 0);
-      mt(dc, shown, nx, ty, 17, tag && tag->name ? tag->name : RGB(240, 240, 240), room);
+      // The whole name, never "..." (owner 12-12): a long one is drawn smaller until it fits.
+      double ns = 17;
+      while (ns > 11 && mw(dc, shown, ns) * 96.0 / dpi() > room) ns -= 0.5;
+      mt(dc, shown, nx, ty + (17 - ns) * 0.39, ns, tag && tag->name ? tag->name : RGB(240, 240, 240), room);
       if (by_badge) {   // beside the badge, on the row's centre like it (owner 11-29 option)
         const double ph = 14;
         launcher::yglobby::draw_tag(dc, R(tag_right - 6 - tw, y + (h - ph) / 2, tw, ph), *tag, g_f11b, P.shell);
         g_tag_rect = R(L0, 98, 272, bottom - 98);
       } else if (tag) {   // the tag after the name (owner 11-29), centred on the name's own cell (owner 11-29: it floated)
-        const double px = nx + std::min(mw(dc, shown, 17) * 96.0 / dpi(), room) + 5, ph = 14, py = ty + (17 * 0.78 - ph) / 2;
+        const double px = nx + std::min(mw(dc, shown, ns) * 96.0 / dpi(), room) + 5, ph = 14, py = ty + (17 * 0.78 - ph) / 2;
         launcher::yglobby::draw_tag(dc, R(px, py, tw, ph), *tag, g_f11b, P.shell);
         g_tag_rect = R(L0, 98, 272, bottom - 98);
       }
@@ -948,7 +999,7 @@ void rail(HDC dc, const launcher::yglobby::Data& d, int W, int H) {
     }
     const double by = g_elo ? y + 6 + (content - 40) / 2 : y + (h - 22) / 2;
     if (!g_beta || g_elo) launcher::yglobby::draw_badge(dc, pl.rating, X(x0 + 213), X(by), X(22));   // PF13: no badge column; Elo on brings it back
-    if (g_elo) tx(dc, pl.rating >= 0 ? std::to_wstring(pl.rating) : L"\u2013", x0 + 207, by + 23, g_f11b, t >= 0 ? kTier[t] : P.dim, 34, DT_CENTER);
+    if (g_elo && pl.rating >= 0) tx(dc, std::to_wstring(pl.rating), x0 + 207, by + 23, g_f11b, t >= 0 ? kTier[t] : P.dim, 34, DT_CENTER);
     y += h; return true;
   };
   int shown_friends = 0, shown_others = 0, shown_requests = 0, shown_online_others = 0;
@@ -1095,7 +1146,7 @@ void paint(HDC target) {
     }
   }
   if (g_beta) beta_player_menu(dc, d, W, H);   // over everything, under the toast
-  if (g_beta) beta_create_dialog(dc, W, H);
+  beta_create_dialog(dc, W, H);   // Create room's dialog in every look (owner 12-12: it opened the game instead)
   if (g_beta && !mute_invites) beta_invite_banner(dc, d, W);   // owner 12-07: a friend's invite as the old lobby's match request bar
   if (!g_toast.empty() && GetTickCount64() < g_toast_until) {
     const double tw = text_w(dc, g_f13, g_toast) * 96.0 / dpi() + 28, tl = 216 + (W * 96.0 / dpi() - 488 - tw) / 2, tt = 12;   // owner 12-05: at the top, never over the chats docked on the bottom edge
@@ -1136,8 +1187,7 @@ void act(int a, int arg) {
       if (g_cb.open_page) g_cb.open_page(arg - 2); return;
     case A_PLAY_OFFLINE: if (launcher::yglobby::repeat_press()) return; if (g_cb.play_offline) g_cb.play_offline(); return;
     case A_QUEUE: if (launcher::yglobby::repeat_press()) return; launcher::yglobby::play(arg); toast(L"Starting the game..."); return;
-    case A_CREATE: if (g_beta) { beta_create_open(); InvalidateRect(g_window, nullptr, FALSE); return; }   // the beta: the Create room dialog first
-      if (launcher::yglobby::repeat_press()) return; launcher::yglobby::create_room(true); return;
+    case A_CREATE: { beta_create_open(); InvalidateRect(g_window, nullptr, FALSE); return; }   // the Create room dialog first, in every look (owner 12-12)
     case A_LEAVE_ROOM: launcher::room::leave(); toast(L"You left the room."); InvalidateRect(g_window, nullptr, FALSE); return;
     case A_PARTY_INVITE: if (g_beta) party_invite_menu(); return;
     case A_PARTY_START: {   // the party's Create room: everyone's game opens into one room
@@ -1197,6 +1247,7 @@ void act(int a, int arg) {
     case A_DM_PICK: case A_DM_PICK_ITEM: case A_DM_PICK_KEEP: case A_DM_DRAG: case A_SPLIT:
     case A_CR_KEEP: case A_CR_STEP: case A_CR_CANCEL: case A_CR_GO:
       beta_dm_action(a, arg); InvalidateRect(g_window, nullptr, FALSE); return;
+    case A_MENTION: mention_complete(arg); return;
     case A_CHAT_NEWEST: g_pub_scroll = 0; break;   // the chat's "Newest" button: back to the latest lines
     case A_PLAYER_MENU: if (g_beta && ((arg >= kChatHitBase && arg - kChatHitBase < (int)g_chat_hit_codes.size()) ||
                                        (arg >= 0 && arg < (int)g_player_hit_codes.size()))) {   // PF2: pin the displayed identity, not a live list index
@@ -1430,8 +1481,9 @@ void show() {
       if (m == WM_GETDLGCODE && lp && ((MSG*)lp)->message == WM_KEYDOWN && ((MSG*)lp)->wParam == VK_RETURN) return DLGC_WANTALLKEYS;
       // Tab: the next channel (All, Party, each friend's conversation; owner 12-08)
       if (m == WM_GETDLGCODE && lp && ((MSG*)lp)->message == WM_KEYDOWN && ((MSG*)lp)->wParam == VK_TAB) return DLGC_WANTALLKEYS;
-      if (m == WM_KEYDOWN && wp == VK_TAB) { pub_chan_next(); return 0; }
+      if (m == WM_KEYDOWN && wp == VK_TAB) { if (!mention_complete(0)) pub_chan_next(); return 0; }   // Tab: a name being typed after @ first
       if (m == WM_CHAR && wp == L'\t') return 0;
+      if ((m == WM_KEYUP || m == WM_CHAR) && g_window) InvalidateRect(g_window, nullptr, FALSE);   // the @ suggestions follow the typing
       if (m == WM_KEYDOWN && wp == VK_RETURN) {   // Enter sends to the channel shown: public chat (YouGame's #general), party, a friend
         wchar_t buf[512] = {}; GetWindowTextW(e, buf, 511);
         if (buf[0]) { if (!pub_chan_send(buf)) launcher::yglobby::public_chat_send(buf); SetWindowTextW(e, L""); }

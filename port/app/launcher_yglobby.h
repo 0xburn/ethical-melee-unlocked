@@ -43,6 +43,7 @@ struct Data {
   bool known = false;
   int online = 0, in_match = 0, in_rooms = 0, waiting[3] = {}, playing[3] = {};
   std::vector<Player> players;
+  std::vector<Player> offline_friends;   // YouGame friends not online now (owner 12-12: the Friends tab lists them too)
   std::vector<Room> rooms;
   std::vector<Live> live;
   Player me;

@@ -345,6 +345,14 @@ void draw(HWND w,HDC dc){
           else message=L"No connect code available. Invite them from the room or use a party invite.";
         },true);
       }
+      if(!data.offline_friends.empty()){   // offline friends under the online ones (owner 12-12)
+        bool header=false;
+        for(auto pl:data.offline_friends) if(matches(pl.name+L" "+pl.code)){
+          if(!header){detail_text(L"Offline",left,y+6,span,muted);y+=34;header=true;}
+          any=true;
+          line(pl.name,pl.code,L"Offline",muted,pl.rating);
+        }
+      }
       if(!any)line(L"No friends found",L"Sign in and search by YouGame name or code.",L"",muted);
     }
   } else {
@@ -484,6 +492,12 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
     case WM_TIMER:if(a==33)tick();else if(!panel&&!waiting&&(category==7||category==8||category==10)){yg::game_wants_view();repaint();}return 0;
     case WM_MOUSEWHEEL:if(dragging>=0)return 0;scroll=std::clamp(scroll-GET_WHEEL_DELTA_WPARAM(a)/120*48,0,limit);repaint();return 0;
     case WM_MOUSELEAVE:hot=-1;repaint();return 0;
+    case WM_SETCURSOR:   // the launcher's own pointer here too, open over what can be clicked (owner 12-12: it went back to Windows')
+      if(LOWORD(b)==HTCLIENT){
+        if(launcher::pad::hand_shown()){SetCursor(nullptr);return TRUE;}
+        if(HCURSOR h=launcher::melee_look::hand_now(hot>=0,HIWORD(b))){SetCursor(h);return TRUE;}
+      }
+      break;
     case WM_CAPTURECHANGED:dragging=-1;repaint();return 0;
     case WM_LBUTTONDOWN:{
       POINT pt{(short)LOWORD(b),(short)HIWORD(b)};
@@ -504,7 +518,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
       POINT pt{(short)LOWORD(b),(short)HIWORD(b)};
       int n=-1;for(int i=0;i<(int)hits.size();i++)if(PtInRect(&hits[i].rect,pt))n=i;
       if(n!=hot){hot=n;repaint();}
-      if(n>=0)SetCursor(LoadCursorW(nullptr,IDC_HAND));
+      if(n>=0){HCURSOR h=launcher::melee_look::hand_now(true,m);SetCursor(h?h:LoadCursorW(nullptr,IDC_HAND));}
       TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};TrackMouseEvent(&track);
       if(m==WM_LBUTTONUP && n>=0){auto run=hits[n].action;run();repaint();}
       return 0;

@@ -190,7 +190,7 @@ bool under_dm_window(const RECT& r) { for (const auto& w : g_dm_rects) { RECT x;
 void split_to(double pointer_x) {
   g_split = std::clamp(pointer_x - 6 - kRoomsL, 360.0, 478.0);
 }
-void split_layout() { kRoomsW = g_split; kChatL = kRoomsL + kRoomsW + 12; kChatW = 964 - kChatL; }
+void split_layout() { kRoomsW = g_split; kChatL = kRoomsL + kRoomsW + 12; kChatW = page_right() - kChatL; }   // the chat takes a wider window
 void beta_rooms(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
   line_box(dc, kRoomsL, rt, kRoomsW, rb - rt, 10, P.line_strong);
   mt(dc, L"Public rooms", 261, rt + 21, 23, RGB(255, 255, 255));
@@ -373,11 +373,29 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
   if (g_pub_edit) {
     // A docked chat window over this box hides it: the box is a window of its own and showed through (owner 12-08).
     const bool covered = under_dm_window(R(editor_x, iy - line_h, kChatL + kChatW - 21 - editor_x, line_h));
-    if (beta_create_showing() || !pc.signed_in || covered || g_split_drag) { if (IsWindowVisible(g_pub_edit)) ShowWindow(g_pub_edit, SW_HIDE); }
+    // A player menu open over the chat hides the box too (owner 12-12: the box showed through the menu).
+    if (beta_create_showing() || !pc.signed_in || covered || g_split_drag || g_pmenu >= 0) { if (IsWindowVisible(g_pub_edit)) ShowWindow(g_pub_edit, SW_HIDE); }
     else { place_edit(g_pub_edit, RECT{X(editor_x + channel_w), X(iy - line_h + 8), X(kChatL + kChatW - 21 - 28), X(iy - line_h + 8) + X(17)}); g_pub_drawn = true;
            picker_button(dc, kChatL + kChatW - 11 - 28, iy - line_h + 3, true); }
   }
   if (!pc.signed_in) tx(dc, L10(L"Sign in to YouGame to chat with everyone."), kChatL + 21, iy - line_h + 8, g_f13, P.dim, kChatW - 42);
+  // @ suggestions (owner 12-12): the players online, then everyone who wrote in the chat, never yourself.
+  g_mention_pool.clear();
+  for (const auto& p : d.players) if (!p.name.empty() && _wcsicmp(p.name.c_str(), d.me.name.c_str()) != 0) g_mention_pool.push_back(p.name);
+  for (auto it = pc.lines.rbegin(); it != pc.lines.rend(); ++it)
+    if (!it->mine && !it->name.empty() && _wcsicmp(it->name.c_str(), d.me.name.c_str()) != 0) g_mention_pool.push_back(it->name);
+  mention_refresh();
+  if (pc.signed_in && g_pub_drawn && !g_mention_hits.empty()) {
+    const double row = 26, n = (double)g_mention_hits.size(), bw = kChatW - 22, bx = kChatL + 11, by = iy - line_h - 6 - n * row - 8;
+    box(dc, bx, by, bw, n * row + 8, 8, &P.raised, &P.line_strong);
+    for (size_t i = 0; i < g_mention_hits.size(); ++i) {
+      const double ry = by + 4 + row * i;
+      if (i == 0 || is_hot(A_MENTION, (int)i)) fill_box(dc, bx + 4, ry, bw - 8, row, 6, P.soft_page);
+      tx(dc, L"@" + g_mention_hits[i], bx + 14, ry + 5, g_f13b, P.text, bw - 90);
+      if (i == 0) tx(dc, L"Tab", bx + bw - 44, ry + 6, g_f11, P.dim, 36);
+      hit(R(bx + 4, ry, bw - 8, row), A_MENTION, (int)i);
+    }
+  }
   double msg_bottom = iy - line_h - 6;
   if (!pc.note.empty()) { tx(dc, pc.note, kChatL + 18, msg_bottom - 18, g_f12, kAmber, kChatW - 36); msg_bottom -= 22; }
   // Only a room that can still be joined is an invitation in the chat feed.
@@ -879,7 +897,7 @@ void beta_create_dialog(HDC dc, int W, int H) {
   box(dc, x, y, w, h, 12, &P.shell, &P.line_strong);
   hit(R(x, y, w, h), A_CR_KEEP);
   mt(dc, L"Create room", x + 22, y + 18, 23, RGB(255, 255, 255));
-  outline_button(dc,x+w-125,y+13,105,32,L"Rulesets",false,false,A_CR_STEP,12);
+  // Rulesets button hidden until that page is finished (owner 12-12).
   hline(dc, x + 1, y + 60, w - 2, P.line_strong);
   const wchar_t* names[6] = {L"Privacy", L"Room size", L"Password", L"Mode", L"Stocks", L"Items"};
   const wchar_t* privacy[3] = {L"Public", L"Friends", L"Private"};
@@ -906,7 +924,7 @@ void beta_create_dialog(HDC dc, int W, int H) {
     tx(dc, vals[r], vx + 32, ry + (rh - 17) / 2, g_f13b, kTier[2], 200 - 32 - 40, DT_CENTER);
   }
   const double by = y + h - 50;
-  outline_button(dc, x + w - 18 - 150 - 12 - 96, by, 96, 32, L"Cancel", false, false, A_CR_CANCEL, 0);
+  frame_button(dc, x + w - 18 - 150 - 12 - 96, by, 96, 32, L"Cancel", 16, A_CR_CANCEL, 0);   // the blue buttons (owner 12-12)
   frame_button(dc, x + w - 18 - 150, by, 150, 32, L"Create room", 19, A_CR_GO);
 }
 
@@ -1129,6 +1147,17 @@ void draw_laid(HDC dc, const Laid& l, float x0, float y0, float px, COLORREF c) 
   for (const auto& [p, xy] : l.at) {
     if (p.emote >= 0) draw_emote(dc, p.emote, (int)(x0 + xy.first), (int)(y0 + xy.second - px * 0.1f), (int)icon);
     else if (p.fighter >= 0) launcher::yglobby::draw_stock(dc, p.fighter, (int)(x0 + xy.first), (int)(y0 + xy.second - px * 0.1f), (int)icon);
+    else if (p.text.size() > 1 && p.text[0] == L'@' && !iswspace(p.text[1])) {   // an @name: a pill, as Discord shows it (owner 12-12)
+      std::wstring word = p.text; while (!word.empty() && iswspace(word.back())) word.pop_back();
+      float ww = 0, hh = 0;
+      if (!measure(word, px, 10000.0f, &ww, &hh)) { ww = px * 0.55f * (float)word.size(); hh = px * 1.3f; }
+      const int l = (int)(x0 + xy.first - 2), t = (int)(y0 + xy.second), r = (int)(x0 + xy.first + ww + 2), b = (int)(y0 + xy.second + px * 1.3f);
+      HBRUSH brush = CreateSolidBrush(RGB(0x3D, 0x42, 0x7E)); HPEN pen = (HPEN)GetStockObject(NULL_PEN);
+      HGDIOBJ ob = SelectObject(dc, brush), op = SelectObject(dc, pen);
+      RoundRect(dc, l, t, r, b, (int)(px * 0.5f), (int)(px * 0.5f));
+      SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(brush);
+      draw(dc, p.text, x0 + xy.first, y0 + xy.second, px, p.w > 0 ? p.w : 10000.0f, RGB(0xC9, 0xCD, 0xFF));
+    }
     else draw(dc, p.text, x0 + xy.first, y0 + xy.second, px, p.w > 0 ? p.w : 10000.0f, c);
   }
 }

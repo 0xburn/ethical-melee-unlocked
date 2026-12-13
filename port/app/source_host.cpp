@@ -7340,6 +7340,14 @@ int run(void (*shutdown)(int)) {
   if (!sandboxed && !test_relocated) g_game_image_reservation.release();
   std::string map_error;
   HMODULE module = sandboxed ? map_game_image(g_dll, &map_error) : LoadLibraryA(g_dll.c_str());
+  // 32 (ERROR_SHARING_VIOLATION): another program holds the file for a moment, an antivirus scanning it
+  // right after an update (1.0.77 report 12-12, "cannot load melee_game.dll (error 32)"). Tried again for
+  // up to five seconds before it is reported.
+  for (int attempt = 0; !module && !sandboxed && GetLastError() == ERROR_SHARING_VIOLATION && attempt < 25; ++attempt) {
+    if (attempt == 0) host::log("source port: %s is held by another program (error 32); trying again", g_dll.c_str());
+    Sleep(200);
+    module = LoadLibraryA(g_dll.c_str());
+  }
   if (!module && sandboxed) host::die("cannot map %s: %s", g_dll.c_str(), map_error.c_str());
   if (!module) {
     const DWORD error = GetLastError();
@@ -7349,6 +7357,9 @@ int run(void (*shutdown)(int)) {
       host::die("Windows blocked %s (Smart App Control or an app control policy, error 4551), so the game cannot "
                 "start. Windows Security > App & browser control > Smart App Control decides this; on a managed "
                 "PC your administrator does.", g_dll.c_str());
+    if (error == ERROR_SHARING_VIOLATION)
+      host::die("%s is held by another program (error 32), usually an antivirus scanning it. Start the game again; if "
+                "this keeps happening, add the Melee Unlocked folder to your antivirus exclusions.", g_dll.c_str());
     host::die("cannot load %s (error %lu)", g_dll.c_str(), error);
   }
   if (sandboxed) host::log("source port: %s mapped at its base by the host (sandboxed)", g_dll.c_str());

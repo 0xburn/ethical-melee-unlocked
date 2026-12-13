@@ -14,6 +14,7 @@ int mu_console_rollback_active(void);
 void mu_apply_seed(uint32_t);
 void OSSetArenaLo(void*) {}
 void OSSetArenaHi(void*) {}
+void mu_boot_match_auto_tick(void) {}   // shim/mu_boot_match.c, called from mu_vi.c: no boot match here
 #include "../../sourceport/game/shim/mu_os.c"
 #include "../../sourceport/game/shim/mu_vi.c"
 #include "../../sourceport/game/shim/mu_pad.c"

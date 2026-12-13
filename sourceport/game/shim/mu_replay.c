@@ -338,6 +338,21 @@ static void convert_player(PlayerInitData* p, const u8* g)
     if (p->slot_type == 0 && p->nametag != 0x78) {
         p->nametag = 0x78;
     }
+    /* A fighter this game has no data for (a replay from another mod's disc, a missing Akaneia slot): its slot
+     * plays empty instead of reading past the fighter tables (1.0.69 crash in ftData_8008572C, replay on stage 32
+     * with kind -1; owner 12-07 "my replays are still crashing"). The replay may then not follow the original. */
+    if (p->slot_type != Gm_PKind_NA &&
+        (p->ckind < 0 || p->ckind == ChKind_None ||
+         (p->ckind > ChKind_None
+#ifdef MU_AKANEIA_FIGHTERS
+          && !MU_AK_CKIND(p->ckind)
+#endif
+          ))) {
+        logf_("replay: port %d plays a fighter this game does not have (id %d): that port is left empty",
+              p->slot + 1, (int) (s8) g[0]);
+        p->slot_type = Gm_PKind_NA;
+        p->ckind = ChKind_None;
+    }
 }
 
 /* A Game Start game info block (console layout) into the match about to start. Also used by

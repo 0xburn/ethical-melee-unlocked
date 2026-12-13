@@ -1,0 +1,42 @@
+name: Wii bug report
+description: Report a Melee Unlocked for Wii issue, including Wii to PC matches
+title: "[Wii] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Keep user.json, yougame.json, passwords, IP addresses and full logs private.
+        For installation help see the [Wii guide](https://github.com/Hero88go/melee-unlocked/blob/main/docs/wii.md).
+  - type: input
+    id: version
+    attributes:
+      label: Wii build version
+      description: Use the version shown by the Wii launcher.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where did it happen?
+      options:
+        - Launcher or update
+        - Offline
+        - Slippi
+        - YouGame Ranked
+        - YouGame Unranked
+        - Other or unknown
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Include the steps, what you expected, and whether the picture, audio or controller stopped responding. For a crash, include the approximate time and time zone of any report sent from the Wii.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Hardware and match settings
+      description: Include Wii model, controller, SD or USB, wired or Wi-Fi, other player's platform, ping, delay, Fast Polling and Early Inputs if known.

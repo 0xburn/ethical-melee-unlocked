@@ -194,7 +194,8 @@ void split_layout() { kRoomsW = g_split; kChatL = kRoomsL + kRoomsW + 12; kChatW
 void beta_rooms(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
   line_box(dc, kRoomsL, rt, kRoomsW, rb - rt, 10, P.line_strong);
   mt(dc, L"Public rooms", 261, rt + 21, 23, RGB(255, 255, 255));
-  const bool in_room = !launcher::room::current().code.empty();
+  // in a room: one held or still opening; a room that failed to open (offline, refused) is not one (12-13 offline test)
+  const bool in_room = [] { const auto r = launcher::room::current(); return !r.code.empty() && (r.connected || r.error.empty()); }();
   // owner 12-06: "Leave room" beside "No public rooms" read as nonsense. A private party room has its own Leave on
   // the party card: no button here then; Leave room only when your room is one of the listed public rooms.
   bool listed = false;

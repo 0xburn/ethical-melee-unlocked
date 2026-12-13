@@ -624,7 +624,8 @@ void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
   mt(dc, L"Public rooms", 261, 247, 23, RGB(255, 255, 255));
   // In a room (made here or joined): the button leaves it, so a host can always close their room (owner 11-27: a
   // friend's room stayed listed with no way out of it short of closing the launcher).
-  const bool in_room = !launcher::room::current().code.empty();
+  // in a room: one held or still opening; a room that failed to open (offline, refused) is not one (12-13 offline test)
+  const bool in_room = [] { const auto r = launcher::room::current(); return !r.code.empty() && (r.connected || r.error.empty()); }();
   const wchar_t* room_label = in_room ? L"Leave room" : L"Create room";
   const double cw = mw(dc, room_label, 20) * 96.0 / dpi() + 32, cx = 947 - cw;
   frame_button(dc, cx, 239, cw, 34, room_label, 20, in_room ? A_LEAVE_ROOM : A_CREATE);

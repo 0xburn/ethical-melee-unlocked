@@ -6,9 +6,13 @@ Play Melee on a Wii with Slippi Online or play YouGame Ranked and Unranked again
 
 ## Windows Setup
 
-1. Open the [Wii beta page](https://melee-wii-yougame.pages.dev/beta) and download **Windows Setup**. This unsigned companion works without installing desktop MU.
+1. Open the [Wii beta page](https://melee-wii-yougame.pages.dev/beta) and download **Windows Setup**. This unsigned companion works without installing desktop MU. In Windows launcher builds with the **Wii Setup** button, use it beside **Browse** on the Play or Game page to pass your selected ISO to the same companion.
 2. Back up any existing `apps/melee` folder. Connect a FAT32 SD card or USB drive with 1.5 GB free. Confirm the detected image or select **Browse** for your own clean, full US Melee 1.02 ISO or GCM. Direct disc playback is unavailable in 1.2.43.
 3. Select the drive, click **Prepare drive** and wait for **Ready**. Safely eject and open **Melee for the Wii** in the Homebrew Channel. For YouGame, choose **YouGame account** and enter the TV code at [yougame.co/link](https://yougame.co/link). For Slippi, use the browser instructions below.
+
+## Mac Setup (untested on macOS)
+
+The [beta page](https://melee-wii-yougame.pages.dev/beta#mac) includes an unsigned Mac helper for preparing your Wii drive. Back up the FAT32 drive, unzip the Mac download in Finder and open **MU Wii Setup.app**. Choose your drive and your clean US 1.02 ISO or GCM if requested. Click **Prepare drive** and wait for **Ready** before ejecting. If macOS blocks the app or the drive is missing, follow the original manual steps below.
 
 ## Manual install on Windows, macOS or Linux
 

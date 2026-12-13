@@ -2430,7 +2430,14 @@ static void mu_f4_panel(const MuLobbyView* v, int doubles, unsigned hint, int no
         else mu_f4_panel_put(sub + 1, mu_f4_spin_str[(mu_f4.panel_frame / MU_F4_SPIN_FRAMES) & 1], &mu_f4_spin_wait);
     }
     mu_f4_panel_put(MU_F4_ST_GRAY, p.error[0] ? "" : p.gray, &mu_f4_gray);
-    mu_f4_panel_put(MU_F4_ST_GRAY + 1, "", &mu_f4_gray);
+    {
+        /* Stage Builder (fork): the home owner's custom stage for the match, D-Pad Left/Right while the home is idle. */
+        extern void sb_online_doubles_input(unsigned int trigger, int idle);
+        extern const char* sb_online_doubles_line(void);
+        const int owner = mine >= 0 && mine < 4 && mu_lobby_local_controls(v) && mu_lobby_menu_door() < 0;
+        sb_online_doubles_input(owner ? HSD_PadCopyStatus[mine].trigger : 0u, owner);
+        mu_f4_panel_put(MU_F4_ST_GRAY + 1, p.error[0] || !owner ? "" : sb_online_doubles_line(), &mu_f4_gray);
+    }
     mu_f4_panel_put(MU_F4_ST_GRAY + 2, "", &mu_f4_gray);
     mu_f4_panel_put(MU_F4_ST_GRAY + 3, "", &mu_f4_white);
     {

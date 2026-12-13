@@ -217,6 +217,8 @@ void yougame_line() {
   if (ImGui::Checkbox("Launch with YouGame extension", &o.yg_extension)) core::settings::set_options(o);
   // As the Windows launcher's version menu: saved, then the launcher starts again in that mode.
   if (launcher::beta::kShips && ImGui::Checkbox(launcher::beta::kLabel, &o.lobby_beta)) core::settings::set_options(o);
+  // Stage Builder: "Opponent stages", under the Beta's switch as in the Qt window. Applies from the next game start.
+  if (ImGui::Checkbox("Opponent stages: download Slippi Direct opponents' custom stages", &o.sb_downloads)) core::settings::set_options(o);
   if (!a.message.empty() && !a.signed_in) ImGui::TextWrapped("%s", a.message.c_str());
   game_friends_room_line();
 }

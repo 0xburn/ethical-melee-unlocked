@@ -59,6 +59,7 @@ struct Options {
   bool compress_replays = false;   // compressreplays=1
   bool yg_extension = false;       // ygextension=1
   bool lobby_beta = false;         // lobbybeta=1; changing it restarts the launcher
+  bool sb_downloads = false;       // sbdownloads=1: Stage Builder "Opponent stages" (MELEE_SB_DOWNLOADS from the next start)
   bool replay_as_played = false;   // replayasplayed=1
   bool replay_hide_short = false;  // replayhideshort=1
   int replay_sort = 0;             // replaysort=0..3

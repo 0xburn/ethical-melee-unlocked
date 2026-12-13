@@ -58,6 +58,10 @@ static void mu_retrace_event(void* a, intptr_t count)
         mu_pre_retrace((u32) count);
     if (mu_post_retrace)
         mu_post_retrace((u32) count);
+    {
+        void mu_boot_match_auto_tick(void);
+        mu_boot_match_auto_tick();
+    }
 #ifdef MU_MATH_AUDIT
     if (count % 600 == 0)
         mu_math_audit_report();

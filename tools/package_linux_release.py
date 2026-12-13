@@ -116,6 +116,16 @@ Music packs
   MusicPacks. Leave and re-enter the stage or menu to hear a new song. Packs replace music, not
   voices or sound effects.
 
+Stage Builder
+
+  VS Mode > Stage Builder starts a match on a stage you build in game (press Y for the stage menu;
+  Export writes Mods/StageBuilder/exports/<name>.sbstage). Shared stages go in
+  Mods/StageBuilder/imports. On VS stage select, the Custom stage tile plays any of them. Online,
+  both players need the same .sbstage; with Opponent stages on (the launcher's button under
+  Try the Beta lobby) the game downloads the opponent's stage. The StageBuilder folder holds the
+  editor's base stage overlays (data only, PolyForm Noncommercial, StageBuilder/LICENSE.md); the
+  game joins them onto the stages from your own disc. Keep it beside the game.
+
 Updates
 
   The launcher offers each new version when it starts, and Check for updates on its Play page asks
@@ -305,6 +315,10 @@ def main():
     parser.add_argument('--compat-build-dir', type=Path, default=ROOT / 'build-linux-compat/port/linux/full')
     parser.add_argument('--compat-game-build-dir', type=Path, default=ROOT / 'build-linux-game-compat')
     parser.add_argument('--out', type=Path, default=ROOT / 'release')
+    # The Stage Builder's base stage kit (tools/build_stagebuilder_kit.py): data only, kept beside the game, which
+    # joins it onto the player's own disc stages for the in-game editor (mexstages/stagebuilder_fork/sb_base.c).
+    parser.add_argument('--stagebuilder-kit', type=Path, default=ROOT / 'build-stagebuilder-kit/StageBuilder',
+                        help='the StageBuilder/ folder from tools/build_stagebuilder_kit.py')
     parser.add_argument('--ghost-ai-dir', type=Path, default=None,
                         help='ghost_ai_<pro>.bin for each released pro plus ghost_ai_models.json (Fight a pro)')
     parser.add_argument('--pro-ai-dir', type=Path,
@@ -340,6 +354,33 @@ def main():
             raise SystemExit(f'{binary} uses AVX instructions; the compatibility build must not')
     if version.encode() not in launcher.read_bytes():
         raise SystemExit(f'the launcher was built before VERSION became {version}')
+    # The Stage Builder is part of every full build: the editor in both game libraries (sourceport/patches/
+    # stagebuilder-native.patch hooks it into Battlefield and Final Destination, so the sources must have been
+    # prepared by tools/prepare_native_sources.py), the stage transfer in the host, the Opponent stages switch in the
+    # launcher, and the kit beside the game.
+    for library in (args.game_build_dir / 'melee_game.dbg', args.compat_game_build_dir / 'melee_game.dbg'):
+        symbols = subprocess.run(['nm', str(library)], capture_output=True, text=True).stdout
+        for sym in ('sb_attach_runtime', 'mu_gr_stagebuilder', 'sb_base_prepare'):
+            if not any(line.endswith(' ' + sym) for line in symbols.splitlines()):
+                raise SystemExit(f'{library} has no {sym}: the Stage Builder is missing '
+                                 '(run tools/prepare_native_sources.py, then tools/build_linux.py)')
+    for decomp_dir in (ROOT / 'build-native/decomp', ROOT / 'sourceport/extern/melee'):
+        if (decomp_dir / 'src/melee/gr/grbattle.c').is_file():
+            if 'sb_attach_runtime' not in (decomp_dir / 'src/melee/gr/grbattle.c').read_text(errors='replace'):
+                raise SystemExit(f'{decomp_dir} lacks the Stage Builder hooks (run tools/prepare_native_sources.py '
+                                 'and build again)')
+            break
+    for binary, marker in ((exe, b'sb stage: port'), (compat_exe, b'sb stage: port'), (launcher, b'MELEE_SB_DOWNLOADS')):
+        if marker not in binary.read_bytes():
+            raise SystemExit(f'{binary} has no Stage Builder support ({marker.decode()!r} missing)')
+    kit = args.stagebuilder_kit
+    for need in ('base_battlefield.overlay.dat', 'base_finaldestination.overlay.dat', 'VERSION', 'LICENSE.md'):
+        if not (kit / need).is_file():
+            raise SystemExit(f'missing {kit / need} (run tools/build_stagebuilder_kit.py first)')
+    module = (ROOT / 'sourceport/game/mexstages/stagebuilder/UPSTREAM').read_text().strip()
+    if (kit / 'VERSION').read_text().strip() != module:
+        raise SystemExit(f'the Stage Builder kit in {kit} is not from the module\'s commit {module} '
+                         '(run tools/build_stagebuilder_kit.py again)')
 
     name = f'MeleeUnlocked-{version}' + ('-agent-test' if agent_hook else '')
     stage = args.out / 'linux-stage'
@@ -559,6 +600,9 @@ def main():
     for sub in ('User/Slippi', 'Replays', 'MusicPacks', 'Borders', 'VideoBackgrounds', 'Mods/Discs', 'Mods/Saves'):
         (folder / sub).mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / 'docs/training-mods.md', folder / 'TrainingMods.md')
+    shutil.copytree(args.stagebuilder_kit, folder / 'StageBuilder')
+    for sub in ('exports', 'imports', 'downloads'):
+        (folder / 'Mods/StageBuilder' / sub).mkdir(parents=True, exist_ok=True)
     shutil.copy2(UDEV, folder / UDEV.name)
     staging = 'STAGING AGENT-TEST BUILD — NOT FOR PRODUCTION\n\n' if agent_hook else ''
     (folder / 'README.txt').write_text(staging + README.format(

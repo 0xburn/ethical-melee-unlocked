@@ -1,0 +1,409 @@
+diff --git a/src/melee/gm/gm_1601.c b/src/melee/gm/gm_1601.c
+index 94f61ae..e071740 100644
+--- a/src/melee/gm/gm_1601.c
++++ b/src/melee/gm/gm_1601.c
+@@ -3873,6 +3873,16 @@ void gm_80167BC8(VsModeData* vs_data)
+     if (rules->mode == 0 && rules->time_limit == 1 && mu_te2(MU_TE2_HANDWARMERS)) {
+         vs_data->start.rules.disable_pausing = 0;
+     }
++    /* Stage Builder session: a time match with no clock (one player is enough, nobody runs out), paused at will. */
++    if (sb_session_active()) {
++        vs_data->start.rules.match_kind = 0;
++        vs_data->start.rules.timer_enabled = 0;
++        vs_data->start.rules.time_limit = 0;
++        vs_data->start.rules.disable_pausing = 0;
++        for (i = 0; i < 6; i++) {
++            vs_data->start.players[i].stocks = 99;
++        }
++    }
+ #endif
+     if ((rules->score_display != 0) && (rules->mode == 0)) {
+         vs_data->start.rules.x3_0 = 1;
+diff --git a/src/melee/gm/gm_1A3F.c b/src/melee/gm/gm_1A3F.c
+index 675cb8c..29b42ba 100644
+--- a/src/melee/gm/gm_1A3F.c
++++ b/src/melee/gm/gm_1A3F.c
+@@ -240,6 +240,14 @@ void gm_801A4014(GameMode* mode)
+         extern void BAM_OnSceneEnter(void);
+         BAM_OnSceneEnter();
+     }
++#endif
++#ifdef MU_NATIVE
++    {
++        /* Stage Builder fork: online custom stage agreement (stagebuilder_fork/sb_online.c), with or without
++         * Melee Maker; after Maker's own exchange when it runs. */
++        extern void sb_online_scene_enter(void);
++        sb_online_scene_enter();
++    }
+ #endif
+     if (scene->on_enter != NULL) {
+         scene->on_enter(info->enter_data);
+@@ -265,6 +273,12 @@ mu_origin_scene_body:
+         extern void BAM_OnSceneExit(void);
+         BAM_OnSceneExit();
+     }
++#endif
++#ifdef MU_NATIVE
++    {
++        extern void sb_online_scene_exit(void); /* Stage Builder fork: withdraw the stage offered for download */
++        sb_online_scene_exit();
++    }
+ #endif
+     if (!gmMainLib_8046B0F0.resetting) {
+         if (state->on_exit != NULL) {
+diff --git a/src/melee/gr/grbattle.c b/src/melee/gr/grbattle.c
+index 70dd5e3..2c0a799 100644
+--- a/src/melee/gr/grbattle.c
++++ b/src/melee/gr/grbattle.c
+@@ -159,6 +159,12 @@ void grBattle_OnInit(void)
+     Ground_801C3BB4();
+     grLib_801C9A10();
+     isDemoFight = 0;
++#ifdef MU_NATIVE
++    {
++        extern void sb_attach_runtime(int mover_map_id);
++        sb_attach_runtime(6);
++    }
++#endif
+ }
+ 
+ void grBattle_OnLoad(void) {}
+diff --git a/src/melee/gr/grlast.c b/src/melee/gr/grlast.c
+index 97ded94..7174aa0 100644
+--- a/src/melee/gr/grlast.c
++++ b/src/melee/gr/grlast.c
+@@ -257,6 +257,12 @@ static void grLast_OnInit(void)
+     Ground_801C3BB4();
+     Camera_800311DC(1);
+     Camera_800311CC(30000);
++#ifdef MU_NATIVE
++    {
++        extern void sb_attach_runtime(int mover_map_id);
++        sb_attach_runtime(3);
++    }
++#endif
+ }
+ 
+ static void grLast_OnLoad(void) {}
+diff --git a/src/melee/gr/ground.c b/src/melee/gr/ground.c
+index 7bd89cc..d3e7055 100644
+--- a/src/melee/gr/ground.c
++++ b/src/melee/gr/ground.c
+@@ -218,9 +218,17 @@ static StageData* stage_datas[] = {
+  * is on both discs. */
+ static StageData* mu_stage_data(int grkind)
+ {
++    StageData* sb_row;
+     if (grkind >= MU_MEX_STAGE_RETAIL && mu_mex_active()) {
+         return mu_mex_stage_data(grkind);
+     }
++    /* Stage Builder fork: a Stage Builder file in another slot plays with its host's row, offline
++     * (mexstages/stagebuilder_fork/sb_slots.c). */
++    if (grkind >= 0 && grkind < MU_MEX_STAGE_RETAIL &&
++        (sb_row = sb_slot_stage_data(grkind, stage_datas[grkind])) != NULL)
++    {
++        return sb_row;
++    }
+     return stage_datas[grkind];
+ }
+ #define GR_STAGE(grkind) mu_stage_data(grkind)
+@@ -1445,6 +1453,8 @@ static const int BGM_Undefined = -1;
+ static bool Ground_801C24F8(StKind stkind, u32 arg1, s32* arg2)
+ {
+ #ifdef MU_NATIVE
++    /* Stage Builder fork: a Stage Builder stage in another slot carries its host's music rows. */
++    stkind = (StKind) sb_slot_param_stkind(stage_info.grkind, stkind);
+     /* m-ex (codes.gct, the code at Ground_801C24F8, 416 bytes), mod view only: for a stkind up to
+      * 0x20 (every VS stage) or from 0x120 (every added stage) the MxDt playlist of the internal id
+      * decides, when it has songs. One HSD_Randi(sum of the chances), then the first song whose
+@@ -1724,6 +1734,13 @@ void Ground_801C28CC(s32* arg0, StKind stkind)
+     ssize_t count = stage_info.param->stage_param_count;
+     ssize_t i;
+ 
++#ifdef MU_NATIVE
++    /* Stage Builder fork: a Stage Builder stage in another slot (Dream Land's GrOp.dat, say) is its host's file, whose
++     * item rows are keyed by the host's stage (31 or 32): with the slot's id no row matched and the game hung in
++     * panicMissingStageParam as the match loaded. */
++    stkind = (StKind) sb_slot_param_stkind(stage_info.grkind, stkind);
++#endif
++
+     for (i = 0; i < count; i++) {
+         if (param->stkind == stkind) {
+             s32 j;
+diff --git a/src/melee/mn/forward.h b/src/melee/mn/forward.h
+index ef91db0..19f224a 100644
+--- a/src/melee/mn/forward.h
++++ b/src/melee/mn/forward.h
+@@ -165,6 +165,14 @@ typedef enum VsMenuSelection {
+     SEL_VS_RULES = 3,
+     SEL_VS_NAME = 4,
+     SEL_VS_MELEEVS = 5, /* MeleeVS (MU_MELEEVS): a sixth row, hand-added */
++#ifdef MU_NATIVE
++    /* Stage Builder fork: the last row starts a Stage Builder session (mexstages/stagebuilder) */
++#if MU_MELEEVS
++    SEL_VS_STAGEBUILDER = 6,
++#else
++    SEL_VS_STAGEBUILDER = 5,
++#endif
++#endif
+ } VsMenuSelection;
+ 
+ typedef enum SpecialVsMenuSelection {
+diff --git a/src/melee/mn/mncharsel.c b/src/melee/mn/mncharsel.c
+index bd81702..b26edc5 100644
+--- a/src/melee/mn/mncharsel.c
++++ b/src/melee/mn/mncharsel.c
+@@ -4666,8 +4666,9 @@ void fn_80262F44(HSD_GObj* gobj)
+         }
+ 
+ #ifdef MU_NATIVE
+-        /* 20XX TE: time, coin and bonus matches can start with one player (stock still needs two). */
+-        if (valid_count >= ((mu_te_general() && gmMainLib_GetGameRules()->mode != 1) ? 1 : 2)) {
++        /* 20XX TE: time, coin and bonus matches can start with one player (stock still needs two). A Stage
++         * Builder session can too: it plays as a time match with no clock (gm_80167BC8). */
++        if (valid_count >= ((sb_session_active() || (mu_te_general() && gmMainLib_GetGameRules()->mode != 1)) ? 1 : 2)) {
+ #else
+         if (valid_count >= 2) {
+ #endif
+diff --git a/src/melee/mn/mnmain.c b/src/melee/mn/mnmain.c
+index a9a2bef..ebcac54 100644
+--- a/src/melee/mn/mnmain.c
++++ b/src/melee/mn/mnmain.c
+@@ -330,6 +330,9 @@ static AnimLoopSettings mn_803EB48C[] = {
+ #if MU_MELEEVS  /* MeleeVS: SEL_VS_MELEEVS previews the Melee character select, as the first row does */
+     { 700, 749, 720 },
+ #endif
++#ifdef MU_NATIVE  /* Stage Builder: SEL_VS_STAGEBUILDER previews the Melee character select too */
++    { 700, 749, 720 },
++#endif
+ };
+ 
+ static AnimLoopSettings mn_803EB4C8[] = {
+@@ -376,7 +379,11 @@ static AnimLoopSettings mn_803EB5E8[] = {
+ 
+ static u16 mn_803EB660[] = { 0x81, 0x82, 0x83, 0x84, 0x85, 0x00 };
+ static u16 mn_803EB66C[] = { 0x86, 0x87, 0x88, 0x89, 0x8A, 0x00 };
+-#if MU_MELEEVS  /* MeleeVS: the sixth row's words are replaced in mn_80229A7C; the stream must be a real one */
++#if MU_MELEEVS && defined(MU_NATIVE)  /* MeleeVS and the Stage Builder row: their words are replaced too */
++static u16 mn_803EB678[] = { 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x92, 0x92 };
++#elif MU_MELEEVS  /* MeleeVS: the sixth row's words are replaced in mn_80229A7C; the stream must be a real one */
++static u16 mn_803EB678[] = { 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x92 };
++#elif defined(MU_NATIVE)  /* the Stage Builder row's words are replaced in mn_80229A7C */
+ static u16 mn_803EB678[] = { 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x92 };
+ #else
+ static u16 mn_803EB678[] = { 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x00 };
+@@ -439,7 +446,9 @@ MenuKindData mn_803EB6B0
+         mn_803EB48C,
+         40,
+         mn_803EB678,
+-#if MU_MELEEVS  /* MeleeVS: a sixth row, SEL_VS_MELEEVS */
++#ifdef MU_NATIVE  /* the Stage Builder row is the last */
++        SEL_VS_STAGEBUILDER + 1,
++#elif MU_MELEEVS  /* MeleeVS: a sixth row, SEL_VS_MELEEVS */
+         0x06,
+ #else
+         0x05,
+@@ -925,6 +934,7 @@ static void mn_80229A7C(MainMenuData* data, MenuKind menu_kind, int selection)
+ #if MU_MELEEVS
+         mu_meleevs_vs_describe(text, menu_kind, selection);   /* meleevs/mu_meleevs_menu.c */
+ #endif
++        sb_menu_vs_describe(text, menu_kind, selection);   /* mexstages/stagebuilder_fork/sb_menu.c */
+ #endif
+     }
+ }
+@@ -1124,6 +1134,7 @@ void mn_80229F60(HSD_GObj* gp, HSD_JObj* root, MainMenuSelection selection)
+ #if MU_MELEEVS
+     mu_meleevs_vs_label(jobj, flow->cur_menu, selection);   /* the frame was asked for again: the native picture is back */
+ #endif
++    sb_menu_vs_label(jobj, flow->cur_menu, selection);
+ #endif
+     new_var = mn_8022F298(sp54[0]);
+     HSD_JObjReqAnimAll(sp54[0], mn_803EB360[1].start_frame +
+@@ -1186,6 +1197,7 @@ void mn_8022A440(HSD_GObj* gp, HSD_JObj* root, MainMenuSelection selection)
+ #if MU_MELEEVS
+     mu_meleevs_vs_label(r29, flow->cur_menu, selection);   /* the frame was asked for again: the native picture is back */
+ #endif
++    sb_menu_vs_label(r29, flow->cur_menu, selection);
+ #endif
+     f = mn_8022F298(sp24[0]);
+     HSD_JObjReqAnimAll(sp24[0], (f - mn_803EB360[1].start_frame) +
+@@ -1607,6 +1619,9 @@ static inline u8 CountUnlockedSelections(MenuKind kind)
+ /// @brief sets up a new menu when transitioning from another.
+ HSD_GObj* mn_8022B3A0(u8 state)
+ {
++#ifdef MU_NATIVE
++    sb_session_end(); /* back in the menus: any Stage Builder session is over */
++#endif
+     HSD_JObj* option_jobjs[12];
+     HSD_JObj* cursor_parts[7];
+     int i;
+@@ -1713,6 +1728,7 @@ HSD_GObj* mn_8022B3A0(u8 state)
+ #if MU_MELEEVS
+             mu_meleevs_vs_label(jobj.value, menu_kind, i);   /* meleevs/mu_meleevs_menu.c */
+ #endif
++            sb_menu_vs_label(jobj.value, menu_kind, i);   /* mexstages/stagebuilder_fork/sb_menu.c */
+ #endif
+             if (i == hovered_selection) {
+                 HSD_JObjReqAnimAll(
+@@ -1736,6 +1752,9 @@ HSD_GObj* mn_8022B3A0(u8 state)
+             HSD_JObjAddChild(option_jobjs[unlocked_index], cursor_jobj);
+         }
+     }
++#ifdef MU_NATIVE
++    sb_menu_vs_layout(option_jobjs, option_count, user_data->menu_kind);   /* mexstages/stagebuilder_fork/sb_menu.c */
++#endif
+     hover_jobj = user_data->tree[14];
+     if (user_data->menu_kind == MENU_KIND_MAIN &&
+         user_data->hovered_selection == SEL_MAIN_DATA &&
+@@ -2869,6 +2888,15 @@ void mn_8022D594(HSD_GObj* gp)
+             data->pending_mode = GM_VS;
+             gm_801A4B60();
+             break;
++#endif
++#ifdef MU_NATIVE  /* Stage Builder: character select, then straight into the editing match (no stage select) */
++        case SEL_VS_STAGEBUILDER:
++            sfxForward();
++            sb_session_begin();
++            data = gm_GetCurrentSceneExitData();
++            data->pending_mode = GM_VS;
++            gm_801A4B60();
++            break;
+ #endif
+         }
+     } else if (buttons & MenuInput_Back) {
+@@ -2888,7 +2916,9 @@ void mn_8022D594(HSD_GObj* gp)
+     } else if (buttons & MenuInput_Up) {
+         sfxMove();
+         if ((VsMenuSelection) mn_804A04F0.hovered_selection == SEL_VS_MELEE) {
+-#if MU_MELEEVS  /* MeleeVS: the last row is the sixth */
++#ifdef MU_NATIVE  /* the Stage Builder row is the last */
++            mn_804A04F0.hovered_selection = SEL_VS_STAGEBUILDER;
++#elif MU_MELEEVS  /* MeleeVS: the last row is the sixth */
+             mn_804A04F0.hovered_selection = SEL_VS_MELEEVS;
+ #else
+             mn_804A04F0.hovered_selection = SEL_VS_NAME;
+@@ -2899,7 +2929,9 @@ void mn_8022D594(HSD_GObj* gp)
+     } else if (buttons & MenuInput_Down) {
+         sfxMove();
+         if ((VsMenuSelection) mn_804A04F0.hovered_selection ==
+-#if MU_MELEEVS  /* MeleeVS: the last row is the sixth */
++#ifdef MU_NATIVE  /* the Stage Builder row is the last */
++            SEL_VS_STAGEBUILDER
++#elif MU_MELEEVS  /* MeleeVS: the last row is the sixth */
+             SEL_VS_MELEEVS
+ #else
+             SEL_VS_NAME
+diff --git a/src/melee/mn/mnstagesel.c b/src/melee/mn/mnstagesel.c
+index 558d5a2..6f20347 100644
+--- a/src/melee/mn/mnstagesel.c
++++ b/src/melee/mn/mnstagesel.c
+@@ -760,6 +760,17 @@ void mnStageSel_80259C28(void)
+         return;
+     }
+ #ifdef MU_NATIVE
++    /* Stage Builder fork: the Custom stage tile and its list (stagebuilder_fork/sb_play.c), retail layout. */
++    if (mexsel_map == NULL && sb_sss_offered()) {
++        const int sb = sb_sss_input(mnStageSel_804D6CA0);
++        if (sb == -2) {
++            return;
++        }
++        if (sb >= 0) {
++            mnStageSel_804D6CAE = (u8) sb;
++            goto skip_randomize;
++        }
++    }
+     if (mexsel_map != NULL) {
+         if (!mnStageSel_MexPick()) {
+             return;
+@@ -1094,9 +1105,19 @@ void fn_8025A310(HSD_GObj* gobj)
+     }
+     HSD_JObjGetTranslation(jobj, &sp1C);
+     sp1C.x = 0.03f * mnStageSel_804D6CAC + sp1C.x;
++#ifdef MU_NATIVE
++    {
++        /* Stage Builder fork: the cursor may go on left of the icons to the Custom stage tile. */
++        const f32 left = (mexsel_map == NULL && sb_sss_offered()) ? sb_sss_left() : -27.0F;
++        if (left > sp1C.x) {
++            sp1C.x = left;
++        }
++    }
++#else
+     if (-27.0F > sp1C.x) {
+         sp1C.x = -27.0F;
+     }
++#endif
+     if (27.0F < sp1C.x) {
+         sp1C.x = 27.0F;
+     }
+@@ -1113,6 +1134,7 @@ void fn_8025A310(HSD_GObj* gobj)
+ #ifdef MU_NATIVE
+     mu_rui_sss_cur_x = sp1C.x;
+     mu_rui_sss_cur_y = sp1C.y;
++    sb_sss_cursor(sp1C.x, sp1C.y); /* Stage Builder fork: the Custom stage tile (stagebuilder_fork/sb_play.c) */
+     if (mexsel_map != NULL) {
+         mnStageSel_MexHover(&sp1C);
+         return;
+@@ -1196,6 +1218,15 @@ void fn_8025A560(HSD_GObj* gobj)
+             HSD_JObjSetTranslateX(jobj, 100.0F);
+         }
+     } else
++#endif
++#ifdef MU_NATIVE
++    if (sb_sss_frame(&sp10.x, &sp10.y, &sp10.z)) {
++        /* Stage Builder fork: the cursor is on the Custom stage tile */
++        HSD_JObjSetTranslateX(jobj, sp10.x);
++        HSD_JObjSetTranslateY(jobj, sp10.y);
++        HSD_JObjSetScaleX(jobj, sp10.z);
++        HSD_JObjSetScaleY(jobj, sp10.z);
++    } else
+ #endif
+     if (mnStageSel_804D6CAE < 0x16 && (mnStageSel_804D6CAE & 1) &&
+         mnStageSel_803F06D0[mnStageSel_804D6CAE].x8 == 0)
+@@ -1309,6 +1340,25 @@ static inline HSD_JObj* get_jobj(HSD_GObj* gobj)
+     return jobj;
+ }
+ 
++#ifdef MU_NATIVE
++/* Stage Builder fork: the Custom stage tile's icon, built like the special row's (its picture from the material
++ * animation, no joint animation, so stagebuilder_fork/sb_play.c can place and scale it). */
++static void mnStageSel_SbTile(void)
++{
++    HSD_GObj* gobj = GObj_Create(4, 5, 0x80);
++    HSD_JObj* jobj = HSD_JObjLoadJoint(DP(sss_models->icon_special.joint));
++    HSD_GObjObject_80390A70(gobj, HSD_GObj_JObjKind, jobj);
++    GObj_SetupGXLink(gobj, HSD_GObj_JObjCallback, 4, 0x83);
++    HSD_JObjAddAnimAll(jobj, NULL, DP(sss_models->icon_special.matanim_joint), NULL);
++    sb_sss_tile(jobj);
++}
++
++void mnStageSel_SbTileArt(HSD_JObj* jobj, int frame)
++{
++    do_anim(jobj, frame);
++}
++#endif
++
+ void mnStageSel_Scene_OnEnter(void* arg0)
+ {
+     HSD_JObj* spDC[0x13];
+@@ -1414,6 +1464,9 @@ void mnStageSel_Scene_OnEnter(void* arg0)
+ #endif
+             gobj->gxlink_prios = 0x11;
+             HSD_GObj_SetupProc(gobj, mn_8022BA1C, 5);
++#ifdef MU_NATIVE
++            sb_sss_enter(gobj); /* Stage Builder fork: no custom stage picked yet; the tile's text uses this camera */
++#endif
+         }
+ 
+         {
+@@ -1597,6 +1650,11 @@ void mnStageSel_Scene_OnEnter(void* arg0)
+                 break;
+             }
+         }
++#ifdef MU_NATIVE
++        if (sb_sss_offered()) {
++            mnStageSel_SbTile(); /* Stage Builder fork: the Custom stage tile (offline, online Direct) */
++        }
++#endif
+         }
+ 
+         {

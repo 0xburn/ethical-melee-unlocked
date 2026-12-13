@@ -10,10 +10,12 @@ BASE = '039c4bf4ca33338c35d21901ad19b7ede19d19ad'
 
 def prepare(decomp, archive=None):
     # Applied in order. meleevs-native.patch holds MeleeVS's own edits (#if MU_MELEEVS), kept apart
-    # so they stay readable and rebase on their own.
+    # so they stay readable and rebase on their own. stagebuilder-native.patch (this fork, last) attaches the
+    # Stage Builder's in-game editor to Battlefield and Final Destination (#ifdef MU_NATIVE).
     patches = [ROOT / 'sourceport/patches' / name
                for name in ('melee-native.patch', 'meleevs-native.patch', 'movement-assists-native.patch',
-                            'squad-falcon-20xx-native.patch', 'squad-random-stage-switches.patch')]
+                            'squad-falcon-20xx-native.patch', 'squad-random-stage-switches.patch',
+                            'stagebuilder-native.patch')]
     patches = [p for p in patches if p.exists()]
     def git(*args):
         return subprocess.run(['git', '-C', str(decomp), *args], capture_output=True, text=True)

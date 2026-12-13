@@ -853,6 +853,13 @@ int mu_test_vs_stage(void)
 {
     const char* v = mu_test_getenv("MELEE_TEST_VS_STAGE");
     int n = 0;
+    if (sb_session_active()) {
+        /* Stage Builder session: straight to its stage, as this test setting does, with the editor's base stage
+         * ready (made from the player's disc the first time, sb_base.c). */
+        n = sb_session_stage();
+        sb_base_prepare(n);
+        return n;
+    }
     if (v == NULL || *v < '0' || *v > '9') {
         return -1;
     }

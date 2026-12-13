@@ -2,9 +2,9 @@
 namespace wii_setup {
 constexpr UINT done = WM_APP + 81;
 constexpr wchar_t guide[] = L"https://melee-wii-yougame.pages.dev/beta";
-constexpr wchar_t file[] = L"MU-Wii-Setup-1.2.43.exe";
-constexpr char digest[] = "3d2480b2b0bc0776ca5b4fd558b6ca99ce49454e653e25fc45373dcbad908a31";
-constexpr uint64_t bytes = 3353600;
+constexpr wchar_t file[] = L"MU-Wii-Setup-1.2.44.exe";
+constexpr char digest[] = "c38fe54c4bd8653b378194cec1956cb17a63012e98b26498f267f2acfe21a18e";
+constexpr uint64_t bytes = 3355648;
 bool busy = false;
 
 bool launch(const std::filesystem::path& exe, const std::wstring& iso) {

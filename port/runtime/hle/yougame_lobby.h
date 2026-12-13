@@ -493,6 +493,7 @@ class Session {
   // The room has a password this host set (Create room's, 12-08): the launcher marks it locked for friends (12-11).
   bool sent_password() const { return password_sent_ && !opt_.password.empty(); }
   int64_t friends_restore_rev_ = -1;   // the state revision a Doubles-left room was turned back to Friends at
+  uint8_t extra_reopened_ = 0;         // seats 4 and 5 this host reopened once (bit per seat), see below
   bool doubles() const { return (known_ ? state_.mode : opt_.mode) == "doubles"; }
   Profile profile() const { return opt_.profile; }
   bool searching() const { return state_.searching; }
@@ -711,6 +712,19 @@ class Session {
       }
       if (opt_.room_size >= 2) for (int i = opt_.room_size; i < state_.size; ++i) if (state_.seats[i].kind == Kind::Open) {
         json f = open_seat_frame(i, state_.rev); f["kind"] = "closed"; shared(f); break;   // one a state, as Doubles
+      }
+      // KillerAndMX 12-12 ("5th player always says room is full", the room listed 2 extra players): a held room an older
+      // build set up as four seats keeps seats 4 and 5 closed, and the 4-door select never shows them to reopen. The host
+      // opens them once when the room is meant to hold them (its size, or all six). Seats 0 to 3 are the doors' own.
+      {
+        const int want = opt_.room_size >= 2 ? opt_.room_size : state_.size;
+        for (int i = 4; i < state_.size && i < want && i < 8; ++i)
+          if (state_.seats[i].kind == Kind::Closed && !(extra_reopened_ & (1u << i))) {
+            extra_reopened_ |= (uint8_t)(1u << i);
+            shared(open_seat_frame(i, state_.rev));
+            host::log("friends lobby: seat %d was closed by the room's older setup: opened (room of %d)", i, want);
+            break;   // one a state
+          }
       }
     }
     if (doubles() && is_host() && state_.setup.is_null() && !state_.searching) {

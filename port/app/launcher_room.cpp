@@ -195,13 +195,15 @@ void run(bool public_room, bool creating) {
         callbacks.launch(plan.variant, plan.arena, hosting, hosting ? ready_file : std::string());
       }
       if (launch_at) {
-        std::ifstream file(std::filesystem::u8path(ready_file));
-        std::string code; file >> code;
-        if (code == plan.arena) {
-          { std::lock_guard<std::mutex> lock(mutex); state.host_ready(); }
+        // Owner 12-13: Start opens a Friends room in the host's game (no arena). Its code, once the game hosts it,
+        // goes to every member, whose launcher opens their game into it.
+        const std::string code = callbacks.hosted_room ? callbacks.hosted_room() : std::string();
+        if (valid_code(code)) {
+          { std::lock_guard<std::mutex> lock(mutex); state.host_ready(code); }
+          rtrace("start: the host's game holds Friends room " + code);
           launch_at = 0; notify();
         } else if (GetTickCount64() - launch_at > 90000)
-          throw std::runtime_error("The host game could not open the arena. Close it and create the room again.");
+          throw std::runtime_error("Your game could not open the room. Close it and press Start again.");
       }
       flush(socket);
       json frame;

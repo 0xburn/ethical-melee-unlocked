@@ -199,17 +199,20 @@ void beta_rooms(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) 
   // the party card: no button here then; Leave room only when your room is one of the listed public rooms.
   bool listed = false;
   if (in_room) { const std::string c = launcher::room::current().code; for (const auto& r : d.rooms) if (r.code == std::wstring(c.begin(), c.end())) listed = true; }
-  if (!in_room || listed) {
+  (void)listed;
+  if (in_room && launcher::room::current().hosting() && !launcher::room::current().started) {
+    // Your room (Create room, or your party): Start opens everyone's game into one Friends room (owner 12-13); dark until
+    // a friend is in and every game can open. Leave room beside it.
+    const auto party = launcher::room::current();
+    const double cw = mw(dc, L"Start", 21) * 96.0 / dpi() + 40, cx = kRoomsL + kRoomsW - 18 - cw;
+    frame_button(dc, cx, rt + 14, cw, 32, L"Start", 21, A_PARTY_START, 0, !party.can_start());
+    if (!party.can_start()) hit(R(cx, rt + 14, cw, 32), A_PARTY_START, 0);   // dark still says why
+    const double lw = mw(dc, L"Leave room", 17) * 96.0 / dpi() + 24;
+    outline_button(dc, cx - 10 - lw, rt + 15, lw, 30, L"Leave room", false, false, A_LEAVE_ROOM, 0);
+  } else {
     const wchar_t* room_label = in_room ? L"Leave room" : L"Create room";
     const double cw = mw(dc, room_label, 21) * 96.0 / dpi() + 30, cx = kRoomsL + kRoomsW - 18 - cw;
     frame_button(dc, cx, rt + 14, cw, 32, room_label, 21, in_room ? A_LEAVE_ROOM : A_CREATE);
-  } else if (launcher::room::current().hosting()) {
-    // In your party (owner 12-08: "make a room with them in it"): the leader's Create room starts one game room with
-    // everyone in the party (each member's game opens into it); dark until a friend is in and every game can open.
-    const auto party = launcher::room::current();
-    const double cw = mw(dc, L"Create room", 21) * 96.0 / dpi() + 30, cx = kRoomsL + kRoomsW - 18 - cw;
-    frame_button(dc, cx, rt + 14, cw, 32, L"Create room", 21, A_PARTY_START, 0, !party.can_start());
-    if (!party.can_start()) hit(R(cx, rt + 14, cw, 32), A_PARTY_START, 0);   // dark still says why
   }
   hline(dc, kRoomsL + 1, rt + 59, kRoomsW - 2, P.soft_page);
   // Join belongs to the room directory, not to the public conversation.
@@ -884,9 +887,14 @@ void beta_create_go() {
   wchar_t pass[32] = {}; if (g_cr_pass) GetWindowTextW(g_cr_pass, pass, 25);
   if (g_cr_pass) ShowWindow(g_cr_pass, SW_HIDE);
   std::string p8; for (const wchar_t* c = pass; *c; ++c) if (*c >= 32 && *c < 127) p8 += (char)*c;
-  launcher::yglobby::set_room_settings_want(g_create.privacy, g_create.size, p8);
-  launcher::yglobby::create_room(g_create.privacy == 0);
-  toast(L"Starting the game: your room opens with these rules.");
+  // Owner 12-13 ("hold the room and play without even opening the game"): the room is held by this launcher and listed
+  // (Public, no password) with nobody's game open. Friends join it here; Start opens everyone's game into one Friends
+  // room with these rules (WM_APP_ROOM_LAUNCH). A password keeps the room off the list: it is joined by invite.
+  // The game's room needs no password then: only the room's members are given its code.
+  launcher::yglobby::set_room_settings_want(g_create.privacy, g_create.size, std::string());
+  launcher::room::open(std::string(), 0, g_create.privacy == 0 && p8.empty());
+  toast(p8.empty() && g_create.privacy == 0 ? L"Room created and listed. Press Start when everyone is in."
+                                            : L"Room created. Invite friends, then press Start.");
 }
 void beta_create_dialog(HDC dc, int W, int H) {
   if (!g_create.open) { if (g_cr_pass && IsWindowVisible(g_cr_pass)) ShowWindow(g_cr_pass, SW_HIDE); return; }

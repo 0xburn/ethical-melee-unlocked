@@ -8,6 +8,7 @@ struct Callbacks {
   std::function<void(int, const std::string&, bool, const std::string&)> launch;
   std::function<void()> changed;
   std::string version, directory;
+  std::function<std::string()> hosted_room;   // this PC's game: the Friends room it hosts now, "" while none (Start)
 };
 void init(Callbacks callbacks);
 void open(const std::string& code, int variant, bool public_room);

@@ -1222,7 +1222,14 @@ void act(int a, int arg) {
       launcher::yglobby::join_text(field, toast);
       return;
     }
-    case A_ROOM: if (arg >= 0 && arg < (int)d.rooms.size()) launcher::yglobby::join_text(d.rooms[arg].code, toast); return;
+    case A_ROOM:
+      if (arg < 0 || arg >= (int)d.rooms.size()) return;
+      if (d.rooms[arg].native_mode == L"mu-launcher") {   // a launcher-held room: joined here, no game until its Start
+        const std::wstring& c = d.rooms[arg].code; party_join(std::string(c.begin(), c.end()));
+        toast(L"You joined the room. The host's Start opens everyone's game.");
+        InvalidateRect(g_window, nullptr, FALSE); return;
+      }
+      launcher::yglobby::join_text(d.rooms[arg].code, toast); return;
     case A_WATCH: case A_WATCH_PLAYER:
       if (arg >= 0 && arg < (int)g_watch_codes.size() && !launcher::yglobby::repeat_press())
         toast(launcher::yglobby::watch(g_watch_codes[arg]));
@@ -1403,6 +1410,14 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         if (hover == g_hits.rend() || (hover->act != A_DM_PICK && hover->act != A_DM_PICK_KEEP && hover->act != A_DM_PICK_ITEM)) {
           g_pick_open = false;
           InvalidateRect(w, nullptr, FALSE);
+        }
+      }
+      if (std::getenv("MELEE_LAUNCHER_TEST")) {   // test runs: which button a click reached (launcher-script.log)
+        int found = -1; for (int i = (int)g_hits.size() - 1; i >= 0; --i) if (PtInRect(&g_hits[i].r, p)) { found = i; break; }
+        if (FILE* f = std::fopen("launcher-script.log", "ab")) {
+          std::fprintf(f, "  skin click %ld,%ld: %d hits, act %d arg %d, dialog %d\n", p.x, p.y, (int)g_hits.size(),
+                       found >= 0 ? g_hits[found].act : -1, found >= 0 ? g_hits[found].arg : -1, beta_create_showing() ? 1 : 0);
+          std::fclose(f);
         }
       }
       for (int i = (int)g_hits.size() - 1; i >= 0; --i) if (PtInRect(&g_hits[i].r, p)) {

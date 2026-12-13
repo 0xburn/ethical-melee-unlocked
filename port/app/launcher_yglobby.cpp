@@ -2915,6 +2915,7 @@ void set_room_settings_want(int privacy, int size, const std::string& pass) {
   g_settings_want = std::to_string(privacy) + "," + std::to_string(size) + "," + (h.empty() ? std::string("-") : h);
 }
 std::string take_room_settings_want() { return std::exchange(g_settings_want, std::string()); }
+bool room_settings_public() { return g_settings_want.rfind("0,", 0) == 0; }   // the dialog said Public (privacy 0)
 void create_room(bool is_public) {
   int want = is_public ? 1 : 0;
   g_public_want = want;
@@ -2949,6 +2950,20 @@ bool challenge(const std::string& username, std::wstring* say) {
   return code.find('#') != std::string::npos;
 }
 std::string take_challenge() { std::lock_guard<std::mutex> lk(g_board_mx); return std::exchange(g_challenge, std::string()); }
+// The Friends room this PC's game hosts now ("" otherwise): lobby-now.json, fresh, active and hosting.
+std::string hosted_friends_room() {
+  std::wstring file; { std::lock_guard<std::mutex> lk(g_board_mx); file = g_board_file; }
+  const size_t slash = file.find_last_of(L"\\/");
+  if (slash == std::wstring::npos) return {};
+  const std::filesystem::path path(file.substr(0, slash + 1) + L"lobby-now.json");
+  std::error_code ec;
+  const auto age = std::filesystem::file_time_type::clock::now() - std::filesystem::last_write_time(path, ec);
+  if (ec || age > std::chrono::seconds(10)) return {};
+  std::ifstream f(path);
+  const json j = f ? json::parse(f, nullptr, false) : json();
+  if (!j.is_object() || !j.value("active", false) || !j.value("hosting", false)) return {};
+  return j.value("code", std::string());
+}
 GameLobby game_lobby() {
   static GameLobby cached;
   static ULONGLONG at = 0;

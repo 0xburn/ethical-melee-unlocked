@@ -26,16 +26,18 @@ int main() {
       {{"code", "room67890123"}, {"mode", "default"}, {"players", 1}, {"size", 2}},
   });
   const auto parsed = parse(rooms);
-  assert(parsed.size() == 6);
+  assert(parsed.size() == 7);   // the launcher-held room is listed (12-13)
   assert(parsed[0].code == "room12345678" && parsed[0].players == 2 && parsed[0].size == 4);
   assert(parsed[0].name == "Friends room" && parsed[0].host == "Host" && parsed[0].rules == "Items off");
   assert(parsed[0].supported && parsed[0].joinable() && parsed[0].kind == Kind::Singles);
   assert(parsed[1].code == "room13572468" && parsed[1].kind == Kind::FreeForAll &&
          parsed[1].supported && parsed[1].joinable() && parsed[1].size == 6);
   assert(parsed[2].code == "room97531864" && parsed[2].kind == Kind::Teams && parsed[2].supported && parsed[2].joinable());
-  assert(parsed[3].kind == Kind::Teams && !parsed[3].supported && !parsed[3].joinable());
-  assert(parsed[4].mode == "singles" && parsed[4].size == 6 && parsed[4].supported && parsed[4].joinable());
-  assert(parsed[5].mode == "default" && !parsed[5].supported && !parsed[5].joinable());
+  assert(parsed[3].code == "oldroom12345" && parsed[3].mode == "mu-launcher" && parsed[3].supported && parsed[3].joinable() &&
+         parsed[3].kind == Kind::FreeForAll);
+  assert(parsed[4].kind == Kind::Teams && !parsed[4].supported && !parsed[4].joinable());
+  assert(parsed[5].mode == "singles" && parsed[5].size == 6 && parsed[5].supported && parsed[5].joinable());
+  assert(parsed[6].mode == "default" && !parsed[6].supported && !parsed[6].joinable());
   assert(parsed[0].mode == "singles");
   assert(::yougame::friends_room_contract::launcher_join_seats("singles", 2) == 2);
   assert(::yougame::friends_room_contract::launcher_join_seats("ffa", 6) == 6);

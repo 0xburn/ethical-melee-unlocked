@@ -140,7 +140,9 @@ struct State {
     const int proposed = data.value("variant", -1);
     const std::string target = data.value("arena", std::string());
     if (proposed < 0 || proposed > 3 || !valid_code(target)) return false;
-    if (configured && (variant != proposed || arena != target)) return false;
+    // Start (owner 12-13: no more arena): the host's game opens a Friends room and its code replaces the placeholder
+    // once, with "started"; any other change of room after configuration is refused.
+    if (configured && (variant != proposed || (arena != target && !(data.value("started", false) && !started)))) return false;
     const bool first_configuration = !configured;
     configured = true;
     variant = proposed; name = data.value("name", std::string("Room")); arena = target;
@@ -151,9 +153,10 @@ struct State {
     if (!can_start()) return false;
     launching = true; launch_due = true; error.clear(); return true;
   }
-  // Called after the host game has opened the arena. Guests then join an existing host.
-  void host_ready() {
+  // Called after the host game has opened its Friends room (its code: friends_room). Guests then join it.
+  void host_ready(const std::string& friends_room = {}) {
     if (!hosting() || !launching) return;
+    if (valid_code(friends_room)) arena = friends_room;
     launching = false; started = true; describe();
   }
 };

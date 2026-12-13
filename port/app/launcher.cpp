@@ -4019,24 +4019,23 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
       }
       settings_standby_stop();
-      const int saved_engine = g_engine;
-      const auto saved_vanilla = g_vanilla;
-      g_engine = ENGINE_SOURCE; g_vanilla.vanilla = false;
-      g_game_exe = source_exe_in(source_exe_dir());
-      g_yougame_launch_args = " --no-mod-autodetect --launcher-arena " + launch->code +
-          (launch->host ? " host " : " guest ") + "\"" +
-          (launch->ready_file.empty() ? "-" : launch->ready_file) + "\" --room-melee103 " +
-          (launch->variant == 3 ? "on" : "off");
-      const std::string disc = room_disc(launch->variant);
-      if (!disc.empty()) g_yougame_launch_args += " --mod-iso \"" + disc + "\"";
-      if (const std::string pass = launcher::yglobby::party_pass(launch->code); !pass.empty()) {   // the party's room password (12-11)
-        std::string hex; for (unsigned char c : pass) { char b[3]; std::snprintf(b, sizeof b, "%02x", c); hex += b; }
-        g_yougame_launch_args += " --room-pass " + hex;
-        log_line("party: the room's password goes with the game");
+      // Owner 12-13 ("no more older arena flow"): the room's Start opens a Friends room. The host's game opens it with
+      // the Create room dialog's rules; every member's launcher then opens their game into that room by its code
+      // (launcher_room.cpp reads the host game's room and hands it on).
+      if (launch->host) {
+        log_line("room: Start: your game opens the Friends room");
+        launcher::yglobby::create_room(launcher::yglobby::room_settings_public());
+      } else {
+        if (!::yougame::friends_room_contract::valid_code(launch->code)) { log_line("room: Start had no Friends room code"); return 0; }
+        log_line("room: Start: your game joins the host's Friends room");
+        if (g_playing || running_game_window()) {
+          if (!hand_friends_room_to_running_game(true, launch->code, 6, false, {}, {}, {}))
+            log_line("room: couldn't hand the join to the game already open");
+          return 0;
+        }
+        g_open_mode_args = " --join-friends-room " + launch->code + " 6";
+        start_game();
       }
-      launch_game_now();
-      g_yougame_launch_args.clear();
-      g_engine = saved_engine; g_vanilla = saved_vanilla;
       return 0;
     }
     case WM_APP_CACHE_WARM_DONE:
@@ -4388,7 +4387,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
         PostMessageW(hwnd, WM_APP_ROOM_LAUNCH, 0, (LPARAM)new RoomLaunch{variant, code, host, ready});
       },
       [hwnd] { PostMessageW(hwnd, WM_APP+57, 0, 0); },
-      std::string(MELEE_PORT_VERSION), g_dir});
+      std::string(MELEE_PORT_VERSION), g_dir, [] { return launcher::yglobby::hosted_friends_room(); }});
   launcher::skin::set_play_listed(play_yougame_on);   // YouGame has not listed this release: its button
   if (launcher::beta::kShips) launcher::skin::set_beta_switch([] { toggle_lobby_beta(); });
   launcher::skin::set_sb_downloads_switch(g_sb_downloads, [] { toggle_sb_downloads(); });

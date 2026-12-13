@@ -110,8 +110,9 @@ inline std::vector<Listing> parse(const json& rooms) {
     room.code = field(value, "code", 12);
     room.mode = field(value, "mode", 32);
     if (!valid_code(room.code) || room.mode.empty()) continue;
-    // This private rendezvous belongs to the retired launcher Arena surface.
-    if (room.mode == "mu-launcher") continue;
+    // A launcher-held room (owner 12-13: Create room holds the room in the launcher, no game open): listed and joined in
+    // the launcher; its Start opens everyone's game into one Friends room.
+    const bool launcher_room = room.mode == "mu-launcher";
     bool valid_mode = true;
     for (unsigned char c : room.mode)
       if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) valid_mode = false;
@@ -127,8 +128,9 @@ inline std::vector<Listing> parse(const json& rooms) {
     // Friends v2 declares "ffa" as its first mode and uses it for the admission ticket. Keep
     // accepting legacy "singles" listings during rollout, but don't classify the current native
     // room mode as unsupported just because its ticket no longer says "singles".
-    room.supported = (room.mode == "singles" || room.mode == "ffa" || room.mode == "squad") &&
-                     ::yougame::friends_room_contract::valid_seats(room.size);
+    room.supported = launcher_room || ((room.mode == "singles" || room.mode == "ffa" || room.mode == "squad") &&
+                     ::yougame::friends_room_contract::valid_seats(room.size));
+    if (launcher_room) room.kind = Kind::FreeForAll;
     out.push_back(std::move(room));
     if (out.size() == 50) break;
   }

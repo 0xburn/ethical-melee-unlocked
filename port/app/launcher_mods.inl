@@ -370,7 +370,13 @@ std::string size_text(uint64_t bytes) {
 void request_view();
 void post_refresh() { request_view(); if (g_window) PostMessageW(g_window, WM_MODS_REFRESH, 0, 0); }
 void set_status(const std::string& id, const std::string& text) {
-  { std::lock_guard<std::mutex> lock(g_mutex); g_status[id] = text; }
+  {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    // Every change of a mod's status goes to launcher.log too (12-14: "can't download 20XX training hack" came with
+    // logs that said nothing about the Mods page): Send logs then shows which step stopped.
+    if (g_status[id] != text) log_line("mods: %s: %s", id.c_str(), text.c_str());
+    g_status[id] = text;
+  }
   if (g_launcher_test) {   // the hidden test gate reads every status line from here
     static std::mutex log_mutex; std::lock_guard<std::mutex> lock(log_mutex);
     std::ofstream(fs::u8path(g_dir + "/mods-status.log"), std::ios::app) << id << '\t' << text << '\n';

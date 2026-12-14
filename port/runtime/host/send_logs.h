@@ -5,7 +5,7 @@
 // (scene, the last 12 s of netplay frames: ping, rollbacks, waits, inputs), the settings file and a picture
 // of the frame on screen. Typing the note afterwards never pushes the relevant lines out.
 //
-// Open it from Settings (Game, Help: Send logs), with F12, or with a controller: hold L + R + Z + D-pad Left
+// Open it from Settings (Game, Help: Send logs), with Shift+F12, or with a controller: hold L + R + Z + D-pad Left
 // for one second. The note is typed on the PC keyboard or with the controller's keyboard (A on the note).
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
@@ -24,7 +24,7 @@ void note(const char* text);
 // The controller that last pressed A (0 to 3): its keyboard types the note.
 int last_a_port();
 
-// F12 or the controller chord: open the dialog (and the settings panel under it) on the next frame.
+// Shift+F12 or the controller chord: open the dialog (and the settings panel under it) on the next frame.
 void request();
 bool take_request();
 

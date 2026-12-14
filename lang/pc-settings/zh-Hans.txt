@@ -740,7 +740,7 @@ Typing with the controller: START when done. = 用手柄输入：完成后按 ST
 Type the note with the controller = 用手柄输入备注
 Sending... = 正在发送...
 Send = 发送
-F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = F12 或 L + R + Z + 十字键左（按住）可随时打开此窗口。
+Shift+F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = Shift+F12 或 L + R + Z + 十字键左（按住）可随时打开此窗口。
 PC settings = PC 设置
 F1 or Esc: return to game = F1 或 Esc：返回游戏
 MELEE UNLOCKED  /  SETTINGS = MELEE UNLOCKED  /  设置
@@ -1640,7 +1640,7 @@ The pause camera turns all the way down, left and right and zooms much further. 
 Boot to character select = 直接启动到角色选择
 The game starts at the character select, past the title screen and menus\n(the Boot to CSS code). = 游戏跳过标题画面和菜单,直接从角色选择开始\n(Boot to CSS 代码)。
 %s\nOffline only: off in online matches. Source Port (on the Static Recomp, add the\nGecko code itself). = %s\n仅限离线:在线对战中关闭。Source Port(在 Static Recomp 上请自行添加\n该 Gecko 代码)。
-Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = 把刚发生的情况发给我们:游戏日志、最近 90 秒、你的设置和一张\n屏幕截图,并附上说明。F12 或 L + R + Z + 十字键左(按住)可随时打开。
+Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. Shift+F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = 把刚发生的情况发给我们:游戏日志、最近 90 秒、你的设置和一张\n屏幕截图,并附上说明。Shift+F12 或 L + R + Z + 十字键左(按住)可随时打开。
 Turn off vibration for GameCube adapters and Xbox controllers, including online play. = 关闭 GameCube 适配器和 Xbox 手柄的震动,包括在线游戏。
 Adapter port = 适配器端口
 Nobody = 无人

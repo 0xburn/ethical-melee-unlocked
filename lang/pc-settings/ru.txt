@@ -740,7 +740,7 @@ Typing with the controller: START when done. = Ввод с контроллер�
 Type the note with the controller = Ввести заметку с контроллера
 Sending... = Отправка...
 Send = Отправить
-F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = F12 или L + R + Z + крестовина влево (удерживать) открывает это откуда угодно.
+Shift+F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = Shift+F12 или L + R + Z + крестовина влево (удерживать) открывает это откуда угодно.
 PC settings = Настройки ПК
 F1 or Esc: return to game = F1 или Esc: вернуться в игру
 MELEE UNLOCKED  /  SETTINGS = MELEE UNLOCKED  /  НАСТРОЙКИ
@@ -1640,7 +1640,7 @@ The pause camera turns all the way down, left and right and zooms much further. 
 Boot to character select = Запуск сразу в выбор персонажа
 The game starts at the character select, past the title screen and menus\n(the Boot to CSS code). = Игра начинается с выбора персонажа, минуя заставку и меню\n(код Boot to CSS).
 %s\nOffline only: off in online matches. Source Port (on the Static Recomp, add the\nGecko code itself). = %s\nТолько офлайн: выключено в онлайн-матчах. Source Port (в Static Recomp добавьте\nсам код Gecko).
-Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = Отправьте нам, что сейчас произошло: журнал игры, последние 90 секунд, ваши настройки и\nснимок экрана с заметкой. F12 или L + R + Z + крестовина влево (удерживать) открывает это где угодно.
+Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. Shift+F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = Отправьте нам, что сейчас произошло: журнал игры, последние 90 секунд, ваши настройки и\nснимок экрана с заметкой. Shift+F12 или L + R + Z + крестовина влево (удерживать) открывает это где угодно.
 Turn off vibration for GameCube adapters and Xbox controllers, including online play. = Отключает вибрацию адаптеров GameCube и контроллеров Xbox, включая онлайн.
 Adapter port = Порт адаптера
 Nobody = Никто

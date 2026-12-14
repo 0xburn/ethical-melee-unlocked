@@ -744,7 +744,9 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (w == VK_F1 && !(l & (1 << 30))) g_escape_press.store(true);
       } else {
         if (w == VK_F1 && !(l & (1 << 30))) g_settings_toggle.store(true);
-        if (w == VK_F12 && !(l & (1 << 30))) send_logs::request();   // Send logs (send_logs.h)
+        // Shift+F12 (owner 12-14): F12 alone is Steam's screenshot key and what a Share button is often mapped to, and
+        // opened Send logs at every press (a 1.0.80 report).
+        if (w == VK_F12 && !(l & (1 << 30)) && (GetKeyState(VK_SHIFT) & 0x8000)) send_logs::request();   // Send logs (send_logs.h)
         if (w == VK_F11 && !(l & (1 << 30))) g_legacy_settings_toggle.store(true);
         if (w == VK_ESCAPE && !(l & (1 << 30))) g_escape_press.store(true);   // the in-game menu, same rules as F1
       }

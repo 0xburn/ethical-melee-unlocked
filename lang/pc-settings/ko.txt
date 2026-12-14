@@ -740,7 +740,7 @@ Typing with the controller: START when done. = 컨트롤러로 입력 중: 끝�
 Type the note with the controller = 컨트롤러로 메모 입력
 Sending... = 보내는 중...
 Send = 보내기
-F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = F12 또는 L + R + Z + 방향 패드 왼쪽(길게)으로 어디서나 엽니다.
+Shift+F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = Shift+F12 또는 L + R + Z + 방향 패드 왼쪽(길게)으로 어디서나 엽니다.
 PC settings = PC 설정
 F1 or Esc: return to game = F1 또는 Esc: 게임으로 돌아가기
 MELEE UNLOCKED  /  SETTINGS = MELEE UNLOCKED  /  설정
@@ -1640,7 +1640,7 @@ The pause camera turns all the way down, left and right and zooms much further. 
 Boot to character select = 캐릭터 선택으로 바로 시작
 The game starts at the character select, past the title screen and menus\n(the Boot to CSS code). = 타이틀 화면과 메뉴를 건너뛰고 캐릭터 선택에서 시작합니다\n(Boot to CSS 코드).
 %s\nOffline only: off in online matches. Source Port (on the Static Recomp, add the\nGecko code itself). = %s\n오프라인 전용: 온라인 경기에서는 꺼짐. Source Port(Static Recomp에서는\nGecko 코드를 직접 추가하세요).
-Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = 방금 일어난 일을 보내 주세요: 게임 로그, 최근 90초, 설정, 화면\n그림과 메모. F12나 L + R + Z + 십자키 왼쪽(누르고 있기)으로 어디서든 엽니다.
+Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. Shift+F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = 방금 일어난 일을 보내 주세요: 게임 로그, 최근 90초, 설정, 화면\n그림과 메모. Shift+F12나 L + R + Z + 십자키 왼쪽(누르고 있기)으로 어디서든 엽니다.
 Turn off vibration for GameCube adapters and Xbox controllers, including online play. = GameCube 어댑터와 Xbox 컨트롤러의 진동을 끕니다(온라인 포함).
 Adapter port = 어댑터 포트
 Nobody = 없음

@@ -740,7 +740,7 @@ Typing with the controller: START when done. = コントローラーで入力中
 Type the note with the controller = コントローラーでメモを入力
 Sending... = 送信中...
 Send = 送信
-F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = F12、またはL + R + Z + 十字左（長押し）でどこからでも開けます。
+Shift+F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = Shift+F12、またはL + R + Z + 十字左（長押し）でどこからでも開けます。
 PC settings = PC設定
 F1 or Esc: return to game = F1またはEsc：ゲームに戻る
 MELEE UNLOCKED  /  SETTINGS = MELEE UNLOCKED  /  設定
@@ -1640,7 +1640,7 @@ The pause camera turns all the way down, left and right and zooms much further. 
 Boot to character select = キャラ選択から起動
 The game starts at the character select, past the title screen and menus\n(the Boot to CSS code). = タイトル画面とメニューを飛ばしてキャラ選択から始まります\n(Boot to CSS コード)。
 %s\nOffline only: off in online matches. Source Port (on the Static Recomp, add the\nGecko code itself). = %s\nオフライン専用: オンライン試合ではオフ。Source Port(Static Recomp では\nGecko コード自体を追加してください)。
-Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = 今起きたことを送ってください: ゲームのログ、直近90秒、設定、画面の\n画像とメモ。F12 か L + R + Z + 十字キー左(長押し)でどこからでも開けます。
+Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. Shift+F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = 今起きたことを送ってください: ゲームのログ、直近90秒、設定、画面の\n画像とメモ。Shift+F12 か L + R + Z + 十字キー左(長押し)でどこからでも開けます。
 Turn off vibration for GameCube adapters and Xbox controllers, including online play. = GameCube アダプターと Xbox コントローラーの振動をオフにします(オンラインでも)。
 Adapter port = アダプターのポート
 Nobody = なし

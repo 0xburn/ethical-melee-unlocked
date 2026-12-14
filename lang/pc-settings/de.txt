@@ -740,7 +740,7 @@ Typing with the controller: START when done. = Tippen mit dem Controller: START,
 Type the note with the controller = Notiz mit dem Controller tippen
 Sending... = Wird gesendet...
 Send = Senden
-F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = F12 oder L + R + Z + Steuerkreuz links (halten) öffnet dies überall.
+Shift+F12 or L + R + Z + D-pad Left (hold) opens this from anywhere. = Shift+F12 oder L + R + Z + Steuerkreuz links (halten) öffnet dies überall.
 PC settings = PC-Einstellungen
 F1 or Esc: return to game = F1 oder Esc: zurück zum Spiel
 MELEE UNLOCKED  /  SETTINGS = MELEE UNLOCKED  /  EINSTELLUNGEN
@@ -1640,7 +1640,7 @@ The pause camera turns all the way down, left and right and zooms much further. 
 Boot to character select = Direkt zur Charakterwahl starten
 The game starts at the character select, past the title screen and menus\n(the Boot to CSS code). = Das Spiel startet in der Charakterwahl, vorbei an Titelbildschirm und Menüs\n(der Boot-to-CSS-Code).
 %s\nOffline only: off in online matches. Source Port (on the Static Recomp, add the\nGecko code itself). = %s\nNur offline: in Online-Matches aus. Source Port (im Static Recomp füge den\nGecko-Code selbst hinzu).
-Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = Schick uns, was gerade passiert ist: das Spiel-Log, die letzten 90 Sekunden, deine Einstellungen und ein\nBild des Bildschirms, mit einer Notiz. F12 oder L + R + Z + Steuerkreuz links (halten) öffnet es überall.
+Send us what just happened: the game log, the last 90 seconds, your settings and a\npicture of the screen, with a note. Shift+F12 or L + R + Z + D-pad Left (hold) opens it anywhere. = Schick uns, was gerade passiert ist: das Spiel-Log, die letzten 90 Sekunden, deine Einstellungen und ein\nBild des Bildschirms, mit einer Notiz. Shift+F12 oder L + R + Z + Steuerkreuz links (halten) öffnet es überall.
 Turn off vibration for GameCube adapters and Xbox controllers, including online play. = Schaltet die Vibration für GameCube-Adapter und Xbox-Controller aus, auch online.
 Adapter port = Adapter-Port
 Nobody = Niemand

@@ -1232,12 +1232,23 @@ static HSD_GObj* squad_icon_create(u8 ck, u8 color, f32 x, f32 y, f32 z,
  * the tag joint); the tag box joint gives the menu's depth, so the icons sit
  * just in front of it. False if the tag is not built yet. */
 #define SQUAD_ROW_DROP 2.5f /* tag text bottom to icon centre: the plate drawn round the name reaches about 1 unit below its text, then the icon half-height and a gap */
+/* The select's name tag text, only while it is one of the screen's live texts (1.0.80 crash: a rebuilt select still
+ * held the last screen's tag data, and its freed text read as 1.0f, in squad_banners). Display only. */
+static bool squad_tag_text_live(const CSSTagData* tag)
+{
+    HSD_Text* t;
+    if (tag == NULL || tag->text == NULL) return false;
+    for (t = HSD_SisLib_804D7978; t != NULL; t = t->next)
+        if (t == tag->text) return true;
+    return false;
+}
+
 static bool squad_online_row_spot(f32* x, f32* y, f32* z)
 {
     CSSTagData* tag = mnCharSel_803F0E8C[0].data;
     HSD_JObj* box = NULL;
     Vec3 at;
-    if (tag == NULL || tag->text == NULL) {
+    if (!squad_tag_text_live(tag)) {
         return false;
     }
     *x = tag->text->pos_x + tag->text->box_size_x * tag->text->font_size.x / 2.0f;
@@ -1550,7 +1561,7 @@ static void squad_banners(void)
         }
         if (text == NULL) {
             CSSTagData* tag = mnCharSel_803F0E8C[p].data;
-            if (tag == NULL || tag->text == NULL) {
+            if (!squad_tag_text_live(tag)) {
                 continue;
             }
             text = squad_texts[p] = HSD_SisLib_803A6754(0, squad_canvas);
@@ -1787,7 +1798,7 @@ static void squad_falcon_frame(bool enabled)
         }
         if (!text && show && squad_canvas >= 0) {
             CSSTagData* tag = mnCharSel_803F0E8C[p].data;
-            if (!tag || !tag->text) continue;
+            if (!squad_tag_text_live(tag)) continue;
             text = squad_falcon_tags[p] = HSD_SisLib_803A6754(0, squad_canvas);
             if (!text) continue;
             text->pos_x = tag->text->pos_x - 1.86f;

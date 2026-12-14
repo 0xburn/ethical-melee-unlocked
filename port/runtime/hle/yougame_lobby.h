@@ -248,7 +248,7 @@ class Session {
       if (!x.squad) { saved_rules_ = x; saved_rules_ok_ = true; }
       x = Rules{}; x.meleevs = true; x.teams = true; x.stocks = 3; x.minutes = 8;   // MeleeVS's own defaults
       int filled = 0, humans = 0;
-      for (const auto& seat : state_.seats) if (seat.kind != Kind::Open) {
+      for (const auto& seat : state_.seats) if (seat.kind != Kind::Open && seat.kind != Kind::Closed) {   // a closed seat is nobody
         ++filled; if (seat.kind == Kind::Human) ++humans;
       }
       if (humans != 2 || filled != 4) {
@@ -275,7 +275,7 @@ class Session {
         saved_rules_ = r; saved_rules_ok_ = true;
         r.squad = true; r.teams = false; r.time = false; r.stocks = 4;
         int filled = 0, humans = 0;
-        for (const auto& seat : state_.seats) if (seat.kind != Kind::Open) {
+        for (const auto& seat : state_.seats) if (seat.kind != Kind::Open && seat.kind != Kind::Closed) {   // a closed seat is nobody
           ++filled; if (seat.kind == Kind::Human) ++humans;
         }
         if (filled != 2 || humans != 2) {

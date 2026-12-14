@@ -1310,7 +1310,8 @@ void own_door_mark(const Frame& f) {
   const float s6 = f.six_doors ? 0.9f : 1.0f;
   const float px = 18 * k * s6, zp = 15 * k * s6, pw = 30 * k * s6, ph = 18 * k * s6, gap = 8 * k * s6;
   const float tw = practice_menu::text_width(px, "Controls");
-  const float total = pw + gap + tw + (f.six_doors ? 5.0f : 12.4f) * k * s6;
+  // The pair's own width (owner 12-13: "the controls part isn't aligned": an extra 12.4 units pushed it left of the name).
+  const float total = pw + gap + tw;
   const float sx = (bar.x0 + bar.x1 - total) / 2, cy = (bar.y0 + bar.y1) / 2;
   dl()->AddRectFilled(ImVec2(sx, cy - ph / 2), ImVec2(sx + pw, cy + ph / 2), IM_COL32(96, 84, 236, 255), ph / 2);
   const float zw = practice_menu::text_width(zp, "Z");

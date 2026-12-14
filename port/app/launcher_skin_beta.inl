@@ -869,20 +869,30 @@ double beta_party(HDC dc, const launcher::yglobby::Data& d, double x0, double y)
     hit(R(mx + 4, my - 2, sw - 8, 54), A_PARTY_INVITE, 0);
     return y + bh + 10;
   }
-  const double bx = x0, bw = 247, bh = 122;
+  // Invited and not in yet (ten minutes at most): a dim slot each, "Invited" under the name
+  g_invites.erase(std::remove_if(g_invites.begin(), g_invites.end(), [&](const PendingInvite& i) {
+    if (GetTickCount64() - i.at > 600000) return true;
+    for (const auto& m : lobby.members) if (_wcsicmp(bare_name(w(m.name)).c_str(), bare_name(i.name).c_str()) == 0) return true;   // in now (names with or without #tag)
+    return false; }), g_invites.end());
+  // Everyone in the party shows (owner 12-13: "I can only see 3 slots when there's 6 players"): four a row, the card
+  // growing a row at a time; a party of up to four entries looks as before.
+  const int cap_now = lobby.capacity > 0 ? lobby.capacity : 6;
+  const int entries = (int)lobby.members.size() + (int)g_invites.size() + ((int)lobby.members.size() < cap_now ? 1 : 0);
+  const int per_row = 4, rows = std::max(1, (entries + per_row - 1) / per_row);
+  const double bx = x0, bw = 247, bh = 122 + (rows - 1) * 70.0;
   pf13_panel(dc, bx, y, bw, bh);
   tx(dc, L"Your party", bx + 13, y + 15, g_f13b, kOk);
   const int cap = lobby.capacity > 0 ? lobby.capacity : 6;
   tx(dc, std::to_wstring(lobby.members.size()) + L"/" + std::to_wstring(cap), bx + 13 + text_w(dc, g_f13b, L"Your party") * 96.0 / dpi() + 6, y + 16, g_f11, P.dim);
   outline_button(dc, bx + bw - 76, y + 9, 64, 24, L"Leave", false, false, A_LEAVE_ROOM, 0);
-  double mx = bx + 10; const double my = y + 44;
+  double mx = bx + 10; double my = y + 44;
   const std::string host = lobby.host.empty() ? std::string() : lobby.host;
   int shown = 0;
   // owner 12-06: names fit (they cut to "Shadow..." with room to spare): the slots share the card's width
-  const int slots = std::min(4, std::min(3, (int)lobby.members.size()) + (int)g_invites.size() + ((int)lobby.members.size() < cap ? 1 : 0));
+  const int slots = std::min(per_row, entries);
+  auto next_slot = [&] { if (shown % per_row == 0) { mx = bx + 10; my += 70; } };   // after ++shown: a full row starts the next
   const double sw = std::min(76.0, (bw - 20) / std::max(1, slots));
   for (const auto& m : lobby.members) {
-    if (shown == 3) break;
     const std::wstring name = w(m.name);
     int main = -1; std::string pic;   // their main and picture when the online list knows them (you included)
     auto same = [&](const std::wstring& a) { return _wcsicmp(bare_name(a).c_str(), bare_name(name).c_str()) == 0; };
@@ -890,20 +900,14 @@ double beta_party(HDC dc, const launcher::yglobby::Data& d, double x0, double y)
     else for (const auto& pl : d.players) if (same(pl.name) || same(pl.code)) { main = pl.main; pic = pl.avatar; break; }
     avatar(dc, main, mx + (sw - 32) / 2, my, 32, pic, name);   // the letter the online list shows when there is no picture (12-11: grey heads)
     if (!host.empty() && m.name == host) tx(dc, L"★", mx + (sw + 32) / 2 - 4, my - 6, g_f12, kTier[2]);
-    party_name(dc, bare_name(name), mx, my + 36, sw, shown, P.text);
+    party_name(dc, bare_name(name), mx, my + 36, sw, shown % per_row, P.text);
     const bool leader = !host.empty() && m.name == host;
     tx(dc, leader ? L"Leader" : lobby.in_match ? L"In a match" : m.ready ? L"Ready" : L"Waiting", mx, my + 52, g_f11, leader || m.ready ? kOk : kAmber, sw, DT_CENTER);
-    mx += sw; ++shown;
+    mx += sw; ++shown; next_slot();
   }
-  // Invited and not in yet (ten minutes at most): a dim slot each, "Invited" under the name
-  g_invites.erase(std::remove_if(g_invites.begin(), g_invites.end(), [&](const PendingInvite& i) {
-    if (GetTickCount64() - i.at > 600000) return true;
-    for (const auto& m : lobby.members) if (_wcsicmp(bare_name(w(m.name)).c_str(), bare_name(i.name).c_str()) == 0) return true;   // in now (names with or without #tag)
-    return false; }), g_invites.end());
   // 12-06 (owner's pick: a greyed "Invited" slot with the friend's stock icon and a timer): their icon, greyed by the
   // card's own colour over it, and the minutes left under the name
   for (const auto& inv : g_invites) {
-    if (shown == 4) break;
     int main = -1; std::string pic;
     for (const auto& pl : d.players) if (_wcsicmp(pl.name.c_str(), inv.name.c_str()) == 0 || _wcsicmp(pl.code.c_str(), std::wstring(inv.user.begin(), inv.user.end()).c_str()) == 0) { main = pl.main; pic = pl.avatar; break; }
     avatar(dc, main, mx + (sw - 32) / 2, my, 32, pic, inv.name);
@@ -915,13 +919,13 @@ double beta_party(HDC dc, const launcher::yglobby::Data& d, double x0, double y)
       const BLENDFUNCTION bf{AC_SRC_OVER, 0, 150, 0};
       AlphaBlend(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, tint, 0, 0, 1, 1, bf);
     }
-    party_name(dc, bare_name(inv.name), mx, my + 36, sw, shown, P.dim);
+    party_name(dc, bare_name(inv.name), mx, my + 36, sw, shown % per_row, P.dim);
     const ULONGLONG left_ms = 600000 - std::min<ULONGLONG>(600000, GetTickCount64() - inv.at);
     wchar_t t[24]; std::swprintf(t, 24, L"Invited %d:%02d", (int)(left_ms / 60000), (int)(left_ms / 1000 % 60));
     tx(dc, t, mx - 4, my + 52, g_f11, kAmber, sw + 8, DT_CENTER);   // 4 px inside the card at the fourth slot (56 apart)
-    mx += sw; ++shown;
+    mx += sw; ++shown; next_slot();
   }
-  if (shown < 4 && (int)lobby.members.size() < cap) {   // Invite: your room's code to paste to a friend (the game's invite opens there)
+  if ((int)lobby.members.size() < cap) {   // Invite: your room's code to paste to a friend (the game's invite opens there)
     open_seat(dc, mx + (sw - 32) / 2, my, 32); tx(dc, L"+", mx + (sw - 32) / 2, my + 6, g_f15, P.accent, 32, DT_CENTER);
     tx(dc, L"Invite", mx, my + 36, g_f12, P.accent, sw, DT_CENTER);
     hit(R(mx + 4, my - 2, sw - 8, 54), A_PARTY_INVITE, 0);

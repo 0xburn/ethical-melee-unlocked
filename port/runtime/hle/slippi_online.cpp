@@ -4552,7 +4552,8 @@ FriendsRoomView friends_room_view() {
       out.host_name = view.state.seats[(size_t)view.state.host].name;
     for (int i = 0; i < out.capacity && i < yougame::lobby::kSeatsMax; ++i) {
       const auto& seat = view.state.seats[(size_t)i];
-      if (seat.kind == yougame::lobby::Kind::Open) continue;
+      // A closed seat is nobody (KillerAndMX 12-13: "6 players when there's only 4", a room of four closes seats 4 and 5).
+      if (seat.kind == yougame::lobby::Kind::Open || seat.kind == yougame::lobby::Kind::Closed) continue;
       FriendsRoomView::Member member;
       member.seat = i;
       member.local_index = seat.local_index;

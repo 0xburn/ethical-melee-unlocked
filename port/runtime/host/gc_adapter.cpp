@@ -1171,6 +1171,20 @@ uint8_t g2_report[37] = {};
 bool g2_have = false;
 Origin g2_origin[4];
 std::atomic<bool> g2_started{false}, g2_stop{false};
+// Waited for at shutdown (1.0.79 crash report: the game closing ended the USB library while this thread was listing
+// devices with it, in ntdll under libusb_get_device_list). Its pauses end at once when the game stops.
+std::thread g2_thread;
+std::mutex g2_wait_mutex;
+std::condition_variable g2_wake;
+void g2_pause() {
+  std::unique_lock<std::mutex> lk(g2_wait_mutex);
+  g2_wake.wait_for(lk, std::chrono::seconds(2), [] { return g2_stop.load(); });
+}
+void gcadapter2_stop() {
+  { std::lock_guard<std::mutex> lk(g2_wait_mutex); g2_stop.store(true); }
+  g2_wake.notify_all();
+  if (g2_thread.joinable() && g2_thread.get_id() != std::this_thread::get_id()) g2_thread.join();
+}
 void second_adapter_thread() {
   while (!g2_stop.load()) {
     libusb_device* first = nullptr;
@@ -1186,7 +1200,7 @@ void second_adapter_thread() {
       }
       if (list) libusb_free_device_list(list, 1);
     }
-    if (!h) { std::this_thread::sleep_for(std::chrono::seconds(2)); continue; }
+    if (!h) { g2_pause(); continue; }
 #ifndef _WIN32
     libusb_set_auto_detach_kernel_driver(h, 1);
 #endif
@@ -1194,7 +1208,7 @@ void second_adapter_thread() {
     int wrote = 0;
     if (libusb_claim_interface(h, 0) != 0 || libusb_interrupt_transfer(h, 0x02, &start, 1, &wrote, 1000) != 0) {
       libusb_close(h);
-      std::this_thread::sleep_for(std::chrono::seconds(2));
+      g2_pause();
       continue;
     }
     log("gc adapter: a second adapter is connected: its sockets are offered to players 5 and 6");
@@ -1222,8 +1236,8 @@ uint32_t gcadapter2_poll(PadState out[4]) {
   if (options.no_gc_adapter) adapter2_test_start();
   else if (yougame::stdio_bridge() || !g_running.load()) return 0;
   else if (!g2_started.exchange(true)) {
-    std::atexit([] { g2_stop.store(true); });
-    std::thread(second_adapter_thread).detach();
+    g2_thread = std::thread(second_adapter_thread);
+    std::atexit(gcadapter2_stop);   // an exit that skips gcadapter_shutdown still ends the thread before its object goes
   }
   std::lock_guard<std::mutex> lk(g2_mutex);
   if (!g2_have) return 0;
@@ -1372,6 +1386,7 @@ void gcadapter_test_script_start() {
 }
 
 void gcadapter_shutdown() {
+  gcadapter2_stop();   // the second adapter's thread first: it uses g_ctx, which ends below
   if (g_test_thread.joinable()) { g_test_run.store(false); g_test_thread.join();
 #ifdef _WIN32
     timeEndPeriod(1);

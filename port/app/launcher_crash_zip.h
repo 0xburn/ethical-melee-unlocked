@@ -43,6 +43,9 @@ inline constexpr Part kParts[] = {
   {"lobby.log", true, 512 * 1024},
   // The launcher's own lines (launcher.cpp log_line): why a Play started no game, and what the YouGame
   // connection did at start and on Connect, with why it failed.
+  // The launcher's own crash (launcher.cpp launcher_crash_filter) and its slow paints (launcher_skin.cpp, over 50 ms).
+  {"launcher-crash.txt", true, 64 * 1024},
+  {"launcher-paint.log", true, 64 * 1024},
   {"launcher.log", true, 256 * 1024},
   {"launcher-yougame.log", true, 256 * 1024},
   // What the last update did (update.bat writes it beside the launcher): where an update stopped.

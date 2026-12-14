@@ -172,10 +172,10 @@ int main() {
   const char* check_string = "123456789";
   CHECK(launcher::crash::crc32((const uint8_t*)check_string, 9) == 0xCBF43926u);
   CHECK(reference_crc32((const uint8_t*)check_string, 9) == 0xCBF43926u);
-  CHECK(std::size(launcher::crash::kParts) == 9);   // crash text, the last session, the one before it, Linux error output, the lobby,
-                                                  // the launcher's log and its YouGame log, the update log, the SHFFL media window
+  CHECK(std::size(launcher::crash::kParts) == 11);   // crash text, the last session, the one before it, Linux error output, the lobby,
+                                                  // the launcher's crash and slow paints, its log and its YouGame log, the update log, the SHFFL media window
   {  // the SHFFL media window's log is read from its own folder under the game's
-    const auto& m = launcher::crash::kParts[8];
+    const auto& m = launcher::crash::kParts[10];
     CHECK(std::string(m.name) == "media_window.log" && !m.launcher_folder);
     CHECK(launcher::crash::part_path(m, "G", "L") == std::string("G") + ::kPathSep + "Mods" + ::kPathSep + "Plugins" +
           ::kPathSep + "SHFFL" + ::kPathSep + "User" + ::kPathSep + "MediaWeb" + ::kPathSep + "media_window.log");

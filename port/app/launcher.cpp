@@ -3525,6 +3525,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
               if (focus) { SendMessageW(focus, WM_SETFOCUS, 0, 0); for (char c : t) { PostMessageW(focus, WM_CHAR, (WPARAM)(unsigned char)c, 1); Sleep(30); } } Sleep(250); }
             else if (op == "key") { int vk = 0; ss >> vk; HWND w = focus ? focus : g_main; PostMessageW(w, WM_KEYDOWN, vk, 1); PostMessageW(w, WM_KEYUP, vk, 0xC0000001); Sleep(250); }
             else if (op=="hub") {int n=0;ss>>n;SendMessageW(g_main,WM_APP+184,n,0);Sleep(150);}
+            else if (op == "crash") { volatile int* nowhere = nullptr; *nowhere = 1; }   // tests: the launcher's crash file
             else if (op == "capture") { std::string n; ss >> n; SendMessageW(g_main, WM_APP + 73, 0, (LPARAM)new std::string(n + ".bmp")); }
             else if (op == "look") { int l = 0; ss >> l; SendMessageW(g_main, WM_APP + 74, l, 0); Sleep(500); }
             else if (op == "size") {   // the client area becomes w x h (96 dpi px), as a player dragging the border
@@ -4312,6 +4313,41 @@ static void note_last_update() {
   for (const auto& line : lines) launcher::lobby::log("update: " + line);
 }
 
+// The launcher's own crash (12-13: two players' launchers closed after signing in to YouGame and nothing said why):
+// where it stopped, as module+offset frames, in launcher-crash.txt beside launcher.log; Send logs carries it.
+static LONG WINAPI launcher_crash_filter(EXCEPTION_POINTERS* info) {
+  static volatile LONG entered = 0;
+  if (InterlockedExchange(&entered, 1)) return EXCEPTION_CONTINUE_SEARCH;
+  FILE* f = std::fopen("launcher-crash.txt", "w");
+  if (!f) return EXCEPTION_CONTINUE_SEARCH;
+  const EXCEPTION_RECORD* er = info->ExceptionRecord;
+  auto where = [](DWORD64 at, char* out, size_t n) {
+    HMODULE m = nullptr; char name[MAX_PATH] = "?";
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)at, &m))
+      GetModuleFileNameA(m, name, MAX_PATH);
+    const char* leaf = std::strrchr(name, '\\') ? std::strrchr(name, '\\') + 1 : name;
+    std::snprintf(out, n, "%s+0x%llX", leaf, (unsigned long long)(at - (DWORD64)m));
+  };
+  char line[400];
+  where((DWORD64)er->ExceptionAddress, line, sizeof line);
+  std::fprintf(f, "LAUNCHER CRASH: exception %08lX at %s, version %s, thread %lu\n", er->ExceptionCode, line, MELEE_PORT_VERSION,
+               GetCurrentThreadId());
+  if (er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2)
+    std::fprintf(f, "%s address %016llX\n", er->ExceptionInformation[0] ? "writing" : "reading", (unsigned long long)er->ExceptionInformation[1]);
+  CONTEXT c = *info->ContextRecord;
+  for (int frame = 0; frame < 32 && c.Rip; ++frame) {
+    where(c.Rip, line, sizeof line);
+    std::fprintf(f, "stack %2d: %s\n", frame, line);
+    DWORD64 image = 0;
+    PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &image, nullptr);
+    if (!fn) { __try { c.Rip = *(const DWORD64*)c.Rsp; c.Rsp += 8; } __except (EXCEPTION_EXECUTE_HANDLER) { break; } continue; }
+    void* handler_data = nullptr; DWORD64 establisher = 0;
+    __try { RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, c.Rip, fn, &c, &handler_data, &establisher, nullptr); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { break; }
+  }
+  std::fclose(f);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   // The hidden copy that talks to the YouGame app for the launcher (no window): answers and exits.
   if (int code = 0; launcher::yougame::app::helper_main(cmdline, &code)) return code;
@@ -4320,6 +4356,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
   g_dir = narrow(exe); g_dir.resize(g_dir.find_last_of("\\/"));
   SetCurrentDirectoryW(widen(g_dir).c_str());
+  SetUnhandledExceptionFilter(launcher_crash_filter);
   g_dpi = (int)GetDpiForSystem();
   NONCLIENTMETRICSW ncm{sizeof ncm}; SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
   LOGFONTW lf = ncm.lfMessageFont;

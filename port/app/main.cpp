@@ -1120,7 +1120,9 @@ static bool graphics_driver_module(const char* path) {
   const char* name = std::strrchr(path, '\\') ? std::strrchr(path, '\\') + 1 : path;
   for (const char* driver : {"nvoglv64.dll", "nvwgf2umx.dll", "nvd3dumx.dll", "nvldumdx.dll", "amdvlk64.dll", "amdxx64.dll",
                              "amdxc64.dll", "atio6axx.dll", "atiumd6a.dll", "igvk64.dll", "igd10iumd64.dll", "igd12umd64.dll",
-                             "igxelpicd64.dll", "vulkan-1.dll"})
+                             "igxelpicd64.dll", "vulkan-1.dll",
+                             // Direct3D 12 itself (1.0.80 report 12-14: D3D12Core.dll faulted in ~D3D12Backend after "exit requested")
+                             "d3d12.dll", "D3D12Core.dll"})
     if (_stricmp(name, driver) == 0) return true;
   return false;
 }

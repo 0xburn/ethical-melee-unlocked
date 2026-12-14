@@ -21,6 +21,7 @@ struct Frame {
   bool ranked = false;       // Ranked's select (its rank block sits under the name)
   bool six_doors = false;
   int menu_door = -1, menu_row = 0; bool menu_host = false;   // KP2's door menu, while open
+  unsigned char door_waiting = 0;   // MeleeVS rotation: doors whose person waits for the next game (green team): "Next game"
   unsigned char door_ready = 0;   // the beta: doors whose player locked a fighter in (bit per door): "Ready" on the card
   unsigned char open_doors = 0;   // IV2: drawn doors with nobody in them (bit per door)
   int own_door = -1;          // this player's door on a room's select (PZ2's mark), -1 none

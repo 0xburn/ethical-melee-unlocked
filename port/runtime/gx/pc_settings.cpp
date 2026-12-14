@@ -5598,8 +5598,14 @@ static void draw_chat(RenderOptions& options) {
     f.open_doors = (unsigned char)(((f.six_doors ? 0x3Fu : 0x0Fu) & ~taken));
   }
   if (f.many_doors && host::lobby_beta()) {   // "Ready" on the cards (owner 12-05, as Brawl Online shows it)
-    for (const auto& m : slippi::online::friends_room_view().members)
-      if (m.picked && m.seat >= 0 && m.seat < 6 && m.local_index == 0) f.door_ready |= (unsigned char)(1u << m.seat);
+    const auto room = slippi::online::friends_room_view();
+    for (const auto& m : room.members) {
+      if (m.seat < 0 || m.seat >= 6 || m.local_index != 0) continue;
+      // MeleeVS rotation (owner 12-14): a person on the green team sits this game out: "Next game" on their card.
+      if (room.native_mode == "meleevs" && m.kind == "human" && m.team == 2)   // yougame::lobby::kMeleeVsBenchTeam
+        f.door_waiting |= (unsigned char)(1u << m.seat);
+      else if (m.picked) f.door_ready |= (unsigned char)(1u << m.seat);
+    }
   }
   if (f.many_doors || friends_lobby) {   // LS2, and VR3's tabs on the Rules screen (the select's doors are gone there)
     std::vector<uint8_t> panel;

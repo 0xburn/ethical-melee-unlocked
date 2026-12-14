@@ -1353,7 +1353,7 @@ void open_door_bars(const Frame& f) {
 }
 
 void door_ready(const Frame& f) {
-  if (!f.css || !f.many_doors || !f.door_ready) return;
+  if (!f.css || !f.many_doors || !(f.door_ready | f.door_waiting)) return;
   const float gw = f.game_x1 - f.game_x0, gh = f.game_y1 - f.game_y0;
   if (gw < 100 || gh < 100) return;
   practice_menu::font_ensure();
@@ -1361,20 +1361,21 @@ void door_ready(const Frame& f) {
   auto X = [&](float x) { return select_left(f) + (x - 64.0f * 1280.0f / 1440.0f) * k; };
   auto Y = [&](float y) { return f.game_y0 + y * k; };
   for (int door = 0; door < (f.six_doors ? 6 : 4); ++door) {
-    if (!(f.door_ready & (1u << door)) || (f.menu_own && f.menu_door == door)) continue;
+    if (!((f.door_ready | f.door_waiting) & (1u << door)) || (f.menu_own && f.menu_door == door)) continue;
+    const char* word = (f.door_waiting & (1u << door)) ? "Next game" : "Ready";
     const float left = f.six_doors ? 135.0f + 171.5f * door : 135.0f + 257.5f * door, w = f.six_doors ? 158.0f : 240.0f;
     const float x0 = X(left + 4), x1 = X(left + w - 4), y0 = Y(640), y1 = Y(712);
     dl()->AddRectFilledMultiColor(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0),
                                   IM_COL32(0, 0, 0, 0), IM_COL32(0, 0, 0, 0));
     dl()->AddRectFilled(ImVec2(x0, y0 + 8 * k), ImVec2(x1, y1 - 8 * k), IM_COL32(0, 0, 0, 120));
-    const float px = (f.six_doors ? 34.0f : 44.0f) * k, tw = practice_menu::text_width(px, "Ready");
+    const float px = (f.six_doors ? (word[0] == 'N' ? 26.0f : 34.0f) : (word[0] == 'N' ? 36.0f : 44.0f)) * k, tw = practice_menu::text_width(px, word);
     const float tx = (x0 + x1) / 2 - tw / 2, ty = (y0 + y1) / 2 - px / 2;
     for (int o = 0; o < 8; ++o) {   // the outline
       const float dx = (o % 3 - 1) * 2.5f * k, dy = (o / 3 - 1) * 2.5f * k;
       if (dx == 0 && dy == 0) continue;
-      practice_menu::text(dl(), tx + dx, ty + dy, px, IM_COL32(20, 24, 40, 255), "Ready", 0.0f, false);
+      practice_menu::text(dl(), tx + dx, ty + dy, px, IM_COL32(20, 24, 40, 255), word, 0.0f, false);
     }
-    practice_menu::text(dl(), tx, ty, px, IM_COL32(255, 255, 255, 255), "Ready", 0.0f, false);
+    practice_menu::text(dl(), tx, ty, px, IM_COL32(255, 255, 255, 255), word, 0.0f, false);
   }
 }
 

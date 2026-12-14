@@ -105,6 +105,9 @@ struct Plan {
   bool rules_x_on = false;
   int64_t rules_x_revision = 0;
   std::array<uint8_t, 11> rules_x{};
+  // MeleeVS rotation: the people who sat this match out (green team), last in the result Rooms takes (it wants every
+  // participant ranked).
+  std::vector<std::string> waiting;
 };
 
 inline Plan refuse(const char* why) { Plan p; p.why = why; return p; }
@@ -112,8 +115,25 @@ inline Plan refuse(const char* why) { Plan p; p.why = why; return p; }
 // The setup this machine plays, or why it can't. `me` is this player's room id. A digest the setup
 // froze for this machine's own seat must be the one this machine has (Rooms compared every seat's
 // with each other; this compares them with what this game actually runs).
-inline Plan plan(const Setup& s, const std::string& me, const std::string& settings_digest = {},
+// MeleeVS rotation (owner 12-14): the waiting player's own game plays no port of this match (plan returns this why).
+inline constexpr const char* kMeleeVsBenched = "meleevs_waiting";
+inline Plan plan(const Setup& s_in, const std::string& me, const std::string& settings_digest = {},
                  const std::string& card_digest = {}, Profile profile = Profile::FriendsV2, const std::string& squad_budget = {}) {
+  // MeleeVS: people on the green team wait for the next game. Every machine drops their seats from the frozen setup
+  // the same way (ports renumbered in order), so the two people and two CPUs playing build the same match.
+  Setup s = s_in;
+  std::vector<std::string> waiting_ids;
+  if (s.rules.meleevs) {
+    std::vector<SetupSeat> play;
+    bool waiting = false;
+    for (const auto& x : s.seats) {
+      if (x.kind == Kind::Human && x.pick.team == kMeleeVsBenchTeam) { if (x.id == me) waiting = true; waiting_ids.push_back(x.id); continue; }
+      play.push_back(x);
+    }
+    if (waiting) { Plan p; p.why = kMeleeVsBenched; p.match_id = s.match_id; return p; }
+    for (size_t i = 0; i < play.size(); ++i) play[i].port = (int)i;
+    s.seats = std::move(play);
+  }
   if (profile == Profile::FriendsV2) {
     const auto friends = native_friends_declaration();
     if (!mode_rules_ok(friends, s.mode, s.rules)) return refuse("mode rules");
@@ -168,6 +188,7 @@ inline Plan plan(const Setup& s, const std::string& me, const std::string& setti
   if (!stage_ok(s.stage)) return refuse("stage");
   if (!rules_ok(s.rules)) return refuse("rules");
   Plan p;
+  p.waiting = waiting_ids;
   std::string own_connection = me;
   for (const auto& x : s.seats)
     if (x.kind == Kind::Human && x.local_index == 0 && x.id == me && !x.connection_id.empty()) own_connection = x.connection_id;
@@ -491,12 +512,14 @@ inline json finish_report(const Plan& p, const Outcome& o) {
     for (int port = 0; port < p.ports; ++port) if ((forfeit >> port) & 1u) order.push_back(port);
     json ranking = json::array();
     for (int port : order) ranking.push_back(p.ids[port]);
+    for (const auto& id : p.waiting) ranking.push_back(id);   // MeleeVS rotation: who sat out, last
     json r = head;
     if (p.declared_match) {
       // Every player in the match, first place first: a lobby room takes only this (game-lobby
       // normalizeOutcome), a queue room reads `teams` first when it is there.
       r["ranking"] = json::array();
       for (int port : order) if (p.port[port].kind == Kind::Human) r["ranking"].push_back(p.ids[port]);
+      for (const auto& id : p.waiting) r["ranking"].push_back(id);   // MeleeVS rotation: who sat out, last
       if (p.rules.teams) {
         json teams = json::array(); std::set<int> seen;
         for (int port : order) {
@@ -506,6 +529,7 @@ inline json finish_report(const Plan& p, const Outcome& o) {
           for (int i : order) if (p.port[i].pick.team == team && p.port[i].kind == Kind::Human) members.push_back(p.ids[i]);
           if (!members.empty()) teams.push_back(members);
         }
+        if (!p.waiting.empty()) teams.push_back(p.waiting);   // their own team (green), last
         r["teams"] = teams;
       }
     } else r["ranking"] = ranking;

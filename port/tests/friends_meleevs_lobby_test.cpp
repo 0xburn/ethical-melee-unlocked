@@ -58,7 +58,7 @@ int main() {
   // The declaration: a 4-seat teams mode with no Squad flag, and the rules object Rooms checks keeps its keys.
   const auto d = native_friends_declaration();
   const FriendsMode* m = find_friends_mode(d, kMeleeVsMode);
-  CHECK(m && m->min_players == 4 && m->max_players == 4 && m->teams && !m->squad);
+  CHECK(m && m->min_players == 4 && m->max_players == 6 && m->teams && !m->squad);   // up to two waiting (rotation)
   CHECK(friends_declaration_json()["modes"].size() == 6);
   CHECK(!rules_json(meleevs_rules()).count("meleevs"));
   CHECK(valid_outgoing(rules_frame(meleevs_rules(), 0, kMeleeVsMode), Profile::FriendsV2));
@@ -80,6 +80,30 @@ int main() {
   { auto s = decode(frozen(), Profile::FriendsV2).setup; s.rules.teams = false;
     CHECK(plan(s, "b", {}, {}, Profile::FriendsV2).why == "meleevs_two_players"); }
 
+  // Rotation (owner 12-14): a third person on the green team waits. Every machine leaves their seat out of the match
+  // (the same 4 ports, renumbered in order) and the waiting player's own game plays no port.
+  {
+    json f = frozen(); json third = {{"seat", 4}, {"port", 2}, {"kind", "human"}, {"char", 15}, {"color", 0}, {"team", kMeleeVsBenchTeam},
+                                     {"id", "c"}, {"name", "c"}};
+    f["seats"].insert(f["seats"].begin() + 2, third);
+    for (size_t i = 0; i < f["seats"].size(); ++i) f["seats"][i]["port"] = (int)i;
+    const auto in = decode(f, Profile::FriendsV2); CHECK(!in.why);
+    const Plan pb = plan(in.setup, "b", {}, {}, Profile::FriendsV2);
+    CHECK(pb.ok && pb.ports == 4 && pb.humans == 2 && pb.port[2].kind == Kind::Cpu && pb.port[2].id == "cpu:2");
+    CHECK(pb.waiting.size() == 1 && pb.waiting[0] == "c");   // ranked last in the result Rooms takes
+    const Plan pc = plan(in.setup, "c", {}, {}, Profile::FriendsV2);
+    CHECK(!pc.ok && pc.why == kMeleeVsBenched && pc.match_id == "meleevs-test");
+    // The same third person on a playing team is still 3 people.
+    f["seats"][2]["team"] = 1; CHECK(!plan(decode(f, Profile::FriendsV2).setup, "b", {}, {}, Profile::FriendsV2).ok);
+    // The room: Start's MeleeVS check counts only who plays.
+    Session host(options()); json st = room(meleevs_rules(), kMeleeVsMode);
+    st["seats"][4] = st["seats"][1]; st["seats"][4]["seat"] = 4; st["seats"][4]["id"] = "c"; st["seats"][4]["name"] = "c";
+    st["seats"][4]["pick"]["team"] = kMeleeVsBenchTeam;
+    host.receive(st); frames(host);
+    CHECK(host.can_start() != StartBlock::MeleeVsTwoPlayers);
+    st["seats"][4]["pick"]["team"] = 1; host.receive(st); frames(host);
+    CHECK(host.can_start() == StartBlock::MeleeVsTwoPlayers);
+  }
   // The host's cycle: Normal > Teams > Squad Strike > MeleeVS > Normal (Squad Strike only with its admission).
   {
     Session host(options()); json st = room(Rules{}, "ffa"); host.receive(st); frames(host);

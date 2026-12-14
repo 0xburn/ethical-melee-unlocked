@@ -37,6 +37,9 @@ inline bool integer_at(const json& o, const char* key, int64_t lo, int64_t hi);
 struct Rules;
 
 inline constexpr const char* kMeleeVsMode = "meleevs";
+// MeleeVS rotation (owner 12-14, FLiiNcHy: "is MeleeVS rotation possible"): a person on the third team (green) waits
+// for the next game in the room. Every machine leaves those seats out of the match it builds (lobby::plan).
+inline constexpr int kMeleeVsBenchTeam = 2;
 struct FriendsMode {
   std::string id;
   int min_players = 2, max_players = 6;
@@ -60,7 +63,7 @@ inline FriendsDeclaration native_friends_declaration() {
     {"doubles", 2, 4, true, false, {{"cpus", true}, {"queueTeams", 2}, {"gameSeats", 1}, {"startAfter", 30}, {"ranked", false}, {"rated", true}}},
     {"teams", 2, 6, true, false, {{"cpus", true}, {"queueTeams", 2}, {"gameSeats", 1}}},
     {"singles", 2, 2, false, false, {{"cpus", false}, {"bestOf", 3}, {"winsRequired", 2}}},
-    {std::string(kMeleeVsMode), 4, 4, true, false, {{"cpus", true}, {"ranked", false}}}
+    {std::string(kMeleeVsMode), 4, 6, true, false, {{"cpus", true}, {"ranked", false}}}   // up to two waiting for the next game
   };
   return out;
 }

@@ -3097,11 +3097,19 @@ static void mu_friends4_css_frame(void)
         if (test_humans != NULL && *test_humans && humans < test_humans[0] - '0') test_stage = NULL;
         /* MELEE_TEST_LOBBY_MELEEVS (the host's hook, slippi_online): and only once the room's mode is MeleeVS. */
         if (mu_test_getenv("MELEE_TEST_LOBBY_MELEEVS") != NULL && !(mu_f4.view.mode & MU_LOBBY_M_MELEEVS)) test_stage = NULL;
+        {   /* tests: why the host's START is not offered, each time it changes */
+            static int said = -1;
+            if (test_stage != NULL && mu_f4.view_ok && mu_f4_host() && (int) mu_f4.view.block_hint != said) {
+                said = (int) mu_f4.view.block_hint;
+                OSReport("friends lobby test: START hint %d, %d people\n", said, humans);
+            }
+        }
         if (test_stage != NULL && *test_stage && mu_f4.view_ok && mu_f4_host() && !mu_f4.leaving &&
             (mu_f4.view.block_hint == MU_LOBBY_HINT_PRESS_START ||
              (mu_f4_doubles() && (mu_f4.view.block_hint == MU_LOBBY_HINT_START_SEARCH ||
                                   mu_f4.view.block_hint == MU_LOBBY_HINT_START_PARTNER)))) {
-            if (++ready_frames == 60) (void) mu_friends4_css_start(HSD_PAD_START, mnCharSel_804D6CF2 == 0);
+            /* MELEE_TEST_LOBBY_TEAM picks through the room, not the door: the room's own pick check (the hint) stands in */
+            if (++ready_frames == 60) (void) mu_friends4_css_start(HSD_PAD_START, mnCharSel_804D6CF2 == 0 || mu_test_getenv("MELEE_TEST_LOBBY_TEAM") != NULL);
         } else {
             ready_frames = 0;
         }

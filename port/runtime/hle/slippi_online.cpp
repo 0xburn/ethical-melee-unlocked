@@ -5069,20 +5069,55 @@ static bool lobby_command(const uint8_t* p, uint32_t n, std::vector<uint8_t>& q)
         static int64_t acted = -1;
         if (!s.is_host() || !s.lobby_open() || s.rev() == acted) return;
         const auto& st = s.state();
-        if (st.seats[0].kind != lb::Kind::Human || st.seats[1].kind != lb::Kind::Human ||
-            !st.seats[0].picked || !st.seats[1].picked) return;
-        if (!st.rules.meleevs) { acted = s.rev(); if (s.cycle_mode()) host::log("friends lobby test: MeleeVS mode step"); return; }
-        if (st.seats[0].pick.team == st.seats[1].pick.team) return;   // the people pick their own team colours
+        // From whatever the room holds (a room kept from an earlier run included): the first two people not waiting
+        // (green) play, two CPUs assist them, one on each of their teams.
+        int people[2] = {-1, -1}, np = 0, cpus[2] = {-1, -1}, nc = 0, open = -1;
+        for (int i = 0; i < st.size && i < lb::kSeatsMax; ++i) {
+          const auto& x = st.seats[(size_t)i];
+          if (x.kind == lb::Kind::Human && np < 2 && !(st.rules.meleevs && x.picked && x.pick.team == lb::kMeleeVsBenchTeam)) people[np++] = i;
+          else if (x.kind == lb::Kind::Cpu && nc < 2) cpus[nc++] = i;
+          else if (x.kind == lb::Kind::Cpu) {   // a CPU an earlier run left beyond the two assists: its seat opens
+            acted = s.rev(); s.open_seat(i); host::log("friends lobby test: extra CPU seat %d opened", i + 1); return;
+          }
+          else if (x.kind == lb::Kind::Open && open < 0) open = i;
+        }
+        if (np < 2) return;
+        // The mode first (the cycle passes Squad Strike, which clears picks), then the picks.
+        if (!st.rules.meleevs) {   // straight to MeleeVS (the mode cycle passes Squad Strike, which clears every pick)
+          lb::Rules r; r.meleevs = true; r.teams = true; r.stocks = 3; r.minutes = 8;
+          acted = s.rev(); if (s.set_rules(r)) host::log("friends lobby test: MeleeVS mode step"); return;
+        }
+        const auto& p0 = st.seats[(size_t)people[0]]; const auto& p1 = st.seats[(size_t)people[1]];
+        if (!p0.picked || !p1.picked || p0.pick.team == p1.pick.team) return;   // the people pick their own team colours
+        if (nc < 2) {
+          if (open < 0) return;
+          acted = s.rev(); s.set_cpu(open, 9); host::log("friends lobby test: CPU assist seat %d", open + 1); return;
+        }
         const int chars[2] = {a, b};
         for (int i = 0; i < 2; ++i) {
-          const int seat = 2 + i;
-          if (st.seats[seat].kind != lb::Kind::Cpu) { acted = s.rev(); s.set_cpu(seat, 9); host::log("friends lobby test: CPU assist seat %d", seat + 1); return; }
-          const lb::Pick want{chars[i], 0, st.seats[i].pick.team};
-          if (!st.seats[seat].picked || st.seats[seat].pick != want) {
-            acted = s.rev(); s.cpu_pick(seat, want);
-            host::log("friends lobby test: CPU assist %d picks %d on team %d", seat + 1, want.ch, want.team); return;
+          const lb::Pick want{chars[i], 0, st.seats[(size_t)people[i]].pick.team};
+          const auto& c = st.seats[(size_t)cpus[i]];
+          if (!c.picked || c.pick != want) {
+            acted = s.rev(); s.cpu_pick(cpus[i], want);
+            host::log("friends lobby test: CPU assist %d picks %d on team %d", i + 3, want.ch, want.team); return;
           }
         }
+      });
+    }
+    // Tests only (MELEE_TEST_LOBBY_TEAM=<team>): once the room is in MeleeVS and this player has picked, the pick moves
+    // to that team (2: waiting for the next game, MeleeVS rotation runs of three people).
+    static const char* test_team = host::test_env::getenv("MELEE_TEST_LOBBY_TEAM");
+    if (op == MU_LOBBY_OP_READ && test_team && *test_team && lobby.control) {
+      // "<team>,<char>": the fighter it picks when it has none (Squad Strike's turn in the mode cycle clears picks).
+      const int team = std::atoi(test_team), ch = std::strchr(test_team, ',') ? std::atoi(std::strchr(test_team, ',') + 1) : 2;
+      lobby.control->post([team, ch](lb::Session& s) {
+        static int64_t acted = -1;
+        const int me = s.my_seat();
+        if (me < 0 || !s.lobby_open() || s.rev() == acted || !s.state().rules.meleevs) return;
+        const auto& seat = s.state().seats[(size_t)me];
+        if (seat.picked && seat.pick.team == team) return;
+        lb::Pick p = seat.picked ? seat.pick : lb::Pick{ch, 0, team}; p.team = team; acted = s.rev();
+        if (s.pick(p)) host::log("friends lobby test: this player's pick moves to team %d", team);
       });
     }
     // PEEK (the select's close, a LEAVE right behind it) never takes the parked room back.

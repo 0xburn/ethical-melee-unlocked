@@ -15,6 +15,7 @@
 #endif
 #include <ctime>
 #include <windows.h>
+#include <tlhelp32.h>
 #include <windowsx.h>
 #include <commdlg.h>
 #include <commctrl.h>
@@ -335,6 +336,35 @@ HWND running_game_window(bool source_only = false) {
     return TRUE;
   }, (LPARAM)&f);
   return f.w;
+}
+// Any game program of this install running, by process, not by window (two players 12-13/12-14: "my game keeps
+// updating itself during play", "it closed and showed the update"; a launcher opened while the game ran found no
+// window of it and installed under it). melee_source*.exe / melee_port*.exe whose file is in this install's folder or
+// any folder under it (Versions\\ included).
+bool game_process_running() {
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return false;
+  std::wstring root = widen(g_dir);
+  for (auto& c : root) c = (wchar_t)towlower(c);
+  if (!root.empty() && root.back() != L'\\') root += L'\\';
+  PROCESSENTRY32W e{sizeof e};
+  bool found = false;
+  for (BOOL ok = Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e)) {
+    std::wstring exe = e.szExeFile;
+    for (auto& c : exe) c = (wchar_t)towlower(c);
+    if (exe.rfind(L"melee_source", 0) != 0 && exe.rfind(L"melee_port", 0) != 0) continue;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID);
+    if (!h) continue;
+    wchar_t path[MAX_PATH] = {}; DWORD n = MAX_PATH;
+    if (QueryFullProcessImageNameW(h, 0, path, &n)) {
+      std::wstring p(path);
+      for (auto& c : p) c = (wchar_t)towlower(c);
+      found = p.rfind(root, 0) == 0;
+    }
+    CloseHandle(h);
+  }
+  CloseHandle(snap);
+  return found;
 }
 // A game this install left open while the launcher was closed (owner 12-08: chat stayed "Chat unavailable", the launcher
 // "not answering"): its bridge token died with the old launcher. This launcher takes the game as its own: the build is
@@ -3075,13 +3105,13 @@ void refresh_updater() {
     // Install updates automatically: no question, only while no game runs (it waits for the game to close). A game this
     // launcher did not start (the YouGame app's, one already open) counts too: installing under it dropped the player
     // out of an online match (player report 12-11, "makes it so you dc in a game").
-    if (!g_playing && !g_building && !running_game_window()) {
+    if (!g_playing && !g_building && !running_game_window() && !game_process_running()) {
       g_update_prompted = true;
       settings_standby_stop();
       host::updater::download_and_install();
       st = host::updater::state();
     }
-  } else if (st == State::UpdateAvailable && !g_update_prompted && !g_playing && !running_game_window()) {   // asked once the game is closed
+  } else if (st == State::UpdateAvailable && !g_update_prompted && !g_playing && !running_game_window() && !game_process_running()) {   // asked once the game is closed
     g_update_prompted = true;
     std::string text = "Melee Unlocked " + host::updater::latest_version() + " is available (you have " MELEE_PORT_VERSION ").\n\nUpdate now? The game folder is updated in place; settings, saves and replays are kept.\n\nNo keeps this version; the Update button stays on the Play page.";
     bool always = false;
@@ -3525,6 +3555,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
               if (focus) { SendMessageW(focus, WM_SETFOCUS, 0, 0); for (char c : t) { PostMessageW(focus, WM_CHAR, (WPARAM)(unsigned char)c, 1); Sleep(30); } } Sleep(250); }
             else if (op == "key") { int vk = 0; ss >> vk; HWND w = focus ? focus : g_main; PostMessageW(w, WM_KEYDOWN, vk, 1); PostMessageW(w, WM_KEYUP, vk, 0xC0000001); Sleep(250); }
             else if (op=="hub") {int n=0;ss>>n;SendMessageW(g_main,WM_APP+184,n,0);Sleep(150);}
+            else if (op == "gamecheck") log_line("test: a game of this install is %srunning (by process)", game_process_running() ? "" : "not ");   // tests
             else if (op == "crash") { volatile int* nowhere = nullptr; *nowhere = 1; }   // tests: the launcher's crash file
             else if (op == "capture") { std::string n; ss >> n; SendMessageW(g_main, WM_APP + 73, 0, (LPARAM)new std::string(n + ".bmp")); }
             else if (op == "look") { int l = 0; ss >> l; SendMessageW(g_main, WM_APP + 74, l, 0); Sleep(500); }

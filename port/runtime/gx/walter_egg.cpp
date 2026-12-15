@@ -408,15 +408,6 @@ ImVec2 to_screen(const View3& v, V3 w) {
 }
 double face_depth(const View3& v, const Face& f) { return v.hands_depth * (1.0 - 0.22 * f.depth); }
 
-void tilt_vertices(const Frame& fr, ImDrawList* list, int first_vertex) {
-  if (!list || first_vertex >= list->VtxBuffer.Size) return;
-  const View3 v = view3(fr);
-  if (!v.tilted) return;
-  for (int i = std::max(0, first_vertex); i < list->VtxBuffer.Size; ++i) {
-    ImDrawVert& p = list->VtxBuffer[i];
-    p.pos = to_screen(v, to_world(v, p.pos.x, p.pos.y, v.hands_depth));
-  }
-}
 
 // A new face of this kind; at the limit, the oldest one nobody holds leaves to make room.
 void add_face(int which, const Frame& fr, const Hands& hands) {
@@ -618,6 +609,17 @@ void draw_face(ImDrawList* dl, Face& f, const Frame& fr, const Pictures& pic, co
 }
 
 }  // namespace
+
+// Outside the file's own namespace: pc_settings.cpp calls it (the room board turns with the menu camera).
+void tilt_vertices(const Frame& fr, ImDrawList* list, int first_vertex) {
+  if (!list || first_vertex >= list->VtxBuffer.Size) return;
+  const View3 v = view3(fr);
+  if (!v.tilted) return;
+  for (int i = std::max(0, first_vertex); i < list->VtxBuffer.Size; ++i) {
+    ImDrawVert& p = list->VtxBuffer[i];
+    p.pos = to_screen(v, to_world(v, p.pos.x, p.pos.y, v.hands_depth));
+  }
+}
 
 void watch_pads(const host::PadState pads[4]) {
   if (!css_visible_now()) {

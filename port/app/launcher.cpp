@@ -2357,11 +2357,9 @@ void select_tab(int idx) {
   const bool skin_full = launcher::skin::shown() && !launcher::skin::is_compact();
   if (previous != idx) log_line("page: %d -> %d%s", previous, idx, launcher::skin::shown() ? (skin_full ? " (Brawl Online look)" : " (beside its sidebar)") : "");   // what opened which page
   if (g_main && previous != idx) {
-    set_resizable(false);
+    // Beside the skin's sidebar the window keeps its frame too: a thinner one would change the page's size.
+    if (!(g_lobby_beta || launcher::skin::shown())) set_resizable(false);
     RECT size{0,0,S(idx==2?LOBBY_W:(idx==3?REPLAY_W:(idx==4?MODS_W:WIN_W))),S(idx==2?LOBBY_H:(idx==3?REPLAY_H:(idx==4?MODS_H:WIN_H)))};
-    // Owner 12-15 ("still scaling issues when pressing different categories"): beside the skin's sidebar every page has
-    // one size, the largest page's, so the window never changes when a page is picked.
-    if (g_lobby_beta || launcher::skin::shown()) size = RECT{0, 0, S(std::max({LOBBY_W, REPLAY_W, MODS_W})), S(std::max({LOBBY_H, REPLAY_H, MODS_H}))};
     AdjustWindowRect(&size,WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,FALSE);
     int width=size.right-size.left, height=size.bottom-size.top;
     // The hidden test launcher (MELEE_LAUNCHER_TEST) stays off the desktop at its full size.
@@ -2375,8 +2373,10 @@ void select_tab(int idx) {
     // consistent"): beside the skin's sidebar every page keeps the window's size (never below what the page needs), so
     // the sidebar is laid out the same on every page.
     if (g_lobby_beta || launcher::skin::shown()) {   // the skin is hidden for a moment while pages change
-      width = std::max(width, int(current.right - current.left));
-      height = std::max(height, int(current.bottom - current.top));
+      // Owner 12-15 ("still scaling issues when pressing different categories"): the window the Play page has (its
+      // own size, or the one the player gave it) is kept exactly; the pages lay out inside it.
+      width = int(current.right - current.left);
+      height = int(current.bottom - current.top);
       if (work.right > work.left && work.bottom > work.top) { width = std::min(width, int(work.right - work.left)); height = std::min(height, int(work.bottom - work.top)); }
     }
     int x=current.left,y=current.top;

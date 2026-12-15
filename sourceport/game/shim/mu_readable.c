@@ -1,47 +1,58 @@
 /* Whether the game may read a byte at an address (1.0.85 crash: menu text ran its cursor to 0x0BFFFF4A, an address
- * nothing maps). The answer for a region is kept, so text that stays in one block asks the system once. */
+ * nothing maps). The answer for a region is kept, so text that stays in one block asks the system once.
+ * The game builds against its own C headers, so the two system calls are declared here, not included. */
+typedef unsigned long long mu_uptr;
+
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
+typedef struct {
+    void* BaseAddress;
+    void* AllocationBase;
+    unsigned long AllocationProtect;
+    unsigned short PartitionId;
+    mu_uptr RegionSize;
+    unsigned long State;
+    unsigned long Protect;
+    unsigned long Type;
+} MuMemoryInfo;   /* MEMORY_BASIC_INFORMATION on x64 */
+__declspec(dllimport) mu_uptr __stdcall VirtualQuery(const void* address, MuMemoryInfo* info, mu_uptr size);
 
 int mu_readable_ptr(const void* p)
 {
-    static uintptr_t lo, hi;
-    const uintptr_t a = (uintptr_t) p;
+    static mu_uptr lo, hi;
+    const mu_uptr a = (mu_uptr) p;
     if (a >= lo && a < hi) {
         return 1;
     }
-    MEMORY_BASIC_INFORMATION m;
-    if (VirtualQuery(p, &m, sizeof m) != sizeof m || m.State != MEM_COMMIT ||
-        (m.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0 || m.Protect == 0) {
+    MuMemoryInfo m;
+    if (VirtualQuery(p, &m, sizeof m) != sizeof m || m.State != 0x1000 /* MEM_COMMIT */ || m.Protect == 0 ||
+        (m.Protect & (0x01 /* PAGE_NOACCESS */ | 0x100 /* PAGE_GUARD */)) != 0) {
         return 0;
     }
-    lo = (uintptr_t) m.BaseAddress;
+    lo = (mu_uptr) m.BaseAddress;
     hi = lo + m.RegionSize;
     return 1;
 }
 #else
-#include <stdint.h>
-#include <unistd.h>
-#include <sys/mman.h>
+extern int mincore(void* address, unsigned long length, unsigned char* vec);
+extern int getpagesize(void);
 
 int mu_readable_ptr(const void* p)
 {
-    static uintptr_t lo, hi;
-    const uintptr_t a = (uintptr_t) p;
+    static mu_uptr lo, hi;
+    const mu_uptr a = (mu_uptr) p;
     if (a >= lo && a < hi) {
         return 1;
     }
-    const uintptr_t page = (uintptr_t) sysconf(_SC_PAGESIZE);
-    void* base = (void*) (a & ~(page - 1));
+    const mu_uptr page = (mu_uptr) getpagesize();
+    const mu_uptr base = a & ~(page - 1);
     unsigned char in_core;
-    /* mincore fails with ENOMEM on an unmapped page (it does not say whether it can be read, but text never
-     * points at a mapped page it cannot read) */
-    if (mincore(base, page, (void*) &in_core) != 0) {
+    /* mincore fails on an unmapped page (it does not say whether the page can be read, but text never points at
+     * a mapped page it cannot read) */
+    if (mincore((void*) base, (unsigned long) page, &in_core) != 0) {
         return 0;
     }
-    lo = (uintptr_t) base;
-    hi = lo + page;
+    lo = base;
+    hi = base + page;
     return 1;
 }
 #endif

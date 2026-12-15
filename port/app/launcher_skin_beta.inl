@@ -366,7 +366,7 @@ std::vector<ChatMention> chat_mentions(const std::wstring& body, double x, doubl
 namespace ctext { void batch_begin(RECT clip_dev); void batch_flush(HDC dc); void batch_end(HDC dc); }
 void toast(const std::wstring& s);
 // What the message bar and menu act on (the line as shown: edited, translated), by the same index as g_react_line_ids.
-void draw_emote(HDC dc, int which, int x, int y, int px);
+namespace ctext { void draw_emote(HDC dc, int which, int x, int y, int px); }   // defined with the chat text below
 // Walter's YouGame account (owner 12-14: Walter in the lobby chat, BOT tag, his picture). Only this exact username gets
 // the tag, so a player named "walter" cannot pass as him. Empty until the account exists (bugwatch/walter/lobby_walter.py).
 const wchar_t* const kWalterUsernames[] = {L""};
@@ -722,7 +722,7 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
         }
         // Owner 12-14: Walter in the lobby chat, with his own picture and a BOT tag (as Discord's APP).
         const bool walter = is_walter_account(it->sender);
-        if (walter) draw_emote(dc, 0, (int)X(x), (int)X(y + 7 + ry), (int)X(28));
+        if (walter) ctext::draw_emote(dc, 0, (int)X(x), (int)X(y + 7 + ry), (int)X(28));
         else avatar(dc, main, x, y + 7 + ry, 28, sender ? sender->avatar : std::string(), it->name);
         launcher::yglobby::Player who;
         if (sender) who = *sender; else if (it->mine) who = d.me; else { who.code = it->sender; who.name = it->name; }

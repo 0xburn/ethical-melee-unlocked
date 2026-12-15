@@ -726,6 +726,11 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
         launcher::yglobby::Player who;
         if (sender) who = *sender; else if (it->mine) who = d.me; else { who.code = it->sender; who.name = it->name; }
         if (it->mine) who.you = true;
+        // Owner 12-14 ("colour of name as rank colour"): a sender who is not online takes their rating from the
+        // leaderboard, by username, so their name still shows their rank's colour.
+        if (who.rating < 0)
+          for (const auto& st : d.leaders)
+            if ((!st.user.empty() && _wcsicmp(st.user.c_str(), it->sender.c_str()) == 0) || _wcsicmp(st.name.c_str(), it->name.c_str()) == 0) { who.rating = st.rating; break; }
         const COLORREF nc = launcher::yglobby::chat_name_colour(who, it->mine ? kOk : name_col(it->name));
         const double nw = std::min(content_w - 70, text_w(dc, g_chat_name, it->name) * 96.0 / dpi());
         tx(dc, it->name, content_x, y + 6 + ry, g_chat_name, nc, nw + 2);

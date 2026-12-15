@@ -19,6 +19,7 @@
 
 namespace host { struct PadState; }
 
+struct ImDrawList;
 namespace walter_egg {
 
 // ---------------------------------------------------------------- the game's side (walter_egg.cpp)
@@ -45,6 +46,10 @@ void remote_code(int kind, const char* sender);
 struct Frame { float game_x0 = 0, game_y0 = 0, game_x1 = 0, game_y1 = 0; double time = 0; };
 // Drawing thread, inside ImGui: draws him over the game picture while active().
 void draw(const Frame& f);
+// Owner 12-14 ("make all the stuff follow the camera"): moves every vertex the draw list got since `first_vertex` from
+// where it sits in the flat picture to where it shows with the menu camera turned by the C-stick, as the picture's own
+// cards on the select's plane. Nothing changes while the camera is untilted or not known.
+void tilt_vertices(const Frame& f, ImDrawList* list, int first_vertex);
 
 // ---------------------------------------------------------------- the code
 // GameCube pad bits (window.cpp's PAD_* values).

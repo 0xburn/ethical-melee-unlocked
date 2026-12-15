@@ -224,6 +224,7 @@ void close(){
 }
 void advanced(const std::string& tab);
 void choose(int n){
+  if(n==6)n=0;   // Rulesets is gone (owner 12-14: its Create room button made rooms by accident): never opened
   if(n==7||n==8||n==10)yg::game_wants_view();
   if(n==8)yg::refresh_history();
   category=n; scroll=0; hot=-1; message.clear(); SetWindowTextW(search,L"");

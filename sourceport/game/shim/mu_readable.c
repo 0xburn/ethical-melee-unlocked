@@ -1,7 +1,7 @@
 /* Whether the game may read a byte at an address (1.0.85 crash: menu text ran its cursor to 0x0BFFFF4A, an address
  * nothing maps). The answer for a region is kept, so text that stays in one block asks the system once.
  * The game builds against its own C headers, so the two system calls are declared here, not included. */
-typedef unsigned long long mu_uptr;
+/* mu_uptr comes from mu_native.h, included into every game file by the build. */
 
 #ifdef _WIN32
 typedef struct {

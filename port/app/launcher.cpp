@@ -2366,6 +2366,14 @@ void select_tab(int idx) {
       height=std::min(height,int(work.bottom-work.top));
     }
     RECT current{}; GetWindowRect(g_main,&current);
+    // Owner 12-14 ("clicking different buttons the menu and text gets smaller and more cramped; needs to all be
+    // consistent"): beside the skin's sidebar every page keeps the window's size (never below what the page needs), so
+    // the sidebar is laid out the same on every page.
+    if (g_lobby_beta || launcher::skin::shown()) {   // the skin is hidden for a moment while pages change
+      width = std::max(width, int(current.right - current.left));
+      height = std::max(height, int(current.bottom - current.top));
+      if (work.right > work.left && work.bottom > work.top) { width = std::min(width, int(work.right - work.left)); height = std::min(height, int(work.bottom - work.top)); }
+    }
     int x=current.left,y=current.top;
     if(work.right>work.left && work.bottom>work.top) {
       x=std::clamp(x,int(work.left),int(work.right-width));

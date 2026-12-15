@@ -242,6 +242,12 @@ std::mutex g_mains_mx;
 // Public chat reactions (owner 12-13): message id -> emoji -> users, and this player's toggles waiting for the world.
 std::map<std::string, std::map<std::string, std::vector<std::string>>> g_reactions;
 std::vector<std::pair<std::string, std::string>> g_react_ops;
+// Owner 12-14 (as Discord): edits and replies on public chat lines, as world keys like the reactions (YouGame has no edit
+// call). edit:<message id>:<user> = [new body, unix s]; reply:<message id>:<user> = [parent message id, unix s]. A key
+// counts only when <user> wrote that message (the chat shows the author's username), so nobody edits another's line.
+struct ChatMark { std::string user, text; long long at = 0; };
+std::map<std::string, ChatMark> g_edits, g_replies;
+std::vector<std::pair<std::string, std::string>> g_edit_ops, g_reply_ops;
 std::map<std::string, int> g_mains;     // username -> first main
 std::map<std::string, int> g_seen_mains;   // lower-case name or code -> last character in your replays (set_seen_mains)
 std::map<std::string, int> g_playing;      // username -> the character they are playing now (playing:<user>, fresh only)
@@ -581,6 +587,45 @@ bool visit_mains_world(bool staging, const std::string& version) {
           }
         }
         std::lock_guard<std::mutex> lock(g_mains_mx); g_reactions = std::move(all);
+      }
+      {   // Edits and replies (see g_edits): read everyone's, write mine, keep my 20 newest of each.
+        const long long unix_s = (long long)std::time(nullptr);
+        std::vector<std::pair<std::string, std::string>> eops, rops;
+        { std::lock_guard<std::mutex> lock(g_mains_mx); eops.swap(g_edit_ops); rops.swap(g_reply_ops); }
+        auto write = [&](const std::string& key, const json& value) {
+          const std::string out = json{{"t", "set"}, {"d", {{key, value}}}, {"id", 9}}.dump();
+          if (WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, (PVOID)out.data(), (DWORD)out.size()) == NO_ERROR)
+            for (int i = 0; i < 20 && receive(msg); ++i) { const json m = json::parse(msg, nullptr, false); if (m.is_object() && m.value("t", std::string()) == "ack") break; }
+        };
+        std::map<std::string, ChatMark> edits, replies;
+        std::map<std::string, long long> my_edits, my_replies;   // id -> at
+        if (st.is_object()) for (auto e = st.begin(); e != st.end(); ++e) {
+          const std::string& k = e.key();
+          const bool is_edit = k.rfind("edit:", 0) == 0, is_reply = k.rfind("reply:", 0) == 0;
+          if ((!is_edit && !is_reply) || !e.value().is_array() || e.value().size() < 2) continue;
+          const size_t start = is_edit ? 5 : 6, colon = k.find(':', start);
+          if (colon == std::string::npos || colon == start || colon - start > 64 || colon + 1 >= k.size()) continue;
+          const auto& v = e.value();
+          if (!v[0].is_string() || !v[1].is_number_integer() || v[0].get_ref<const std::string&>().size() > 2000) continue;
+          ChatMark m{lower(k.substr(colon + 1)), v[0].get<std::string>(), v[1].get<long long>()};
+          const std::string id = k.substr(start, colon - start);
+          if (!me.empty() && m.user == me) (is_edit ? my_edits : my_replies)[id] = m.at;
+          (is_edit ? edits : replies)[id] = std::move(m);
+        }
+        if (!me.empty()) {
+          for (const auto& [id, body] : eops) { write("edit:" + id + ":" + me, json::array({body, unix_s})); edits[id] = {me, body, unix_s}; my_edits[id] = unix_s; }
+          for (const auto& [id, parent] : rops) { write("reply:" + id + ":" + me, json::array({parent, unix_s})); replies[id] = {me, parent, unix_s}; my_replies[id] = unix_s; }
+          for (auto* mine : {&my_edits, &my_replies}) while (mine->size() > 20) {
+            auto oldest = std::min_element(mine->begin(), mine->end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+            write((mine == &my_edits ? "edit:" : "reply:") + oldest->first + ":" + me, json());
+            mine->erase(oldest);
+          }
+        }
+        std::lock_guard<std::mutex> lock(g_mains_mx);
+        // what this launcher just did stays until the world has it (ops queued since this visit read the world)
+        for (const auto& [id, b] : g_edit_ops) edits[id] = {me, b, unix_s};
+        for (const auto& [id, p] : g_reply_ops) replies[id] = {me, p, unix_s};
+        g_edits = std::move(edits); g_replies = std::move(replies);
       }
       // Signed in through the app, the list's own row may carry no username: the account's code is the same key,
       // so your last character still reaches everyone's list (it was never written then).
@@ -2550,6 +2595,20 @@ const NameTag* tag_of(const Player& p) {
   if (p.wii) return &wii;
   return nullptr;
 }
+// Owner 12-14 ("chat colour by rank colour, mine special with the DEV tag"): a tag holder's own colour, else their rank's.
+COLORREF chat_name_colour(const Player& p, COLORREF fallback) {
+  if (const NameTag* t = tag_of(p)) {
+    if (t->name) return t->name;
+    switch (t->style) {
+      case TAG_PURPLE_RAINBOW_GEAR: return RGB(0xC9, 0x8B, 0xFF);
+      case TAG_HEART_PURPLE: return RGB(0xF0, 0x86, 0xFF);
+      case TAG_RED: return RGB(0xFF, 0x63, 0x63);
+      default: break;
+    }
+  }
+  const int t = tier_of(p.rating);
+  return t >= 0 ? kTierColor[t] : fallback;
+}
 bool is_dev(const Player& p) { const NameTag* t = tag_of(p); return t && std::wcscmp(t->word, L"DEV") == 0; }
 
 // The tag's looks (owner 11-29 shortlist from the styles page, numbers as on that page). Each holder has one;
@@ -2746,6 +2805,7 @@ void draw_tag(HDC dc, RECT r, const NameTag& nt, HFONT f, COLORREF bgc) {
 int my_tier(const Data& d) { return my_tier_of(d); }
 void draw_tier_badge(HDC dc, int tier, int x, int y, int px) { g_exact_px = true; badge(dc, tier, x, y, px); g_exact_px = false; }
 int source_state() { return lobby_state(); }
+bool game_running() { return g_game_running.load(); }
 void set_game_running(bool on) { if (on && !g_game_running.load()) g_reopened.store(true); g_game_running.store(on); }
 void game_wants_view() {
   if (GetTickCount64() >= g_game_view_until.load()) g_reopened.store(true);   // first ask in a while: a round now
@@ -2782,6 +2842,34 @@ std::vector<Reaction> reactions(const std::string& message_id) {
   }
   std::sort(out.begin(), out.end(), [](const Reaction& a, const Reaction& b) { return a.users.size() > b.users.size(); });
   return out;
+}
+std::string to_utf8(const std::wstring& w);
+namespace {
+const ChatMark* mark_by(const std::map<std::string, ChatMark>& marks, const std::string& id, const std::wstring& author) {
+  const auto it = marks.find(id);
+  if (it == marks.end() || author.empty() || it->second.user != lower(to_utf8(author))) return nullptr;
+  return &it->second;
+}
+}
+bool edited_body(const std::string& id, const std::wstring& author, std::wstring* body) {
+  std::lock_guard<std::mutex> lock(g_mains_mx);
+  const ChatMark* m = mark_by(g_edits, id, author);
+  if (!m) return false;
+  if (body) *body = wide(m->text);
+  return true;
+}
+std::string reply_parent(const std::string& id, const std::wstring& author) {
+  std::lock_guard<std::mutex> lock(g_mains_mx);
+  const ChatMark* m = mark_by(g_replies, id, author);
+  return m ? m->text : std::string();
+}
+void edit_message(const std::string& id, const std::wstring& body) {
+  std::string utf8 = to_utf8(body);
+  if (id.empty() || id.size() > 64 || utf8.empty() || utf8.size() > 2000) return;
+  std::lock_guard<std::mutex> lock(g_mains_mx);
+  const std::string me = lower(!g_my_username.empty() ? g_my_username : launcher::yougame::account().code);
+  g_edit_ops.push_back({id, utf8});
+  g_edits[id] = {me, utf8, (long long)std::time(nullptr)};   // shown at once
 }
 void toggle_reaction(const std::string& message_id, const std::string& emoji) {
   if (message_id.empty() || message_id.size() > 64 || emoji.empty() || emoji.size() > 32) return;
@@ -3781,21 +3869,31 @@ void public_chat_more() {
     publish_view();
   }).detach();
 }
-void public_chat_send(const std::wstring& text) {
+void public_chat_send(const std::wstring& text, const std::string& reply_to) {
   std::string utf8 = to_utf8(text);
   const auto first = utf8.find_first_not_of(" \t\r\n");
   if (first == std::string::npos) return;
   utf8 = utf8.substr(first, utf8.find_last_not_of(" \t\r\n") - first + 1);
   if (utf8.empty() || utf8.size() > 2000) return;
-  std::thread([utf8] {
+  std::thread([utf8, reply_to] {
     int status = 0; std::string body, why;
     const bool ok = launcher::yougame::site_call("POST", std::string("/api/games/") + kSlug + "/chat", json{{"body", utf8}}.dump(), &status, &body, &why);
     trace("public chat: send status %d", status);
     const auto a = json::parse(body, nullptr, false);
     if (ok && status >= 200 && status < 300 && !launcher::friend_reply::declined(a) && (body.empty() || !a.is_discarded())) {
       { std::lock_guard<std::mutex> lock(pubchat::g_mx); pubchat::g_chat.note.clear(); }
-      if (a.is_object() && a.count("id")) pubchat::take(json{{"messages", json::array({a})}});
-      else if (a.is_object() && a.count("message") && a["message"].is_object()) pubchat::take(json{{"messages", json::array({a["message"]})}});
+      const json* sent = a.is_object() && a.count("id") ? &a : a.is_object() && a.count("message") && a["message"].is_object() ? &a["message"] : nullptr;
+      if (sent) pubchat::take(json{{"messages", json::array({*sent})}});
+      // A reply: its link to the parent goes to the world once YouGame has given the new line its id.
+      if (sent && !reply_to.empty() && reply_to.size() <= 64) {
+        const json& idv = (*sent)["id"];
+        const std::string nid = idv.is_string() ? idv.get<std::string>() : idv.is_number_integer() ? idv.dump() : std::string();
+        if (!nid.empty() && nid.size() <= 64) {
+          std::lock_guard<std::mutex> lock(g_mains_mx);
+          g_reply_ops.push_back({nid, reply_to});
+          g_replies[nid] = {lower(!g_my_username.empty() ? g_my_username : launcher::yougame::account().code), reply_to, (long long)std::time(nullptr)};
+        }
+      }
     } else { std::lock_guard<std::mutex> lock(pubchat::g_mx); pubchat::g_chat.note = pubchat::refusal(ok ? status : 0, body); }
     publish_view();
   }).detach();

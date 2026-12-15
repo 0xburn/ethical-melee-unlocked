@@ -568,6 +568,7 @@ void load_ini() {
       else if (line.rfind("roomsplit=", 0) == 0) launcher::skin::set_room_split(std::atoi(line.c_str() + 10));   // M8 / M10 divider
       else if (line == "dmstyle=1") launcher::yglobby::set_dm_style(1);   // the chats as tabs in the rail (default: windows)
       else if (line == "chattimes=0") launcher::skin::set_chat_times(false);
+      else if (line == "gpuaccel=1") launcher::skin::set_gpu_accel(true);
       else if (line.rfind("look=", 0) == 0) launcher::melee_look::set_look(std::atoi(line.c_str() + 5));
       else if (line.rfind("pointer=", 0) == 0) launcher::melee_look::set_pointer(std::atoi(line.c_str() + 8), launcher::melee_look::pointer_left());
       else if (line == "pointer_left=1") launcher::melee_look::set_pointer(launcher::melee_look::pointer(), true);
@@ -635,6 +636,7 @@ void save_ini() {
     if (launcher::yglobby::elo()) f << "lobbyelo=1\n";
     if (launcher::yglobby::dm_style() == 1) f << "dmstyle=1\n";
     if (!launcher::skin::chat_times()) f << "chattimes=0\n";
+    if (launcher::skin::gpu_accel()) f << "gpuaccel=1\n";
     if (launcher::skin::room_split() != 425) f << "roomsplit=" << launcher::skin::room_split() << "\n";
     f << "look=" << (g_look_saved >= 0 ? g_look_saved : launcher::melee_look::look()) << "\n";
     f << "pointer=" << launcher::melee_look::pointer() << "\n";
@@ -3274,6 +3276,7 @@ void choose_version() {
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   }
   AppendMenuW(menu, MF_STRING | (g_auto_update ? MF_CHECKED : 0), 1901, launcher::lang::txw(L"Install updates automatically").c_str());
+  AppendMenuW(menu, MF_STRING | (launcher::skin::gpu_accel() ? MF_CHECKED : 0), 1904, launcher::lang::txw(L"Hardware acceleration (GPU, after a restart)").c_str());
   if (launcher::beta::kShips) AppendMenuW(menu, MF_STRING | (g_lobby_beta ? MF_CHECKED : 0), 1903, launcher::lang::txw(L"Beta: new lobby system (restarts the launcher)").c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING | (g_active_version.empty() ? MF_CHECKED : 0), 1900, launcher::lang::txw(L"Current install").c_str());
@@ -3308,6 +3311,7 @@ void choose_version() {
   const UINT picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, at.x, at.y, 0, g_main, nullptr);
   DestroyMenu(menu);
   SetTimer(g_main, ID_TIMER_STANDBY, 800, nullptr);
+  if (picked == 1904) { launcher::skin::set_gpu_accel(!launcher::skin::gpu_accel()); save_ini(); return; }
   if (picked == 1901) { g_auto_update = !g_auto_update; save_ini(); g_update_prompted = false; return; }
   // Beta: new lobby system (owner 12-04): saved, then the launcher starts again in that mode, as a language change does.
   if (picked == 1903 && launcher::beta::kShips) { toggle_lobby_beta(); return; }

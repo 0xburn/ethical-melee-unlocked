@@ -3719,8 +3719,9 @@ void take(const json& j, bool older_page = false) {
     g_id_order.push_back(id);
     if (g_id_order.size() > 1024) { g_ids.erase(g_id_order.front()); g_id_order.pop_front(); }
     PublicLine l; l.id = id; l.body = wide(body); l.mine = launcher::room_snapshot::bool_value(m, "mine");
-    l.sender = wide(str(m, "from"));
-    if (l.sender.empty()) l.sender = wide(str(m, "username"));
+    l.from = wide(str(m, "from"));
+    l.sender = wide(str(m, "username"));
+    if (l.sender.empty()) l.sender = l.from;
     const int main = launcher::room_snapshot::int_value(m, "main", -1);
     if (main >= 0 && main < 26) l.main = main;
     std::wstring n = wide(str(m, "name").empty() ? str(m, "username") : str(m, "name"));
@@ -3799,6 +3800,23 @@ void public_chat_send(const std::wstring& text) {
     publish_view();
   }).detach();
 }
+void public_chat_delete(const std::string& id) {
+  if (id.empty() || id.size() > 128 || id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") != std::string::npos) return;
+  std::thread([id] {
+    int status = 0; std::string body, why;
+    const bool ok = launcher::yougame::site_call("DELETE", std::string("/api/games/") + kSlug + "/chat?message=" + id, "", &status, &body, &why);
+    trace("public chat: delete status %d", status);
+    {
+      std::lock_guard<std::mutex> lock(pubchat::g_mx);
+      if (ok && status >= 200 && status < 300) {
+        auto& v = pubchat::g_chat.lines;
+        v.erase(std::remove_if(v.begin(), v.end(), [&](const PublicLine& l) { return l.id == id; }), v.end());
+        pubchat::g_chat.note.clear();
+      } else pubchat::g_chat.note = pubchat::refusal(ok ? status : 0, body);
+    }
+    publish_view();
+  }).detach();
+}
 std::vector<GameInboxLine> dm_take_inbox() {
   dm::start();
   dm::g_last_ask.store(GetTickCount64());
@@ -3815,7 +3833,7 @@ std::vector<GameInboxLine> dm_take_inbox() {
     if (first) {
       const auto& lines = pubchat::g_chat.lines;
       for (size_t i = lines.size() > 5 ? lines.size() - 5 : 0; i < lines.size(); ++i)
-        recent.push_back({true, to_utf8(lines[i].sender.empty() ? lines[i].name : lines[i].sender), to_utf8(lines[i].name), to_utf8(lines[i].body)});
+        recent.push_back({true, to_utf8(!lines[i].from.empty() ? lines[i].from : lines[i].sender.empty() ? lines[i].name : lines[i].sender), to_utf8(lines[i].name), to_utf8(lines[i].body)});
     }
   }
   std::lock_guard<std::mutex> lock(dm::g_mx);

@@ -55,6 +55,8 @@ HWND g_main = nullptr, g_window = nullptr, g_code = nullptr, g_live_search = nul
 // Owner 12-12 ("I still can't @ players"): typing @ in the public chat box lists the matching players (the ones online and
 // everyone in the chat, filled at each paint); Tab or a click puts in the whole name.
 std::vector<std::wstring> g_mention_pool, g_mention_hits;
+// Owner 12-14 (as Discord): Enter picks the highlighted name instead of sending half a tag; Up and Down move the highlight.
+int g_mention_sel = 0;
 // The "@word" right before the caret: its '@' index into *text, or -1.
 int mention_at(std::wstring* text, std::wstring* prefix, DWORD* caret) {
   if (!g_pub_edit) return -1;
@@ -70,6 +72,11 @@ int mention_at(std::wstring* text, std::wstring* prefix, DWORD* caret) {
   return i;
 }
 void mention_refresh() {
+  const std::wstring was_sel = g_mention_sel >= 0 && g_mention_sel < (int)g_mention_hits.size() ? g_mention_hits[g_mention_sel] : std::wstring();
+  struct KeepSel { const std::wstring& was; ~KeepSel() {   // the highlight stays on its name while the list changes under it
+    g_mention_sel = 0;
+    for (int i = 0; i < (int)g_mention_hits.size(); ++i) if (g_mention_hits[i] == was) g_mention_sel = i;
+  } } keep{was_sel};
   g_mention_hits.clear();
   std::wstring text, prefix; DWORD caret = 0;
   if (!g_pub_edit || !IsWindowVisible(g_pub_edit) || mention_at(&text, &prefix, &caret) < 0) return;
@@ -122,12 +129,13 @@ enum Act { A_BUILD_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_STATUS, A_RAIL
            A_CHAT_TIMES, A_PMENU_CLOSE, A_PMENU_KEEP, A_PMENU_ITEM,
            A_DM_TAB, A_DM_FOCUS, A_DM_CLOSE, A_DM_STYLE, A_DM_ADD, A_DM_SEND, A_DM_JOIN, A_CHAT_PARTY, A_CHAT_RAIL_KEEP,
            A_DM_PICK, A_DM_PICK_ITEM, A_DM_PICK_KEEP, A_DM_DRAG, A_SPLIT,
-           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS, A_MENTION, A_REACT_LINE, A_REACT_ADD, A_REACT_CHIP };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
+           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS, A_MENTION, A_REACT_LINE, A_REACT_ADD, A_REACT_CHIP, A_CHAT_DELETE };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
 // The lobby beta (set_beta, launcher_beta.h): the RS7 Play page and the PF2 rail. Off: this look exactly as before.
 bool g_beta = false;
 bool g_sb_downloads = false;               // Stage Builder: "Opponent stages" (launcher.cpp toggle_sb_downloads)
 std::function<void()> g_sb_downloads_toggle;
 std::function<void()> g_beta_toggle;   // set_beta_switch: the sidebar's beta button (launcher.cpp toggle_lobby_beta)
+bool g_gpu_accel = false;
 bool g_chat_times = true;                              // the beta chat's Times switch
 int g_pmenu = -1; double g_pmenu_x = 0, g_pmenu_y = 0;
 // Paint timing (Seimy 12-13: "the launcher runs at 1 FPS"): parts of a repaint in ms, and a slow one written down.
@@ -144,6 +152,10 @@ std::vector<std::wstring> g_player_hit_codes;
 // (A_PLAYER_MENU with kChatHitBase + an index into g_chat_hit_codes, refilled each paint).
 double g_pub_scroll = 0, g_pub_scroll_max = 0;
 RECT g_pub_area{};
+// Owner 12-14 ("scrolling, hovering and typing in the chat is really slow"): the chat panel's pixels, so a wheel notch,
+// a hover on a message and a key in its box repaint only the panel (the rest of the window stays as it was drawn).
+RECT g_chat_panel{};
+void invalidate_chat(HWND w) { if (IsRectEmpty(&g_chat_panel)) InvalidateRect(w, nullptr, FALSE); else InvalidateRect(w, &g_chat_panel, FALSE); }
 std::vector<std::wstring> g_chat_hit_codes, g_chat_hit_names;
 launcher::yglobby::Player g_pmenu_stub;   // a chat sender who is not online now: the menu still opens for them
 constexpr int kChatHitBase = 100000;
@@ -333,7 +345,9 @@ void press_effect(HDC dc) {
   if (h->act == A_PMENU_CLOSE || h->act == A_PMENU_KEEP || h->act == A_DM_FOCUS || h->act == A_DM_DRAG || h->act == A_SPLIT || h->act == A_CR_KEEP || h->act == A_DM_PICK_KEEP || h->act == A_CHAT_RAIL_KEEP ||
       h->act == A_PLAYER_MENU) return;   // a player's row (owner 12-04: its background flashed black) opens a menu, never presses
   const RECT r = h->r; const int w = r.right - r.left, ht = r.bottom - r.top;
-  if (w <= 0 || ht <= 2 || (w > X(420) && ht > X(200))) return;
+  // Owner 12-14 ("whenever I click onto the launcher it flashes black and looks glitchy"): only button-sized things press;
+  // a panel, a list or the chat feed under a click never darkens and shifts.
+  if (w <= 0 || ht <= 2 || w > X(420) || ht > X(110)) return;
   const int s = std::max(0, (int)std::lround(2.0 * d * g_fit_dpi / 96));
   if (s > 0) {
     BitBlt(dc, r.left, r.top + s, w, ht - s, dc, r.left, r.top, SRCCOPY);
@@ -350,7 +364,9 @@ COLORREF darker(COLORREF c, double k) { return RGB((int)(GetRValue(c) * k), (int
 // dark: a game is starting or running (as the Game page's PLAY greys out): drawn dim and not clickable.
 ULONGLONG glow_start = 0;
 constexpr UINT_PTR kGlowTimer = 0x47C;
+RECT g_glow_rect{};   // the glow's pixels: its timer repaints only them
 void room_glow(HDC dc,double x,double y,double w,double h) {
+  { RECT r = R(x - 24, y - 24, w + 48, h + 48); if (IsRectEmpty(&g_glow_rect)) g_glow_rect = r; else UnionRect(&g_glow_rect, &g_glow_rect, &r); }
   if (!glow_start) {
     BOOL motion = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&motion,0);
@@ -1097,6 +1113,12 @@ void paint(HDC target) {
     const double f = g_compact ? 1.0 : std::min({1.0, W / (1264.0 * real / 96), H / (560.0 * real / 96)});
     g_fit_dpi = std::max(48, (int)std::floor(real * f)); }
   HDC dc = CreateCompatibleDC(target); HBITMAP bm = CreateCompatibleBitmap(target, W, H); HGDIOBJ old = SelectObject(dc, bm);
+  // Only the part that changed is drawn (every hit is still placed: the code runs, the clipped drawing costs nothing).
+  const RECT whole{0, 0, W, H};
+  RECT dirty = whole;
+  if (const int kind = GetClipBox(target, &dirty); kind == ERROR || kind == NULLREGION || !IntersectRect(&dirty, &dirty, &whole)) dirty = whole;
+  IntersectClipRect(dc, dirty.left, dirty.top, dirty.right, dirty.bottom);
+  ctext::trim_cache(); g_chat_panel = RECT{};   // set again by beta_chat when the chat is drawn (else a chat-only repaint would hit stale pixels)
   fonts(); palette(); g_hits.clear(); g_party_codes.clear(); g_watch_codes.clear(); g_elo = launcher::yglobby::elo();
   LARGE_INTEGER t_data = now_qpc();
   const auto d = launcher::yglobby::current();
@@ -1104,7 +1126,8 @@ void paint(HDC target) {
   if (g_compact) {
     sidebar(dc, d, H, W * 96.0 / dpi());
     press_effect(dc);
-    BitBlt(target, 0, 0, W, H, dc, 0, 0, SRCCOPY); SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc); return;
+    BitBlt(target, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top, dc, dirty.left, dirty.top, SRCCOPY);
+    SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc); return;
   }
   g_card_prev = g_card_rect; g_card_rect = RECT{};   // last paint's player card: place_edit keeps a box under it hidden
   const RECT page = RECT{X(216), 0, W - X(272), H};
@@ -1183,7 +1206,7 @@ void paint(HDC target) {
   }
   if (IsRectEmpty(&g_card_rect) && !IsRectEmpty(&g_card_prev)) InvalidateRect(g_window, nullptr, FALSE);   // the card went: one more paint brings the box back
   press_effect(dc);
-  BitBlt(target, 0, 0, W, H, dc, 0, 0, SRCCOPY);
+  BitBlt(target, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top, dc, dirty.left, dirty.top, SRCCOPY);
   SelectObject(dc, old); DeleteObject(bm); DeleteDC(dc);
 }
 
@@ -1285,6 +1308,7 @@ void act(int a, int arg) {
       beta_dm_action(a, arg); InvalidateRect(g_window, nullptr, FALSE); return;
     case A_MENTION: mention_complete(arg); return;
     case A_REACT_LINE: return;   // hovering a message (its react button shows); a click on the line itself does nothing
+    case A_CHAT_DELETE: if (arg >= 0 && arg < (int)g_react_line_ids.size()) launcher::yglobby::public_chat_delete(g_react_line_ids[arg]); InvalidateRect(g_window, nullptr, FALSE); return;
     case A_REACT_ADD: case A_REACT_CHIP: beta_react_action(a, arg); InvalidateRect(g_window, nullptr, FALSE); return;
     case A_CHAT_NEWEST: g_pub_scroll = 0; break;   // the chat's "Newest" button: back to the latest lines
     case A_PLAYER_MENU: if (g_beta && ((arg >= kChatHitBase && arg - kChatHitBase < (int)g_chat_hit_codes.size()) ||
@@ -1383,12 +1407,18 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_TIMER:
       if (wp == kGlowTimer) {
         if (GetTickCount64()-glow_start>=3600 || !IsWindowVisible(w)) KillTimer(w,wp);
-        InvalidateRect(w,nullptr,FALSE); return 0;
+        if (IsRectEmpty(&g_glow_rect)) InvalidateRect(w,nullptr,FALSE); else InvalidateRect(w,&g_glow_rect,FALSE);
+        return 0;
       }
       if (wp == kPressTimer) {
         if (g_press_held && !g_press_script && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000)) press_release();
         if (!g_press_held && press_depth() <= 0) KillTimer(w, wp);
-        InvalidateRect(w, nullptr, FALSE); return 0;
+        // Only the pressed button's pixels (Phoenix's rule: an animation never repaints the whole window).
+        RECT pr{};
+        for (const auto& x : g_hits) if (x.act == g_press_act && x.arg == g_press_arg) pr = x.r;
+        if (IsRectEmpty(&pr)) InvalidateRect(w, nullptr, FALSE);
+        else { InflateRect(&pr, X(4), X(4)); InvalidateRect(w, &pr, FALSE); }
+        return 0;
       }
       if (wp == kTagTimer) { if (tag_should_move()) InvalidateRect(w, &g_tag_rect, FALSE); else KillTimer(w, wp); return 0; }
       if (wp == kNativePartyTimer) {
@@ -1407,7 +1437,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
       if ((HWND)lp == g_search && HIWORD(wp) == EN_CHANGE) { g_rail_scroll.skip = 0; InvalidateRect(w, nullptr, FALSE); } return 0;
     case WM_MOUSEWHEEL: {
       POINT p{(short)LOWORD(lp), (short)HIWORD(lp)}; ScreenToClient(w, &p);
-      if (wheel(p, GET_WHEEL_DELTA_WPARAM(wp))) InvalidateRect(w, nullptr, FALSE);
+      if (const bool in_chat = PtInRect(&g_pub_area, p); wheel(p, GET_WHEEL_DELTA_WPARAM(wp))) { if (in_chat) invalidate_chat(w); else InvalidateRect(w, nullptr, FALSE); }
       return 0;
     }
     case WM_MOUSEMOVE: {
@@ -1430,7 +1460,14 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
       if (static const bool script_run = std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_SCRIPT"); script_run && !(wp & 0x4000)) return 0;
       POINT p{(short)LOWORD(lp), (short)HIWORD(lp)}; int hot = -1;
       for (int i = 0; i < (int)g_hits.size(); ++i) if (PtInRect(&g_hits[i].r, p)) hot = i;
-      if (hot != g_hot) { g_hot = hot; g_hot_act = hot >= 0 ? g_hits[hot].act : -1; g_hot_arg = hot >= 0 ? g_hits[hot].arg : 0; InvalidateRect(w, nullptr, FALSE); }
+      if (hot != g_hot) {
+        // A hover that only changes the chat (a message's react button, a chip, an @ suggestion) repaints the chat only.
+        auto chat_only = [](int act) { return act == -1 || act == A_REACT_LINE || act == A_REACT_ADD || act == A_REACT_CHIP || act == A_MENTION || act == A_CHAT_DELETE; };
+        const int new_act = hot >= 0 ? g_hits[hot].act : -1;
+        const bool local = chat_only(g_hot_act) && chat_only(new_act) && PtInRect(&g_chat_panel, p) && g_pmenu < 0 && !g_pick_open;
+        g_hot = hot; g_hot_act = new_act; g_hot_arg = hot >= 0 ? g_hits[hot].arg : 0;
+        if (local) invalidate_chat(w); else InvalidateRect(w, nullptr, FALSE);
+      }
       // Scripted hidden test runs have no real pointer over the window (leave would come at once): hover stays.
       static const bool scripted = std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_SCRIPT");
       if (!g_tracking && !scripted) { TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, w, 0}; TrackMouseEvent(&t); g_tracking = true; }
@@ -1539,10 +1576,20 @@ void show() {
       if (m == WM_GETDLGCODE && lp && ((MSG*)lp)->message == WM_KEYDOWN && ((MSG*)lp)->wParam == VK_RETURN) return DLGC_WANTALLKEYS;
       // Tab: the next channel (All, Party, each friend's conversation; owner 12-08)
       if (m == WM_GETDLGCODE && lp && ((MSG*)lp)->message == WM_KEYDOWN && ((MSG*)lp)->wParam == VK_TAB) return DLGC_WANTALLKEYS;
-      if (m == WM_KEYDOWN && wp == VK_TAB) { if (!mention_complete(0)) pub_chan_next(); return 0; }   // Tab: a name being typed after @ first
+      if (m == WM_KEYDOWN && wp == VK_TAB) { if (!mention_complete(g_mention_sel)) pub_chan_next(); return 0; }   // Tab: a name being typed after @ first
       if (m == WM_CHAR && wp == L'\t') return 0;
-      if ((m == WM_KEYUP || m == WM_CHAR) && g_window) InvalidateRect(g_window, nullptr, FALSE);   // the @ suggestions follow the typing
+      if (m == WM_KEYDOWN && (wp == VK_UP || wp == VK_DOWN)) {   // the @ list open: move its highlight
+        mention_refresh();
+        if (!g_mention_hits.empty()) {
+          const int n = (int)g_mention_hits.size();
+          g_mention_sel = (g_mention_sel + (wp == VK_DOWN ? 1 : n - 1)) % n;
+          if (g_window) InvalidateRect(g_window, nullptr, FALSE);
+          return 0;
+        }
+      }
+      if ((m == WM_KEYUP || m == WM_CHAR) && g_window) invalidate_chat(g_window);   // the @ suggestions follow the typing (inside the chat)
       if (m == WM_KEYDOWN && wp == VK_RETURN) {   // Enter sends to the channel shown: public chat (YouGame's #general), party, a friend
+        if (mention_complete(g_mention_sel)) return 0;   // a name being typed after @: Enter finishes it first (as Discord)
         wchar_t buf[512] = {}; GetWindowTextW(e, buf, 511);
         if (buf[0]) { if (!pub_chan_send(buf)) launcher::yglobby::public_chat_send(buf); SetWindowTextW(e, L""); }
         return 0;
@@ -1682,6 +1729,8 @@ void compact(int nav) {
   SetWindowPos(g_window, HWND_TOP, 0, 0, rail, client.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(g_window, nullptr, FALSE);
 }
 void set_color(COLORREF theme) { g_theme = theme; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
+bool gpu_accel() { return g_gpu_accel; }
+void set_gpu_accel(bool on) { g_gpu_accel = on; }
 bool chat_times() { return g_chat_times; }
 void set_chat_times(bool enabled) { g_chat_times = enabled; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 void set_beta(bool on) { g_beta = on; if (!on) g_pmenu = -1; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }

@@ -208,8 +208,10 @@ struct GameInboxLine { bool pub = false; std::string user, name, text; };
 std::vector<GameInboxLine> dm_take_inbox();
 // The game's public chat (YouGame's #general for Melee Unlocked, /api/games/<slug>/chat; owner 12-06). Polled while
 // the launcher is open; send answers YouGame's refusal as given ("sign_in", "muted", "banned").
+// sender: the YouGame username (owner 12-14: "Message" on a chat name opened "Player not found" with the game's u- id);
+// from: the game's own id for them (u-...), what the game's chat uses.
 struct PublicLine { std::string id; std::wstring name, body; long long at = 0; bool mine = false;
-                    std::wstring sender; int main = -1; };
+                    std::wstring sender, from; int main = -1; };
 struct PublicChat { std::vector<PublicLine> lines; std::wstring note; bool signed_in = false, loaded = false;
                     bool more = false;   // YouGame has older lines than these (scrolling up asks for them) };
 };
@@ -217,5 +219,7 @@ struct PublicChat { std::vector<PublicLine> lines; std::wstring note; bool signe
 void public_chat_more();
 PublicChat public_chat();
 void public_chat_send(const std::wstring& text);
+// Removes your own public line (YouGame DELETE /api/games/<slug>/chat?message=<id>; owner 12-14: within 1 minute).
+void public_chat_delete(const std::string& id);
 
 }  // namespace launcher::yglobby

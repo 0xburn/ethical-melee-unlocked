@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+#include "launcher_skin.h"
 #include "launcher_yougame_web.h"
 #if defined(_WIN32) && defined(_MSC_VER)
 #ifndef NOMINMAX
@@ -401,6 +402,8 @@ void create_view() {
   std::filesystem::create_directories(folder, ec);
   g->creating = true;
   const std::wstring browser = browser_folder();
+  // GPU off unless the player turns Hardware acceleration on (owner 12-14, as Discord); WebView2 reads this at creation.
+  if (!launcher::skin::gpu_accel()) SetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", L"--disable-gpu --disable-gpu-compositing");
   const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(browser.empty() ? nullptr : browser.c_str(), folder.c_str(), nullptr,
       Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
           [](HRESULT hr, ICoreWebView2Environment* env) {

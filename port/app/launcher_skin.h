@@ -53,6 +53,10 @@ void set_color(COLORREF theme);   // the theme colour the palette is made from
 // The lobby beta (launcher_beta.h): the Play page and rail as the owner's picks RS7 and PF2. Off: as before.
 void set_beta(bool on);
 bool beta();
+// Owner 12-14 ("make it not have GPU, GPU acceleration an option like Discord"): off = Direct2D draws in software
+// (no GPU round trip per text pass); on = the GPU. Read once at the first paint: a change shows after a restart.
+bool gpu_accel();
+void set_gpu_accel(bool on);
 bool chat_times();
 void set_chat_times(bool enabled);
 // YouGame has not listed this release: the Play page's queues box offers "Play YouGame on <older>", which calls this

@@ -361,7 +361,9 @@ ReactTip g_react_tip;
 std::wstring wide_of8(const std::string& utf8);
 void emoji_text_draw(HDC dc, const std::string& utf8, double x, double y, double size);
 std::vector<ChatMention> chat_mentions(const std::wstring& body, double x, double y, double w);
+namespace ctext { void batch_begin(RECT clip_dev); void batch_flush(HDC dc); void batch_end(HDC dc); }
 void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
+  g_chat_panel = R(kChatL - 2, rt - 2, kChatW + 4, rb - rt + 4);
   line_box(dc, kChatL, rt, kChatW, rb - rt, 10, P.line_strong);
   mt(dc, L"Chat", kChatL + 16, rt + 21, 23, RGB(255, 255, 255));   // follows the divider (M8 / M10)
   if (d.known) {
@@ -380,8 +382,8 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
   auto pc = launcher::yglobby::public_chat();
   if (std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_PUBLIC_TIMES")) {
     pc.loaded = true;
-    pc.lines = {{"test-1", L"Kirbo", L"Ready for doubles", 1796640180000LL, false, {}, 4},
-                {"test-2", L"Sandy", L"Room is open", 1796640240LL, false, {}, 15}};
+    pc.lines = {{"test-1", L"Kirbo", L"Ready for doubles", 1796640180000LL, false, {}, {}, 4},
+                {"test-2", L"Sandy", L"Room is open", 1796640240LL, false, {}, {}, 15}};
   }
   const double iy = rb - 8, line_h = 34;
   box(dc, kChatL + 11, iy - line_h, kChatW - 22, line_h - 2, (line_h - 2) / 2, &P.page, &P.line_strong);   // a rounded pill (owner 12-12 look)
@@ -404,17 +406,22 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
   for (auto it = pc.lines.rbegin(); it != pc.lines.rend(); ++it)
     if (!it->mine && !it->name.empty() && _wcsicmp(it->name.c_str(), d.me.name.c_str()) != 0) g_mention_pool.push_back(it->name);
   mention_refresh();
+  // Drawn last, over the messages and the Newest button (owner 12-14 screenshot: the lines showed through the list).
+  auto draw_mentions = [&, line_h, iy] {
   if (pc.signed_in && g_pub_drawn && !g_mention_hits.empty()) {
     const double row = 26, n = (double)g_mention_hits.size(), bw = kChatW - 22, bx = kChatL + 11, by = iy - line_h - 6 - n * row - 8;
     box(dc, bx, by, bw, n * row + 8, 8, &P.raised, &P.line_strong);
     for (size_t i = 0; i < g_mention_hits.size(); ++i) {
       const double ry = by + 4 + row * i;
-      if (i == 0 || is_hot(A_MENTION, (int)i)) fill_box(dc, bx + 4, ry, bw - 8, row, 6, P.soft_page);
+      const bool sel = (int)i == g_mention_sel;
+      if (sel || is_hot(A_MENTION, (int)i)) fill_box(dc, bx + 4, ry, bw - 8, row, 6, P.soft_page);
       tx(dc, L"@" + g_mention_hits[i], bx + 14, ry + 5, g_f13b, P.text, bw - 90);
-      if (i == 0) tx(dc, L"Tab", bx + bw - 44, ry + 6, g_f11, P.dim, 36);
+      if (sel) tx(dc, L"Enter", bx + bw - 52, ry + 6, g_f11, P.dim, 44);
       hit(R(bx + 4, ry, bw - 8, row), A_MENTION, (int)i);
     }
   }
+  };
+  struct Last { std::function<void()> f; ~Last() { f(); } } mentions_last{draw_mentions};
   double msg_bottom = iy - line_h - 6;
   if (!pc.note.empty()) { tx(dc, pc.note, kChatL + 18, msg_bottom - 18, g_f12, kAmber, kChatW - 36); msg_bottom -= 22; }
   // Only a room that can still be joined is an invitation in the chat feed.
@@ -494,6 +501,7 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
     return buf;
   };
   const double x = kChatL + 14, right = kChatL + kChatW - 16, content_x = x + 36, content_w = right - content_x;
+  { RECT clip = R(x - 6, top, right - x + 14, msg_bottom - top); POINT org{}; GetViewportOrgEx(dc, &org); OffsetRect(&clip, org.x, org.y); ctext::batch_begin(clip); }
   for (auto it = pc.lines.rbegin(); it != pc.lines.rend(); ++it) {
     const int64_t line_ms = ms_of(*it);
     if (g_pub_scroll <= 0 && !draw_newer_rooms(line_ms)) break;   // the join cards ride with the newest lines only
@@ -567,8 +575,16 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
           cx += cw + 6;
         }
       }
-      if (!it->id.empty() && (is_hot(A_REACT_LINE, line_i) || is_hot(A_REACT_ADD, line_i) || (g_pick_open && g_pick_react_id == it->id))) {
+      if (!it->id.empty() && (is_hot(A_REACT_LINE, line_i) || is_hot(A_REACT_ADD, line_i) || is_hot(A_CHAT_DELETE, line_i) || (g_pick_open && g_pick_react_id == it->id))) {
         const double bx = right - 30, byy = y + 4;
+        ctext::batch_flush(dc);   // the button sits over the text: the text so far goes down first
+        // Owner 12-14: your own message can be deleted for 1 minute after sending (YouGame's chat delete).
+        const long long sent_ms = it->at <= 0 ? 0 : it->at < 100000000000LL ? it->at * 1000 : it->at;
+        if (it->mine && sent_ms > 0 && (long long)time(nullptr) * 1000 - sent_ms < 60000) {
+          box(dc, bx - 32, byy, 28, 22, 11, &P.raised, is_hot(A_CHAT_DELETE, line_i) ? &P.accent : &P.line_strong);
+          tx(dc, L"\u2715", bx - 32, byy + 2, g_f12, P.text2, 28, DT_CENTER);
+          hit(R(bx - 32, byy, 28, 22), A_CHAT_DELETE, line_i);
+        }
         box(dc, bx, byy, 28, 22, 11, &P.raised, &P.line_strong);
         emoji_text_draw(dc, "\xF0\x9F\x99\x82", bx + 4, byy + 2, 13);
         tx(dc, L"+", bx + 19, byy + 1, g_f12, P.text2, 10);
@@ -604,12 +620,13 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
       }
     }
   }
+  ctext::batch_end(dc);
   if (reached_oldest) {   // the oldest line is on screen: scroll no further than its top; ask YouGame for the page before
     g_pub_scroll_max = std::max(0.0, g_pub_scroll - (y - top));
     if (g_pub_scroll > g_pub_scroll_max) g_pub_scroll = g_pub_scroll_max;
     if (pc.more) launcher::yglobby::public_chat_more();
   } else g_pub_scroll_max = g_pub_scroll + 100000;
-  if (g_pub_scroll > 0) {   // scrolled up: a button back to the newest lines
+  if (g_pub_scroll > 0 && g_mention_hits.empty()) {   // scrolled up: a button back to the newest lines
     const double bw = 86, bx = kChatL + kChatW / 2 - bw / 2, by = msg_bottom - 30;
     box(dc, bx, by, bw, 24, 12, &P.raised, &P.accent);
     tx(dc, L"\u2193 Newest", bx, by + 4, g_f12, P.text, bw, DT_CENTER);
@@ -1126,48 +1143,105 @@ bool ready() {
   tried = true;
   if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &g_d2d))) return false;
   if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&g_dw)))) return false;
-  const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_DEFAULT,
+  const D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(g_gpu_accel ? D2D1_RENDER_TARGET_TYPE_DEFAULT : D2D1_RENDER_TARGET_TYPE_SOFTWARE,
       D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE), 96.0f, 96.0f);
   if (FAILED(g_d2d->CreateDCRenderTarget(&props, &g_rt))) g_rt = nullptr;
   return g_rt != nullptr;
 }
-IDWriteTextLayout* layout(const std::wstring& s, float px, float maxw, bool bold) {
-  if (!ready()) return nullptr;
+// Owner 12-14 ("everything in the chat feels too slow, 100x faster"): a repaint with a full chat took 50 to 300 ms
+// (launcher-paint.log). Each word made a new text format and layout, and bound the Direct2D target to the WHOLE window's
+// bitmap, so every word copied the full window in and out. Now formats and layouts are kept, a draw binds only the
+// pixels its text covers (nothing at all when they are outside the clip), and a chat line's words share one pass.
+struct Cached { IDWriteTextLayout* l = nullptr; float w = 0, h = 0, left = 0; };
+IDWriteTextFormat* format(float px, bool bold) {
+  static std::unordered_map<int, IDWriteTextFormat*> formats;
+  const int key = (int)(px * 16) * 2 + (bold ? 1 : 0);
+  if (const auto it = formats.find(key); it != formats.end()) return it->second;
   IDWriteTextFormat* fmt = nullptr;
   if (FAILED(g_dw->CreateTextFormat(L"Segoe UI", nullptr, bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px, L"", &fmt))) return nullptr;
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, px, L"", &fmt))) fmt = nullptr;
+  return formats[key] = fmt;
+}
+std::unordered_map<std::wstring, Cached>& layout_cache() { static std::unordered_map<std::wstring, Cached> c; return c; }
+// Called at the start of a paint only: a chat line holds pointers into the cache until its one pass is drawn.
+void trim_cache() {
+  auto& cache = layout_cache();
+  if (cache.size() < 4000) return;
+  for (auto& [k, v] : cache) v.l->Release();
+  cache.clear();
+}
+const Cached* layout(const std::wstring& s, float px, float maxw, bool bold) {
+  if (!ready()) return nullptr;
+  auto& cache = layout_cache();
+  std::wstring key; key.reserve(s.size() + 24);
+  key.append(std::to_wstring((int)(px * 16))).push_back(bold ? L'b' : L'|');
+  key.append(std::to_wstring((int)maxw)).push_back(L'|');
+  key.append(s);
+  if (const auto it = cache.find(key); it != cache.end()) return &it->second;
+  IDWriteTextFormat* fmt = format(px, bold);
+  if (!fmt) return nullptr;
   IDWriteTextLayout* l = nullptr;
-  g_dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), fmt, maxw, 10000.0f, &l);
-  fmt->Release();
-  return l;
+  if (FAILED(g_dw->CreateTextLayout(s.c_str(), (UINT32)s.size(), fmt, maxw, 10000.0f, &l)) || !l) return nullptr;
+  DWRITE_TEXT_METRICS m{}; l->GetMetrics(&m);
+  return &(cache[std::move(key)] = Cached{l, m.widthIncludingTrailingWhitespace, m.height, m.left});
 }
 // Pixel size of s (px: the font's em in pixels), wrapped at maxw pixels.
 bool measure(const std::wstring& s, float px, float maxw, float* w, float* h) {
-  IDWriteTextLayout* l = layout(s, px, maxw, false);
-  if (!l) return false;
-  DWRITE_TEXT_METRICS m{};
-  l->GetMetrics(&m);
-  l->Release();
-  *w = m.widthIncludingTrailingWhitespace; *h = m.height;
+  const Cached* c = layout(s, px, maxw, false);
+  if (!c) return false;
+  *w = c->w; *h = c->h;
   return true;
 }
-// s at (x, y) pixels in c, emoji in their own colours.
-bool draw(HDC dc, const std::wstring& s, float x, float y, float px, float maxw, COLORREF c, bool bold = false) {
-  IDWriteTextLayout* l = layout(s, px, maxw, bold);
-  if (!l) return false;
+// Several text runs drawn in one Direct2D pass over the pixels they cover.
+struct Run { const Cached* c; float x, y; COLORREF col; };
+// The chat's text in ONE pass per paint (owner 12-14 "the whole launcher is laggy"): each pass copies its pixels in and
+// out of Direct2D, and one per message was most of a paint. Between batch_begin and batch_flush, runs wait in g_pending.
+bool g_batching = false; std::vector<Run> g_pending; RECT g_batch_clip{};
+bool draw_runs(HDC dc, const std::vector<Run>& runs, const RECT* only = nullptr);
+void batch_begin(RECT clip_dev) { g_batching = true; g_pending.clear(); g_batch_clip = clip_dev; }
+void batch_flush(HDC dc) {
+  if (!g_batching) return;
+  g_batching = false;
+  std::vector<Run> runs; runs.swap(g_pending);
+  draw_runs(dc, runs, &g_batch_clip);
+  g_batching = true;
+}
+void batch_end(HDC dc) { batch_flush(dc); g_batching = false; }
+bool draw_runs(HDC dc, const std::vector<Run>& runs, const RECT* only) {
+  if (runs.empty()) return true;
+  if (g_batching) { g_pending.insert(g_pending.end(), runs.begin(), runs.end()); return true; }
+  RECT box{LONG_MAX, LONG_MAX, LONG_MIN, LONG_MIN};
+  for (const auto& r : runs) {
+    const float pad = 4 + r.c->h * 0.25f;   // emoji and italics draw a little past their metrics
+    box.left = std::min(box.left, (LONG)std::floor(r.x + r.c->left - pad)); box.top = std::min(box.top, (LONG)std::floor(r.y - pad));
+    box.right = std::max(box.right, (LONG)std::ceil(r.x + r.c->left + r.c->w + pad)); box.bottom = std::max(box.bottom, (LONG)std::ceil(r.y + r.c->h + pad));
+  }
   RECT whole{0, 0, GetDeviceCaps(dc, HORZRES), GetDeviceCaps(dc, VERTRES)};
   BITMAP bmp{};
   if (HGDIOBJ cur = GetCurrentObject(dc, OBJ_BITMAP); cur && GetObject(cur, sizeof bmp, &bmp)) whole = RECT{0, 0, bmp.bmWidth, bmp.bmHeight};
-  bool ok = false;
-  if (SUCCEEDED(g_rt->BindDC(dc, &whole))) {
-    g_rt->BeginDraw();
-    ID2D1SolidColorBrush* b = nullptr;
-    g_rt->CreateSolidColorBrush(D2D1::ColorF(GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f), &b);
-    if (b) { g_rt->DrawTextLayout(D2D1::Point2F(x, y), l, b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT); b->Release(); }
-    ok = SUCCEEDED(g_rt->EndDraw());
+  RECT bind{}; if (!IntersectRect(&bind, &box, &whole)) return true;
+  if (only && !IntersectRect(&bind, &bind, only)) return true;
+  RECT clip{}; const int kind = GetClipBox(dc, &clip);   // the clip box is in logical units: the viewport origin moves it
+  POINT org{}; GetViewportOrgEx(dc, &org);
+  if (kind == NULLREGION) return true;
+  if (kind != ERROR) { OffsetRect(&clip, org.x, org.y); RECT in{}; if (!IntersectRect(&in, &bind, &clip)) return true; }
+  RECT dev = bind; OffsetRect(&dev, org.x, org.y);   // BindDC takes device pixels; the runs are in logical ones
+  if (FAILED(g_rt->BindDC(dc, &dev))) return false;
+  g_rt->BeginDraw();
+  ID2D1SolidColorBrush* b = nullptr;
+  g_rt->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0), &b);
+  if (b) for (const auto& r : runs) {
+    b->SetColor(D2D1::ColorF(GetRValue(r.col) / 255.0f, GetGValue(r.col) / 255.0f, GetBValue(r.col) / 255.0f));
+    g_rt->DrawTextLayout(D2D1::Point2F(r.x - bind.left, r.y - bind.top), r.c->l, b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
   }
-  l->Release();
-  return ok;
+  if (b) b->Release();
+  return SUCCEEDED(g_rt->EndDraw());
+}
+// s at (x, y) pixels in c, emoji in their own colours.
+bool draw(HDC dc, const std::wstring& s, float x, float y, float px, float maxw, COLORREF c, bool bold = false) {
+  const Cached* l = layout(s, px, maxw, bold);
+  if (!l) return false;
+  return draw_runs(dc, {Run{l, x, y, c}});
 }
 std::wstring wide8(const std::string& v) {
   std::wstring out; const int n = MultiByteToWideChar(CP_UTF8, 0, v.data(), (int)v.size(), nullptr, 0);
@@ -1243,6 +1317,10 @@ Laid lay_uncached(const std::string& utf8, float px, float maxw) {
 }
 void draw_laid(HDC dc, const Laid& l, float x0, float y0, float px, COLORREF c) {
   const float icon = px * 1.35f;
+  std::vector<Run> runs;   // the text goes in one pass after the icons and the @name pills (which sit under it)
+  auto text = [&](const std::wstring& s, float x, float y, float maxw, COLORREF col) {
+    if (const Cached* k = layout(s, px, maxw, false)) runs.push_back({k, x, y, col});
+  };
   for (const auto& [p, xy] : l.at) {
     if (p.emote >= 0) draw_emote(dc, p.emote, (int)(x0 + xy.first), (int)(y0 + xy.second - px * 0.1f), (int)icon);
     else if (p.fighter >= 0) launcher::yglobby::draw_stock(dc, p.fighter, (int)(x0 + xy.first), (int)(y0 + xy.second - px * 0.1f), (int)icon);
@@ -1255,10 +1333,11 @@ void draw_laid(HDC dc, const Laid& l, float x0, float y0, float px, COLORREF c) 
       HGDIOBJ ob = SelectObject(dc, brush), op = SelectObject(dc, pen);
       RoundRect(dc, l, t, r, b, (int)(px * 0.5f), (int)(px * 0.5f));
       SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(brush);
-      draw(dc, p.text, x0 + xy.first, y0 + xy.second, px, p.w > 0 ? p.w : 10000.0f, RGB(0xC9, 0xCD, 0xFF));
+      text(p.text, x0 + xy.first, y0 + xy.second, p.w > 0 ? p.w : 10000.0f, RGB(0xC9, 0xCD, 0xFF));
     }
-    else draw(dc, p.text, x0 + xy.first, y0 + xy.second, px, p.w > 0 ? p.w : 10000.0f, c);
+    else text(p.text, x0 + xy.first, y0 + xy.second, p.w > 0 ? p.w : 10000.0f, c);
   }
+  draw_runs(dc, runs);
 }
 }  // namespace ctext
 std::wstring wide_of8(const std::string& utf8) { return ctext::wide8(utf8); }

@@ -366,6 +366,15 @@ std::vector<ChatMention> chat_mentions(const std::wstring& body, double x, doubl
 namespace ctext { void batch_begin(RECT clip_dev); void batch_flush(HDC dc); void batch_end(HDC dc); }
 void toast(const std::wstring& s);
 // What the message bar and menu act on (the line as shown: edited, translated), by the same index as g_react_line_ids.
+void draw_emote(HDC dc, int which, int x, int y, int px);
+// Walter's YouGame account (owner 12-14: Walter in the lobby chat, BOT tag, his picture). Only this exact username gets
+// the tag, so a player named "walter" cannot pass as him. Empty until the account exists (bugwatch/walter/lobby_walter.py).
+const wchar_t* const kWalterUsernames[] = {L""};
+bool is_walter_account(const std::wstring& username) {
+  if (username.empty()) return false;
+  for (const wchar_t* w : kWalterUsernames) if (*w && _wcsicmp(w, username.c_str()) == 0) return true;
+  return false;
+}
 struct MsgLine { std::string id; std::wstring body, name, sender; bool mine; long long at; };
 std::vector<MsgLine> g_msg_lines;
 // Translate (owner 12-14, with the Perfect Pivot mod installed): the game's offline translator, Mods/Plugins/PerfectPivot.
@@ -710,7 +719,10 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
             tx(dc, snip, content_x + 24 + pw, y + 3, g_f12, P.text2, std::max(0.0, content_w - pw - 26));
           } else tx(dc, L"Original message was not loaded", content_x, y + 3, g_f12, P.dim, content_w);
         }
-        avatar(dc, main, x, y + 7 + ry, 28, sender ? sender->avatar : std::string(), it->name);
+        // Owner 12-14: Walter in the lobby chat, with his own picture and a BOT tag (as Discord's APP).
+        const bool walter = is_walter_account(it->sender);
+        if (walter) draw_emote(dc, 0, (int)X(x), (int)X(y + 7 + ry), (int)X(28));
+        else avatar(dc, main, x, y + 7 + ry, 28, sender ? sender->avatar : std::string(), it->name);
         launcher::yglobby::Player who;
         if (sender) who = *sender; else if (it->mine) who = d.me; else { who.code = it->sender; who.name = it->name; }
         if (it->mine) who.you = true;
@@ -719,7 +731,12 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
         tx(dc, it->name, content_x, y + 6 + ry, g_chat_name, nc, nw + 2);
         // Owner 12-14 ("my DEV tag is not popping up in chat"): the same tag as the player list, after the name.
         double after = content_x + nw + 8;
-        {
+        if (walter) {
+          const double bw = text_w(dc, g_f11b, L"BOT") * 96.0 / dpi() + 10;
+          fill_box(dc, after - 2, y + 9 + ry, bw, 15, 4, RGB(0x58, 0x65, 0xF2));
+          tx(dc, L"BOT", after - 2, y + 10 + ry, g_f11b, RGB(255, 255, 255), bw, DT_CENTER);
+          after += bw + 4;
+        } else {
           if (const launcher::yglobby::NameTag* tag = launcher::yglobby::tag_of(who)) {
             const double tw = text_w(dc, g_f11b, tag->word) * 96.0 / dpi() + 10 + launcher::yglobby::tag_lead(*tag, 14);
             launcher::yglobby::draw_tag(dc, R(after - 2, y + 9 + ry, tw, 14), *tag, g_f11b, P.shell);

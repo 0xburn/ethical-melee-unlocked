@@ -59,6 +59,7 @@ struct Slot {
   USAGE button_min = 0, button_max = 0;
   bool haybox = false;                 // HayBox DInput (haybox_dinput_shape): triggers on Z and Rz
   bool sim_triggers = false;           // its triggers are Simulation Controls fields (describe)
+  int8_t triggers_on_rxry = -1;        // -1 not decided; 1: Rx/Ry rest at their minimum (triggers) and Z/Rz centred (the C-stick)
   bool frame1 = false;                 // Frame1 firmware in DInput mode (frame1_dinput_name in hid_pad.h)
   // Every Slider field by its data index, in report order: a Frame1 has two (L, R), which one usage
   // lookup cannot tell apart.
@@ -493,7 +494,25 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
   // the common choices are accepted: Rx/Ry when present, otherwise Z/Rz, which is what most cheap
   // pads and most vJoy feeder configurations use.
   // The stick axes this pad uses: X/Y, then Rx/Ry when present, otherwise Z/Rz.
-  const bool rxry = s.axes[3].present && s.axes[4].present;
+  bool rxry = s.axes[3].present && s.axes[4].present;
+  // Catbey 12-14 (official GameCube pad on an adapter in PC mode, "C-stick stuck up-left"): such an adapter puts the
+  // triggers on Rx/Ry and the C-stick on Z/Rz. Read as the C-stick, a trigger at rest is its minimum: up-left. Decided
+  // once from the first report: Rx and Ry both at their minimum while Z and Rz sit mid-range.
+  if (s.triggers_on_rxry < 0 && rxry && s.axes[2].present && s.axes[5].present && !s.haybox) {
+    auto frac = [&](int i, double* f) {
+      LONG v = 0; if (!read_axis(i, v)) return false;
+      const double lo = (double)s.axes[i].logical_min, hi = (double)s.axes[i].logical_max;
+      if (hi <= lo) return false;
+      *f = ((double)v - lo) / (hi - lo); return true;
+    };
+    double rx = 0, ry = 0, z = 0, rz = 0;
+    if (frac(3, &rx) && frac(4, &ry) && frac(2, &z) && frac(5, &rz)) {
+      s.triggers_on_rxry = rx < 0.12 && ry < 0.12 && std::abs(z - 0.5) < 0.2 && std::abs(rz - 0.5) < 0.2 ? 1 : 0;
+      if (s.triggers_on_rxry == 1)
+        host::log("hid pad %d: Rx/Ry rest at their minimum and Z/Rz centred: Z/Rz are the C-stick, Rx/Ry the triggers", index + 1);
+    }
+  }
+  if (s.triggers_on_rxry == 1) rxry = false;
   // Each one is the player's own choice when they made one (Controls, by moving it).
   const int used[4] = {hid_role_axis(roles, HID_ROLE_STICK_X, 0, present), hid_role_axis(roles, HID_ROLE_STICK_Y, 1, present),
                        hid_role_axis(roles, HID_ROLE_CSTICK_X, rxry ? 3 : 2, present),
@@ -566,8 +585,8 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
   };
   // HayBox DInput: Z is the left trigger, Rz the right (TUGamepad's report). Any other pad: the slider
   // is the left one, and Z the right one when Rx/Ry carry the C-stick. The player's own choice comes first.
-  const int trig_l = hid_role_axis(roles, HID_ROLE_TRIGGER_L, s.haybox ? 2 : s.axes[6].present ? 6 : -1, present);
-  const int trig_r = hid_role_axis(roles, HID_ROLE_TRIGGER_R, s.haybox ? 5 : rxry && s.axes[2].present && !s.sim_triggers ? 2 : -1, present);
+  const int trig_l = hid_role_axis(roles, HID_ROLE_TRIGGER_L, s.haybox ? 2 : s.triggers_on_rxry == 1 ? 3 : s.axes[6].present ? 6 : -1, present);
+  const int trig_r = hid_role_axis(roles, HID_ROLE_TRIGGER_R, s.haybox ? 5 : s.triggers_on_rxry == 1 ? 4 : rxry && s.axes[2].present && !s.sim_triggers ? 2 : -1, present);
   if (trig_l >= 0 && read_axis(trig_l, value)) pad.trig_l = trigger(trig_l, value);
   if (trig_r >= 0 && read_axis(trig_r, value)) pad.trig_r = trigger(trig_r, value);
   }

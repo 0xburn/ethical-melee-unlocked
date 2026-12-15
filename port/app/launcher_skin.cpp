@@ -478,7 +478,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   // Owner 12-13: the pages, then Leaderboard and Friends, then the lobby Beta and Opponent stages switches under them.
   const double after_pages = start + step * 6;
   const double tools_y = after_pages + 10;
-  const double row = step * .9;
+  const double row = step;   // owner 12-14: Leaderboard and Friends the same size and look as the pages above them
   // Match history moved to the Replays page (owner 12-12: one place for what you played).
   // Rulesets is hidden until it is finished (owner 12-12: it only opened Create room).
   const wchar_t* links[]={L"Leaderboard",L"Friends"};
@@ -486,8 +486,8 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   for(int i=0;i<2;i++) {
     const double y=tools_y+row*i;
     if(is_hot(A_TOOL,acts[i])) fill_box(dc,12,y,191+o,row,7,P.raised);
-    icon(dc,art[i],24,y+row/2-9,17,P.text2);
-    mt(dc,links[i],56,y+row/2-8,18,P.text,140+o);
+    icon(dc,art[i],24,y+row/2-10,20,P.text2);
+    mt(dc,links[i],56,y+row/2-8.2,21,RGB(201,201,201),120+o);
     hit(R(12,y,191+o,row),A_TOOL,acts[i]);
     if (i == 1) {   // Owner 12-14: a red bubble with the friend requests and unread messages waiting (as Discord)
       int waiting = 0;
@@ -1635,6 +1635,35 @@ void show() {
     SendMessageW(g_pub_edit, WM_SETFONT, (WPARAM)g_f13, FALSE); SendMessageW(g_pub_edit, EM_LIMITTEXT, 60000, 0);   // the chat's own limit is counted (chat_limit), so a paste is never cut
     SendMessageW(g_pub_edit, EM_SETCUEBANNER, TRUE, (LPARAM)L10(L"Message everyone").c_str());
     SetWindowSubclass(g_pub_edit, [](HWND e, UINT m, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) -> LRESULT {
+      if (m == WM_PAINT) {   // owner 12-14: a finished @name in the box shows as the same pill as in the chat (as Discord)
+        const LRESULT done = DefSubclassProc(e, m, wp, lp);
+        std::wstring t(GetWindowTextLengthW(e) + 1, L'\0'); t.resize(GetWindowTextW(e, t.data(), (int)t.size()));
+        DWORD s0 = 0, s1 = 0; SendMessageW(e, EM_GETSEL, (WPARAM)&s0, (LPARAM)&s1);
+        HDC dc = GetDC(e); HideCaret(e);
+        HGDIOBJ of = SelectObject(dc, (HFONT)SendMessageW(e, WM_GETFONT, 0, 0));
+        RECT client{}; GetClientRect(e, &client);
+        TEXTMETRICW tm{}; GetTextMetricsW(dc, &tm);
+        for (size_t i = 0; i < t.size(); ++i) {
+          if (t[i] != L'@' || (i > 0 && !iswspace(t[i - 1]))) continue;
+          size_t j = i + 1; while (j < t.size() && !iswspace(t[j]) && t[j] != kLineMark) ++j;
+          if (j == i + 1 || j >= t.size()) { i = j; continue; }   // a name still being typed stays plain
+          if (s0 != s1 && s0 < j && s1 > i) { i = j; continue; }   // selected: Windows' own highlight shows
+          const LRESULT p0 = SendMessageW(e, EM_POSFROMCHAR, i, 0);
+          if (p0 == -1) { i = j; continue; }
+          const int x0 = (short)LOWORD(p0), y0 = (short)HIWORD(p0);
+          const std::wstring word = t.substr(i, j - i);
+          SIZE sz{}; GetTextExtentPoint32W(dc, word.c_str(), (int)word.size(), &sz);
+          if (x0 + sz.cx < 0 || x0 > client.right) { i = j; continue; }
+          HBRUSH brush = CreateSolidBrush(RGB(0x3D, 0x42, 0x7E)); HGDIOBJ ob = SelectObject(dc, brush), op = SelectObject(dc, GetStockObject(NULL_PEN));
+          RoundRect(dc, x0 - 2, y0, x0 + sz.cx + 3, y0 + tm.tmHeight + 1, tm.tmHeight / 2, tm.tmHeight / 2);
+          SelectObject(dc, ob); SelectObject(dc, op); DeleteObject(brush);
+          SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(0xC9, 0xCD, 0xFF));
+          TextOutW(dc, x0, y0, word.c_str(), (int)word.size());
+          i = j;
+        }
+        SelectObject(dc, of); ShowCaret(e); ReleaseDC(e, dc);
+        return done;
+      }
       if (m == WM_GETDLGCODE && lp && ((MSG*)lp)->message == WM_KEYDOWN && ((MSG*)lp)->wParam == VK_RETURN) return DLGC_WANTALLKEYS;
       // Tab: the next channel (All, Party, each friend's conversation; owner 12-08)
       if (m == WM_GETDLGCODE && lp && ((MSG*)lp)->message == WM_KEYDOWN && ((MSG*)lp)->wParam == VK_TAB) return DLGC_WANTALLKEYS;
@@ -1656,6 +1685,7 @@ void show() {
         }
       }
       if ((m == WM_KEYUP || m == WM_CHAR) && g_window) invalidate_chat(g_window);   // the @ suggestions follow the typing (inside the chat)
+      if (m == WM_KEYUP || m == WM_CHAR || m == WM_LBUTTONUP || m == WM_SETTEXT || m == EM_REPLACESEL) InvalidateRect(e, nullptr, FALSE);   // the @name pills drawn again
       if (m == WM_KEYDOWN && wp == VK_RETURN) {   // Enter sends to the channel shown: public chat (YouGame's #general), party, a friend
         if (mention_complete(g_mention_sel)) return 0;   // a name being typed after @: Enter finishes it first (as Discord)
         const std::wstring text = box_text(e);

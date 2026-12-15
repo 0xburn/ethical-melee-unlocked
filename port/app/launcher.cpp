@@ -15,6 +15,8 @@
 #endif
 #include <ctime>
 #include <windows.h>
+#include <objidl.h>
+#include <gdiplus.h>   // the settings page's smooth switches (launcher_hub.inl)
 #include <tlhelp32.h>
 #include <windowsx.h>
 #include <commdlg.h>
@@ -3105,7 +3107,15 @@ void refresh_updater() {
     InvalidateRect(g_main, nullptr, FALSE);
   }
   // One yes/no prompt per launch when a newer release exists. Nothing installs without a Yes.
-  if (st == State::UpdateAvailable && g_install_requested) {
+  // TOTM 12-14 ("it closes my game when there's an update"): the update's script ends a game from this folder that has
+  // not closed after 60 s. Nothing installs while a game runs, asked for or not: it waits, says so once, and installs
+  // the moment the game is closed.
+  const bool game_up = g_playing || running_game_window() || game_process_running();
+  static bool told_waiting = false;
+  if (st == State::UpdateAvailable && g_install_requested && game_up) {
+    if (!told_waiting) { told_waiting = true; log_line("update: waiting for the game to close before installing"); launcher::skin::toast_text(L"The update installs when you close the game."); }
+  } else if (st == State::UpdateAvailable && g_install_requested) {
+    told_waiting = false;
     g_install_requested = false;
     g_update_prompted = true;
     settings_standby_stop();

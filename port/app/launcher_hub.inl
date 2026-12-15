@@ -280,9 +280,11 @@ void draw(HWND w,HDC dc){
   }
   box(0,0,nav,height,surface);box(nav-1,0,1,height,p.line);
   box(12,14,nav-24,33,p.page,7,p.line);
-  int dy=std::min(39,std::max(31,(height-64)/13));
-  for(int i=0;i<13;i++){
-    const int y=56+i*dy;
+  // Rulesets (6) is not in the list (owner 12-14: unfinished, it looked like Create room); 12 entries shown.
+  int dy=std::min(39,std::max(31,(height-64)/12));
+  for(int i=0,slot=0;i<13;i++){
+    if(i==6)continue;
+    const int y=56+(slot++)*dy;
     if(hot==(int)hits.size()||category==i) {
       box(10,y,nav-20,32,p.raised,7);
       box(10,y+6,3,20,p.accent,1);
@@ -291,7 +293,7 @@ void draw(HWND w,HDC dc){
     skin::nav_icon(dc,w,i,S(21),S(y+8),category==i?p.accent:muted);
     label(tabs[i],46,y+9,nav-57,category==i?ink:muted,17);
   }
-  if(height>56+13*dy+55) {
+  if(height>56+12*dy+55) {
     detail_text(L"MELEE UNLOCKED",19,height-54,nav-24,muted);
     detail_text((classic || skin::edition==3)?L"Classic":skin::edition==1?L"Orchid":skin::edition==2?L"Slate":L"Melee Blue",19,height-34,nav-24,p.accent);
   }
@@ -326,13 +328,44 @@ void draw(HWND w,HDC dc){
       label(stat,right-166,y+17,156,ink,17); y+=57;
     };
     if(category==8){
-      detail_text(L"YouGame   /   Ranked singles   /   Last 20 results   /   UTC",left,y,right-left,muted); y+=34;
-      for(auto& r:data.results) {
-        W score=r.rating<0?L"":std::to_wstring(r.rating);
-        if(r.change!=INT_MIN)score+=W(L"    ")+(r.change>0?L"+":L"")+std::to_wstring(r.change);
-        line(r.result==L"win"?L"Victory":r.result==L"loss"?L"Defeat":L"Draw",r.at,score,r.result==L"win"?p.ok:r.result==L"loss"?RGB(255,132,142):muted);
+      // Owner 12-14 ("the match history looks really bad"): a summary, then one tidy row a result: a colour bar,
+      // Victory or Defeat, the time in this PC's own clock, the rating and its change in green or red; and the way
+      // to your replays of the same games.
+      const COLORREF win=p.ok, loss=RGB(255,112,124);
+      int wins=0,losses=0,net=0; for(auto& r:data.results){wins+=r.result==L"win";losses+=r.result==L"loss";if(r.change!=INT_MIN)net+=r.change;}
+      if(!data.results.empty()){
+        label(L"Ranked singles",left,y,200,ink,20);
+        W sum=std::to_wstring(wins)+L"W  "+std::to_wstring(losses)+L"L   "+(net>0?L"+":L"")+std::to_wstring(net)+L" over the last "+std::to_wstring(data.results.size());
+        detail_text(sum,left+170,y+2,right-left-330,muted);
       }
-      if(data.results.empty()) line(L"No ranked results",L"Sign in to YouGame to see your recent ranked matches.",L"",muted);
+      button(L"Open my replays",right-150,y-4,150,[]{close();select_tab(3);});
+      y+=40;
+      auto local_time=[](const W& at)->W{   // "2026-12-11 00:52" (UTC) -> "Dec 11, 5:52 PM" here
+        int Y=0,M=0,D=0,h=0,m=0; if(swscanf(at.c_str(),L"%d-%d-%d%*[ T]%d:%d",&Y,&M,&D,&h,&m)<5)return at;
+        std::tm u{}; u.tm_year=Y-1900;u.tm_mon=M-1;u.tm_mday=D;u.tm_hour=h;u.tm_min=m;
+        const std::time_t t=_mkgmtime(&u); if(t<0)return at;
+        std::tm l{}; localtime_s(&l,&t);
+        static const wchar_t* mon[]={L"Jan",L"Feb",L"Mar",L"Apr",L"May",L"Jun",L"Jul",L"Aug",L"Sep",L"Oct",L"Nov",L"Dec"};
+        wchar_t b[48]; std::swprintf(b,48,L"%s %d, %d:%02d %s",mon[l.tm_mon],l.tm_mday,l.tm_hour%12?l.tm_hour%12:12,l.tm_min,l.tm_hour<12?L"AM":L"PM");
+        return b;
+      };
+      for(auto& r:data.results) {
+        const bool w=r.result==L"win", lo=r.result==L"loss";
+        const COLORREF c=w?win:lo?loss:muted;
+        if(y+44>=top && y<=bottom){
+          box(left,y,span,44,surface,8);
+          box(left,y,4,44,c,2);
+          label(w?L"Victory":lo?L"Defeat":L"Draw",left+18,y+12,120,c,18);
+          detail_text(local_time(r.at),left+140,y+12,200,muted);
+          if(r.rating>=0) label(std::to_wstring(r.rating),right-150,y+12,70,ink,18);
+          if(r.change!=INT_MIN){
+            const W ch=(r.change>0?L"+":L"")+std::to_wstring(r.change);
+            label(ch,right-74,y+12,60,r.change>0?win:r.change<0?loss:muted,18);
+          }
+        }
+        y+=50;
+      }
+      if(data.results.empty()) line(L"No ranked results yet",L"Sign in to YouGame and play Ranked: your results show here.",L"",muted);
     } else if(category==10){
       // Brawl Online's leaderboard (owner 12-12: match it): a table of position, rank badge, player and code, main,
       // rating and record; your row tinted in the accent, and pinned under the table when you are not in it.
@@ -413,7 +446,7 @@ void draw(HWND w,HDC dc){
       const auto& first=rows[i]; std::vector<Row> group;
       while(i<(int)std::size(rows)&&rows[i].group==first.group&&!wcscmp(rows[i].section,first.section)){
         auto r=rows[i++];
-        if(find ? settings_search::matches(narrow(q),narrow(W(r.label)+L" "+r.section+L" "+tabs[r.group])+ " "+r.key)&&!seen[r.key] : category==r.group){
+        if(r.group!=6 && find ? settings_search::matches(narrow(q),narrow(W(r.label)+L" "+r.section+L" "+tabs[r.group])+ " "+r.key)&&!seen[r.key] : category==r.group){
           group.push_back(r);seen[r.key]=true;
         }
       }
@@ -441,20 +474,33 @@ void draw(HWND w,HDC dc){
             hits.push_back({rect(end-100,yy,112,48),[apply]{apply(1);}});
             if(!r.choices) {
               if(dragging==(int)tracks.size())v=drag_value;
-              tracks.push_back({rect(end-96,yy+28,78,17),r});
+              tracks.push_back({rect(end-112,yy+26,end-10-(end-126)-28,17),r});
             }
           }
         }
         label(r.label,x+15,yy+16,span-(toggle?82:171),ink,16);
         if(toggle){
-          box(end-35,yy+19,32,11,v?lerp(surface,p.accent,55,100):p.line,6);
-          box(end-(v?16:36),yy+16,16,16,v?p.accent:muted,8);
+          // Owner 12-14 ("the alignment on these looks terrible"): a smooth pill, the knob inside it, centred on the row.
+          Gdiplus::Graphics g(dc); g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias); g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+          auto col=[](COLORREF c){return Gdiplus::Color(255,GetRValue(c),GetGValue(c),GetBValue(c));};
+          const float tw=(float)S(38), th=(float)S(22), tx0=(float)S(end-38), ty0=(float)S(yy+13);
+          Gdiplus::GraphicsPath pill; pill.AddArc(tx0,ty0,th,th,90,180); pill.AddArc(tx0+tw-th,ty0,th,th,270,180); pill.CloseFigure();
+          Gdiplus::SolidBrush track(col(v?p.accent:p.line)); g.FillPath(&track,&pill);
+          const float pad=(float)S(3), kd=th-2*pad;
+          Gdiplus::SolidBrush knob(col(v?RGB(255,255,255):muted)); g.FillEllipse(&knob,v?tx0+tw-pad-kd:tx0+pad,ty0+pad,kd,kd);
         }else{
           W value=std::to_wstring(v);
           if(r.choices){std::wistringstream options(r.choices);for(int j=0;j<=v;j++)std::getline(options,value,L'|');}
-          label(L"<",end-126,yy+15,17,p.accent);label(L">",end-9,yy+15,16,p.accent);
-          detail_text(value,end-96,yy+14,87,ink);
-          if(!r.choices){box(end-96,yy+36,78,2,p.line);box(end-96,yy+36,1+77*(v-r.min)/(r.max-r.min),2,p.accent);box(end-100+77*(v-r.min)/(r.max-r.min),yy+32,10,10,p.accent,5);}
+          // Owner 12-14 ("alignment and centering needs to be better"): the arrows on the value's line, the value
+          // centred between them, the bar centred under it.
+          const int ax0=end-126, ax1=end-10, mid_w=ax1-ax0-20, vy=r.choices?yy+15:yy+9;
+          label(L"<",ax0,vy,12,p.accent);label(L">",ax1-8,vy,12,p.accent);
+          { RECT rc=rect(ax0+14,vy-1,mid_w-8,19);auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
+            DrawTextW(dc,value.c_str(),-1,&rc,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(dc,old); }
+          if(!r.choices){
+            const int bx=ax0+14, bw=mid_w-8, fill=bw*(v-r.min)/std::max(1,r.max-r.min);
+            box(bx,yy+33,bw,3,p.line,1);box(bx,yy+33,std::max(1,fill),3,p.accent,1);box(bx+fill-5,yy+29,11,11,p.accent,5);
+          }
         }
         yy+=48;box(x+10,yy-1,span-20,1,p.line);
       }

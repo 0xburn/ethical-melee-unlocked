@@ -5104,6 +5104,20 @@ static bool lobby_command(const uint8_t* p, uint32_t n, std::vector<uint8_t>& q)
         }
       });
     }
+    // Tests only: a test host without CPU assists (MELEE_TEST_FRIENDS_LOBBY, no MELEE_TEST_LOBBY_MELEEVS) opens CPU
+    // seats an earlier run left in its kept room, one a revision, so a people-only test starts from people only.
+    static const bool test_people_only = host::test_env::getenv("MELEE_TEST_FRIENDS_LOBBY") && !(test_meleevs && *test_meleevs);
+    if (op == MU_LOBBY_OP_READ && test_people_only && lobby.control) {
+      lobby.control->post([](lb::Session& s) {
+        static int64_t acted = -1;
+        if (!s.is_host() || !s.lobby_open() || s.rev() == acted) return;
+        const auto& st = s.state();
+        for (int i = 0; i < st.size && i < lb::kSeatsMax; ++i)
+          if (st.seats[(size_t)i].kind == lb::Kind::Cpu) {
+            acted = s.rev(); s.open_seat(i); host::log("friends lobby test: leftover CPU seat %d opened", i + 1); return;
+          }
+      });
+    }
     // Tests only (MELEE_TEST_LOBBY_TEAM=<team>): once the room is in MeleeVS and this player has picked, the pick moves
     // to that team (2: waiting for the next game, MeleeVS rotation runs of three people).
     static const char* test_team = host::test_env::getenv("MELEE_TEST_LOBBY_TEAM");

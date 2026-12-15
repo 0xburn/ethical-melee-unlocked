@@ -5418,7 +5418,13 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
     } else if (lobby_route) {
       g_friends_lobby_visibility = -1;
       if (lobby_room.empty()) {
-        const int visibility = g_next_friends_visibility.exchange(-1);
+        int visibility = g_next_friends_visibility.exchange(-1);
+        // Owner 12-14: tests never reach real players. A test lobby (MELEE_TEST_FRIENDS_LOBBY) is always private, so
+        // it never shows in anyone's room list (a 1.0.81 player tried a test build's public room and was refused).
+        if (host::test_env::getenv("MELEE_TEST_FRIENDS_LOBBY")) {
+          if (visibility != 0) host::log("friends lobby: a test room is private (was %d)", visibility);
+          visibility = 0;
+        }
         g_friends_lobby_visibility = visibility;
         std::string home;
         if (!friends_flow()) {
@@ -5791,6 +5797,13 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
     // (friends::Events::refusal_text).
     // A kind refusal reroutes even a hinted join (it never means another build); a lobby_mismatch only an unhinted one.
     const bool kind_refusal = room->socket->kind_refused();
+    // A known Friends lobby (a listed room, or one joined before) that answers lobby_mismatch runs another version or
+    // other mods: one plain line, not the server's words and no other kind (1.0.81 report 12-14).
+    if (!cancelled() && !kind_refusal && room->socket->lobby_mismatch() &&
+        friends::events.room_kind(room_code) == friends::kRoomFriends4) {
+      host::log("friends: room %s is a Friends lobby of another version or other mods; not joining", room_code.c_str());
+      return fail(friends::kOtherVersionRoom);
+    }
     if (!kind_heard && !cancelled() && (room->socket->lobby_mismatch() || kind_refusal) &&
         friends::events.mismatch_reroutes(room_code, kind_refusal)) {
       const int next = friends::events.mismatch_next(room_code, joined_kind, error, kind_refusal);

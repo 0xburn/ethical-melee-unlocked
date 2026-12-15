@@ -34,6 +34,8 @@ inline constexpr const char* kRoomGone = "Your friend's room is gone. Ask them f
 // room GET, no open within 10 s, or every kind tried), or that opened but never said welcome (kHelloMs). The join
 // ends here and the game goes back to the menu: never a quiet wait or another kind of room.
 inline constexpr const char* kJoinRefused = "Couldn't join your friend's game. Try again from their invite.";
+// A Friends lobby made by another version of Melee Unlocked or with other mods (its lobby_mismatch).
+inline constexpr const char* kOtherVersionRoom = "That room runs another version of Melee Unlocked or other mods. Update, or join a room on your version.";
 inline constexpr int kHelloMs = 10000;   // an opened friend's room says welcome at once; 10 s without one ends the join
 inline std::string room_full_line(const std::string& host) { return host.empty() ? kRoomFull : host + "'s room is full."; }
 inline bool says_room_full(std::string text) {

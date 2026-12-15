@@ -480,8 +480,21 @@ static bool join_chosen(const yg_panel::Room& chosen) {
     const auto target = directory_join::select_join(chosen.code, {listed_room(chosen)}, {}, 0);
     if (target.error != directory_join::JoinError::Invalid) return listed_join_result(target);
   }
+  // Never a click that does nothing (1.0.81 report 12-14: a listed room clicked five times, no line, no join).
+  if (chosen.native_mode == "mu-launcher") {
+    const char* note = "Join this room in the launcher's room list: its Start opens everyone's game together.";
+    host::log("yougame page (beta): Join: %s", note); chat::system_note(note);
+    return false;
+  }
   yougame::set_launcher_session(true);
-  return slippi::online::join_friends_typed(code);
+  if (slippi::online::join_friends_typed(code)) return true;
+  const char* note = !(yougame::session() || slippi::online::static_yougame_friends())
+      ? "Sign in to YouGame in the launcher to join a Friends room."
+      : "Couldn't join that room from here. Join it from the launcher's room list.";
+  host::log("yougame page (beta): Join %s refused (mode \"%s\", %d/%d, app channel %d): %s", code.c_str(), chosen.native_mode.c_str(),
+            chosen.players, chosen.size, yougame::friends_flow() ? 1 : 0, note);
+  chat::system_note(note);
+  return false;
 }
 bool join_focus() { return join_room_at(-1); }
 // The Lobbies page (owner 12-10, picture "Play with friends"): the launcher's rooms, friends' first, from the same

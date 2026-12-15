@@ -2283,6 +2283,10 @@ void tick() {
               if (!slippi::online::native_start_match(2, {}, 0, 0, &error, friends_action.room))
                 host::log("launcher Friends room: single match join failed (%s)", error.c_str());
             } else {
+              // A listed Friends room is a Friends lobby: a lobby_mismatch from it means another version or other
+              // mods, never another kind, so it is not tried as a 1v1 room and a Doubles home (1.0.81 report 12-14).
+              if (friends_action.kind == LauncherFriendsActionKind::Join)
+                yougame::friends::events.room_seen(friends_action.room, yougame::friends::kRoomFriends4);
               slippi::online::arm_friends_lobby(friends_action.room, yougame::lobby::Profile::FriendsV2);
             }
             request_major(kOnlineMajor);

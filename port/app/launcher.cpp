@@ -2359,6 +2359,9 @@ void select_tab(int idx) {
   if (g_main && previous != idx) {
     set_resizable(false);
     RECT size{0,0,S(idx==2?LOBBY_W:(idx==3?REPLAY_W:(idx==4?MODS_W:WIN_W))),S(idx==2?LOBBY_H:(idx==3?REPLAY_H:(idx==4?MODS_H:WIN_H)))};
+    // Owner 12-15 ("still scaling issues when pressing different categories"): beside the skin's sidebar every page has
+    // one size, the largest page's, so the window never changes when a page is picked.
+    if (g_lobby_beta || launcher::skin::shown()) size = RECT{0, 0, S(std::max({LOBBY_W, REPLAY_W, MODS_W})), S(std::max({LOBBY_H, REPLAY_H, MODS_H}))};
     AdjustWindowRect(&size,WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_MINIMIZEBOX,FALSE);
     int width=size.right-size.left, height=size.bottom-size.top;
     // The hidden test launcher (MELEE_LAUNCHER_TEST) stays off the desktop at its full size.

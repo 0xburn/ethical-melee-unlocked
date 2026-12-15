@@ -697,7 +697,8 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
       const bool me_named = !it->mine && names_me(it->body);
       if (!grouped && is_hot(A_PLAYER_MENU,kChatHitBase+(int)g_chat_hit_codes.size()) && !it->mine && !me_named) {
         fill_box(dc,x-6,y+3,right-x+12,h-5,7,P.raised);
-        line_box(dc,x-4,y+4+ry,std::min(right-x+4,content_x-x+text_w(dc,g_chat_name,it->name)*96./dpi()+10),27,6,P.accent);
+        // Owner 12-15: the hovered name underlined, as Discord does, never boxed
+        fill_box(dc,content_x,y+4+ry+21,std::min(right-content_x,text_w(dc,g_chat_name,it->name)*96./dpi()),1.5,0,P.text);
       }
       if (me_named) {   // someone named you: the message on gold, a bar at its left
         fill_box(dc, x - 6, y + (grouped ? 0 : 3), right - x + 12, h - (grouped ? 0 : 5), 6, RGB(0x3A, 0x30, 0x14));

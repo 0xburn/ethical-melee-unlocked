@@ -477,7 +477,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   }
   // Owner 12-13: the pages, then Leaderboard and Friends, then the lobby Beta and Opponent stages switches under them.
   const double after_pages = start + step * 6;
-  const double tools_y = after_pages + 10;
+  const double tools_y = after_pages;   // owner 12-15: one list with the pages, no gap that set them apart
   const double row = step;   // owner 12-14: Leaderboard and Friends the same size and look as the pages above them
   // Match history moved to the Replays page (owner 12-12: one place for what you played).
   // Rulesets is hidden until it is finished (owner 12-12: it only opened Create room).
@@ -1222,7 +1222,8 @@ void paint(HDC target) {
   status_line_bar(dc, bottom);
   { LARGE_INTEGER t = now_qpc(); rail(dc, d, W, H); g_paint_ms[4] = ms_since(t); }
   if (g_beta) beta_dms(dc, d, W, H);          // the chat windows (owner 12-04), over the page, under the menu
-  if (g_beta && g_pmenu<0 && !beta_create_showing() && g_hot_act==A_PLAYER_MENU && g_hot_arg>=kChatHitBase) {
+  // Owner 12-15 ("the UI is bad, when mousing over it overlaps"): no card on hover; a click opens the player menu.
+  if (false && g_beta && g_pmenu<0 && !beta_create_showing() && g_hot_act==A_PLAYER_MENU && g_hot_arg>=kChatHitBase) {
     const size_t n=g_hot_arg-kChatHitBase;
     if(n<g_chat_hit_codes.size()) {
       const auto& code=g_chat_hit_codes[n];
@@ -1373,7 +1374,7 @@ void act(int a, int arg) {
     case A_PLAYER_MENU: if (g_beta && ((arg >= kChatHitBase && arg - kChatHitBase < (int)g_chat_hit_codes.size()) ||
                                        (arg >= 0 && arg < (int)g_player_hit_codes.size()))) {   // PF2: pin the displayed identity, not a live list index
         const std::wstring code = arg >= kChatHitBase ? g_chat_hit_codes[arg - kChatHitBase] : g_player_hit_codes[arg];
-        if (arg >= kChatHitBase) { g_pmenu_stub = {}; g_pmenu_stub.code = code; g_pmenu_stub.name = g_chat_hit_names[arg - kChatHitBase]; }
+        if (arg >= kChatHitBase) { g_pmenu_stub = {}; g_pmenu_stub.code = code; g_pmenu_stub.name = g_chat_hit_names[arg - kChatHitBase]; g_pmenu_stub.main = launcher::yglobby::main_of_user(code); }
         if (code.empty()) return;
         g_pmenu_user = code;
         const POINT p = g_click;

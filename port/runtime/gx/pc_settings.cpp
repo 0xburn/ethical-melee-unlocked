@@ -6876,7 +6876,16 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   // The PhobGCC menu reads the controller itself: the panel gets none of it.
   // A binding waiting for a press reads the controller itself: the menu gets none of it, so pressing up to bind a
   // direction never also scrolls the page (owner 12-11: a Frame1 owner's "stick up" scrolled the controls page).
-  if (have_pad && nav_active && state.practice_pad_armed && (phob_native_open() || state.rebind_action >= 0)) {
+  // ...and after it, until the controller is let go (ZETETIK 12-15: the B just bound was still held, read as a fresh
+  // press on the next frame, and closed the menu).
+  static bool hold_after_rebind = false;
+  if (state.rebind_action >= 0) hold_after_rebind = true;
+  else if (hold_after_rebind) {
+    const auto& np = navigation_pads[nav_port & 3];
+    if (!(np.button & 0x137F) && std::abs((int)np.stick_x) <= 40 && std::abs((int)np.stick_y) <= 40 && np.trig_l <= 170 && np.trig_r <= 170)
+      hold_after_rebind = false;
+  }
+  if (have_pad && nav_active && state.practice_pad_armed && (phob_native_open() || state.rebind_action >= 0 || hold_after_rebind)) {
     auto& io = ImGui::GetIO();
     for (ImGuiKey k : {ImGuiKey_GamepadStart, ImGuiKey_GamepadBack, ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceRight,
                        ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight,

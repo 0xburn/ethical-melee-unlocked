@@ -1784,7 +1784,8 @@ void input_begin_capture() {
     XINPUT_STATE xs{};
     g_capture_pad_baseline[idx] = xinput_state(idx, &xs) ?
         xinput_binding_buttons(xs.Gamepad.wButtons, xs.Gamepad.bLeftTrigger,
-                               xs.Gamepad.bRightTrigger, 140, 140) : 0;
+                               xs.Gamepad.bRightTrigger, 40, 40) : 0;   // the same 40 a press counts from below
+    // (ZETETIK 12-15: a PDP pad's LT rests between 40 and 140, so a click on a binding bound LT at once)
     const short axes[4] = {xs.Gamepad.sThumbLX, xs.Gamepad.sThumbLY, xs.Gamepad.sThumbRX, xs.Gamepad.sThumbRY};
     for (int a = 0; a < 4; ++a) g_capture_axis_baseline[idx][a] = axes[a];
     g_capture_gc_baseline[idx] = gc[idx];

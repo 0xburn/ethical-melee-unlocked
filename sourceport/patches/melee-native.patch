@@ -217119,10 +217119,10 @@ index 869fe2379..495e76677 100644
 -void HSD_SisLib_803A8134(void* cursor, HSD_Text* text, f32* out_width,
 +#ifdef MU_NATIVE
 +static int sisRejectInvalidCursor(HSD_Text* text, const u8* cursor)
-+{
++{ extern int mu_readable_ptr(const void* p);   /* 1.0.85: a cursor at 0x0BFFFF4A, mapped by nothing */
 +    /* The reported menu fault read 0x5BBB as a SIS cursor. The low 64 KiB cannot
 +     * contain game text. Hide only this text object instead of dereferencing it. */
-+    if ((uintptr_t) cursor < 0x10000) {
++    if ((uintptr_t) cursor < 0x10000 || !mu_readable_ptr(cursor)) {
 +        OSReport("SIS: invalid text cursor %p (font %u); hiding text\n", cursor, text->font_idx);
 +        text->hidden = 1;
 +        return 1;

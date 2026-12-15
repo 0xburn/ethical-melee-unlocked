@@ -11,6 +11,7 @@
 #include "launcher_beta.h"
 #include "launcher_core.h"
 
+#include <cstdio>
 #include <cstring>
 #include "pages/GamePage.h"
 #include "pages/ReplaysPage.h"
@@ -85,6 +86,22 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   chats_ = new ChatWindows(canvas_);
   canvas_->set_on_chat([](const QString& text) { core::yglobby::public_chat_send(text.toStdString()); });
   game_ = new pages::GamePage;
+  // Tests only (MELEE_LAUNCHER_TEST=1 and MELEE_LAUNCHER_TEST_PLAY=1): Play is pressed once; a dialog it opens is named on
+  // stderr and closed, then the launcher quits (Play with no disc chosen must open the disc picker).
+  if (std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_PLAY")) {
+    QTimer::singleShot(2500, this, [this] {
+      for (int k = 1; k <= 4; ++k)   // each dialog open in turn (a first run's What's new may be first), named and closed
+        QTimer::singleShot(1200 * k, this, [k] {
+          QWidget* m = QApplication::activeModalWidget();
+          std::fprintf(stderr, "launcher test: after Play (%d), %s\n", k, m ? ("a dialog: " + m->windowTitle().toStdString()).c_str() : "no dialog");
+          if (m) m->close();
+        });
+      std::fprintf(stderr, "launcher test: Play pressed, disc %s\n", core::settings::iso().empty() ? "not chosen" : "chosen");
+      page_act(pages::G_PLAY, 0);
+      std::fprintf(stderr, "launcher test: status \"%s\"\n", core::status::text().c_str());
+      QTimer::singleShot(6000, qApp, &QApplication::quit);
+    });
+  }
   build_ = new pages::BuildPage;
   game_->set_on_act([this](int a, int arg) { page_act(a, arg); });
   build_->set_on_act([this](int a, int arg) { page_act(a, arg); });
@@ -226,6 +243,9 @@ void MainWindow::page_act(int a, int arg) {
       break;
     }
     case pages::G_PLAY:
+      // Play with no disc chosen yet opens the disc picker (12-14: a new player pressed Play 7 times and only the
+      // status line said "Choose your Melee NTSC 1.02 disc image first.").
+      if (core::settings::iso().empty()) { dialogs::browse(this); if (core::settings::iso().empty()) break; }
       core::game::play();
       if (core::game::playing()) showMinimized();   // as Windows does; the window comes back when the game ends
       break;
@@ -309,6 +329,9 @@ void MainWindow::act(int a, int arg) {
       canvas_->set_state(s);
       break;
     case skin::A_PLAY_OFFLINE:
+      // Play with no disc chosen yet opens the disc picker (12-14: a new player pressed Play 7 times and only the
+      // status line said "Choose your Melee NTSC 1.02 disc image first.").
+      if (core::settings::iso().empty()) { dialogs::browse(this); if (core::settings::iso().empty()) break; }
       core::game::play();
       break;
     case skin::A_QUEUE:

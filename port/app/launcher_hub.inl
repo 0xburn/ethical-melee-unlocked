@@ -5,6 +5,17 @@ namespace yg = launcher::yglobby;
 namespace skin = launcher::skin;
 using W = std::wstring;
 HWND page=nullptr, search=nullptr, panel=nullptr;
+// tyler631 12-14: Leaderboard opened this page on the sidebar's press and the same click's release then clicked a row
+// here. A release counts only after a press on this page. The game's settings panel (another process) gets the keys:
+// its input is joined to this thread while it is shown (its Search all settings box took no typing).
+bool pressed_here=false; DWORD joined_thread=0;
+void join_panel_input(HWND p){
+  const DWORD t=p?GetWindowThreadProcessId(p,nullptr):0;
+  if(t==joined_thread)return;
+  if(joined_thread)AttachThreadInput(GetCurrentThreadId(),joined_thread,FALSE);
+  joined_thread=0;
+  if(t&&t!=GetCurrentThreadId()&&AttachThreadInput(GetCurrentThreadId(),t,TRUE))joined_thread=t;
+}
 HFONT font=nullptr;
 int category=0, scroll=0, limit=0, hot=-1;
 bool waiting=false, friends_only=false;
@@ -494,7 +505,7 @@ void tick(){
   if(!waiting && !panel) return;
   if(!g_settings_standby || WaitForSingleObject(g_settings_standby,0)!=WAIT_TIMEOUT || (waiting && deadline<GetTickCount64())){
     if(waiting)message=L"Game controls could not load.";
-    waiting=false;panel=nullptr;KillTimer(page,33);settings_standby_stop();
+    waiting=false;panel=nullptr;join_panel_input(nullptr);KillTimer(page,33);settings_standby_stop();
     load(); ShowWindow(search,SW_SHOWNA);repaint();return;
   }
   if(!waiting)return;
@@ -504,6 +515,7 @@ void tick(){
   SetLastError(0);
   if(!SetParent(panel,page)&&GetLastError()!=0){panel=nullptr;deadline=0;return;}
   resize();waiting=false;
+  join_panel_input(panel);
   SetEvent(g_settings_show);repaint();
 }
 LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
@@ -532,6 +544,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
       break;
     case WM_CAPTURECHANGED:dragging=-1;repaint();return 0;
     case WM_LBUTTONDOWN:{
+      pressed_here=true;
       POINT pt{(short)LOWORD(b),(short)HIWORD(b)};
       for(int i=0;i<(int)tracks.size();i++)if(PtInRect(&tracks[i].rect,pt)){
         dragging=i;track_value(tracks[i],pt.x);SetCapture(w);repaint();break;
@@ -552,10 +565,11 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
       if(n!=hot){hot=n;repaint();}
       if(n>=0){HCURSOR h=launcher::melee_look::hand_now(true,m);SetCursor(h?h:LoadCursorW(nullptr,IDC_HAND));}
       TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,w,0};TrackMouseEvent(&track);
-      if(m==WM_LBUTTONUP && n>=0){auto run=hits[n].action;run();repaint();}
+      if(m==WM_LBUTTONUP && n>=0 && std::exchange(pressed_here,false)){auto run=hits[n].action;run();repaint();}
+      if(m==WM_LBUTTONUP)pressed_here=false;
       return 0;
     }
-    case WM_DESTROY:dragging=-1;page=nullptr;panel=nullptr;waiting=false;hits.clear();DeleteObject(font);font=nullptr;search=nullptr;return 0;
+    case WM_DESTROY:join_panel_input(nullptr);dragging=-1;page=nullptr;panel=nullptr;waiting=false;hits.clear();DeleteObject(font);font=nullptr;search=nullptr;return 0;
   }
   return DefWindowProcW(w,m,a,b);
 }

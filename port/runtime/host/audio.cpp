@@ -753,6 +753,24 @@ bool wasapi_open() {
   }
   hr = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, (void**)&g_client);
   if (FAILED(hr)) { device->Release(); log("audio: IAudioClient activate failed (%08X)", (unsigned)hr); return false; }
+  {   // Owner 12-14 (a Razer headset played nothing on the shared stream): the device's name and its Windows format
+    std::string name = "?";
+    IPropertyStore* props = nullptr;
+    if (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &props))) {
+      PROPVARIANT v; PropVariantInit(&v);
+      if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) name = to_utf8(v.pwszVal);
+      PropVariantClear(&v); props->Release();
+    }
+    WAVEFORMATEX* mix = nullptr;
+    if (SUCCEEDED(g_client->GetMixFormat(&mix)) && mix) {
+      const bool ext = mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mix->cbSize >= 22;
+      log("audio: device \"%s\", Windows format %u Hz, %u channels, %u bit%s, mask %08X", name.c_str(), (unsigned)mix->nSamplesPerSec,
+          (unsigned)mix->nChannels, (unsigned)mix->wBitsPerSample,
+          ext && ((WAVEFORMATEXTENSIBLE*)mix)->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT ? " float" : "",
+          ext ? (unsigned)((WAVEFORMATEXTENSIBLE*)mix)->dwChannelMask : 0u);
+      CoTaskMemFree(mix);
+    } else log("audio: device \"%s\"", name.c_str());
+  }
   WAVEFORMATEX fmt{};
   fmt.wFormatTag = WAVE_FORMAT_PCM; fmt.nChannels = 2; fmt.nSamplesPerSec = SAMPLE_RATE;
   fmt.wBitsPerSample = 16; fmt.nBlockAlign = 4; fmt.nAvgBytesPerSec = SAMPLE_RATE * 4;
@@ -1094,7 +1112,21 @@ bool winmm_open() {
   WAVEFORMATEX fmt{};
   fmt.wFormatTag = WAVE_FORMAT_PCM; fmt.nChannels = 2; fmt.nSamplesPerSec = SAMPLE_RATE;
   fmt.wBitsPerSample = 16; fmt.nBlockAlign = 4; fmt.nAvgBytesPerSec = SAMPLE_RATE * 4;
-  if (waveOutOpen(&g_out, WAVE_MAPPER, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
+  // The device chosen in Settings (WinMM lists names cut to 31 characters: the longest name that starts it wins);
+  // none chosen or not found: the Windows default.
+  UINT out_id = WAVE_MAPPER; std::string out_name = "the Windows default";
+  if (!g_requested_device.empty()) {
+    std::string want;
+    for (const auto& d : audio_list_devices()) if (d.id == g_requested_device) want = d.name;
+    size_t best = 0;
+    for (UINT i = 0, n = waveOutGetNumDevs(); i < n && !want.empty(); ++i) {
+      WAVEOUTCAPSW caps{};
+      if (waveOutGetDevCapsW(i, &caps, sizeof caps) != MMSYSERR_NOERROR) continue;
+      const std::string pn = to_utf8(caps.szPname);
+      if (!pn.empty() && want.compare(0, pn.size(), pn) == 0 && pn.size() > best) { best = pn.size(); out_id = i; out_name = want; }
+    }
+  }
+  if (waveOutOpen(&g_out, out_id, &fmt, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
     log("audio: waveOutOpen failed; audio output disabled");
     g_out = nullptr;
     return false;
@@ -1106,6 +1138,7 @@ bool winmm_open() {
     waveOutPrepareHeader(g_out, &g_headers[i], sizeof(WAVEHDR));
     g_headers[i].dwFlags |= WHDR_DONE;   // free
   }
+  log("audio: classic Windows output (WinMM) on %s", out_name.c_str());
   return true;
 }
 
@@ -1460,7 +1493,7 @@ bool audio_asio_info(AsioStatus* status) {
 }
 
 void audio_set_buffering(int mode, int milliseconds) {
-  g_requested_mode.store(std::clamp(mode, 0, 3));
+  g_requested_mode.store(std::clamp(mode, 0, 4));
   g_requested_buffer_ms.store(std::clamp(milliseconds, 5, 120));
   g_buffering_changed.store(true);
 }
@@ -1489,7 +1522,9 @@ bool audio_open(int volume_percent, const char* wav_dump_path, bool open_device)
     }
     g_requested_mode.store(0);   // WASAPI Auto
   }
-  if (wasapi_open()) backend = g_exclusive ? "WASAPI exclusive mode" : g_requested_device.empty() ? "WASAPI shared mode, default device" : "WASAPI shared mode, chosen device";
+  // Mode 4, Compatibility (owner 12-14, a Razer Barracuda Pro 2.4 player heard nothing on the shared stream): the
+  // classic Windows output, no low-latency engine periods; the Windows default device.
+  if (g_requested_mode.load() != 4 && wasapi_open()) backend = g_exclusive ? "WASAPI exclusive mode" : g_requested_device.empty() ? "WASAPI shared mode, default device" : "WASAPI shared mode, chosen device";
   else if (winmm_open()) backend = "WinMM waveOut";
   else return g_open;
   g_open = true;

@@ -150,6 +150,7 @@ void toggle_reaction(const std::string& message_id, const std::string& emoji);  
 int source_state();
 void game_wants_view();
 bool game_running();
+int main_of_user(const std::wstring& username);
 void set_game_running(bool on);   // while a game this launcher started runs, the lobby stays fresh for its YouGame page   // the game's YouGame page asked for the lobby (muLobbyView): keep it fresh for 15 s
 void attach_view(HWND view);   // the worker also runs while this window is in view, and posts WM_APP + 1 to it
 // Feedback belongs to the invoking view; absent a sink, it goes to the native lobby page.

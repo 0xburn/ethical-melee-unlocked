@@ -2805,6 +2805,17 @@ void draw_tag(HDC dc, RECT r, const NameTag& nt, HFONT f, COLORREF bgc) {
 int my_tier(const Data& d) { return my_tier_of(d); }
 void draw_tier_badge(HDC dc, int tier, int x, int y, int px) { g_exact_px = true; badge(dc, tier, x, y, px); g_exact_px = false; }
 int source_state() { return lobby_state(); }
+// Owner 12-14 ("stock icons for EVERYONE in chat, not only friends"): anyone's character from the world keys their own
+// launcher writes (main:<user>), else the last one seen in your replays; -1 when nobody knows.
+std::string to_utf8(const std::wstring& w);
+int main_of_user(const std::wstring& username) {
+  if (username.empty()) return -1;
+  std::string u = to_utf8(username); for (auto& c : u) c = (char)std::tolower((unsigned char)c);
+  std::lock_guard<std::mutex> lock(g_mains_mx);
+  if (const auto it = g_mains.find(u); it != g_mains.end()) return it->second;
+  if (const auto it = g_seen_mains.find(u); it != g_seen_mains.end()) return it->second;
+  return -1;
+}
 bool game_running() { return g_game_running.load(); }
 void set_game_running(bool on) { if (on && !g_game_running.load()) g_reopened.store(true); g_game_running.store(on); }
 void game_wants_view() {

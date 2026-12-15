@@ -3632,6 +3632,7 @@ void chat_pump() {
   {
     const auto scene = native_practice::snapshot();
     chat::set_scene(scene.scene_major == 0x08 && scene.scene_minor == 0x02);   // an online match is on
+    chat::set_main_menu(scene.scene_major == 0x01);   // owner 12-14: public chat shows here by default
   }
   // A Friends lobby or Doubles home with no match link: its room carries chat (the select, waiting, searching).
   bool lobby_chat = false;

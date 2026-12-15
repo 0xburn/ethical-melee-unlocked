@@ -689,7 +689,8 @@ void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
     const bool spark = big && d.me_history.size() >= 2;
     const double tw = std::max({140.0, text_w(dc, g_f15, l1) * 96.0 / dpi(), text_w(dc, g_f12, l3) * 96.0 / dpi()});
     const double h = big ? (spark ? 101.5 : 72) : 40, top = 80 + (130 - std::max(76.0, h)) / 2 + std::max(0.0, (76 - h) / 2);
-    const double bx = 944 - tw - 16 - 76, by = 80 + (130 - 76) / 2.0;
+    // Owner 12-14 ("big empty space to the right of the rank"): at the card's own right edge, which follows the window.
+    const double bx = page_right() - 16 - tw - 16 - 76, by = 80 + (130 - 76) / 2.0;
     launcher::yglobby::draw_tier_badge(dc, t, X(bx), X(by), X(76));
     const double x = bx + 92;
     tx(dc, l1, x, top, g_f15, c1);

@@ -100,7 +100,9 @@ double seats(HDC dc, const launcher::yglobby::Room& r, double x, double y, doubl
       x += (paint ? tx(dc, L"vs", x, y + (px - 15) / 2, g_f12, P.dim) : text_w(dc, g_f12, L"vs")) * 96.0 / dpi() + 3;
     }
     if (k < in) {
-      const int main = k < (int)r.members.size() ? r.members[k] : -1;
+      int main = k < (int)r.members.size() ? r.members[k] : -1;
+      // Owner 12-14 ("why can't I see their character icons"): a seat the room does not say, from that player's own main.
+      if (main < 0 && k < (int)r.member_names.size()) main = launcher::yglobby::main_of_user(r.member_names[k]);
       if (paint) avatar(dc, main, x, y, px, std::string(), main < 0 && k == 0 ? (r.host.empty() ? r.name : r.host) : std::wstring());
     } else if (paint) open_seat(dc, x, y, px);
     x += px + 3;
@@ -673,7 +675,7 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
     const bool grouped = ry == 0 && has_older && !new_day && older->name == it->name && older->mine == it->mine &&
                          line_ms > 0 && older_ms > 0 && line_ms - older_ms < 5 * 60 * 1000;
     const auto* sender = public_chat_player(*it, d);
-    const int main = it->main >= 0 ? it->main : sender ? sender->main : -1;
+    const int main = it->main >= 0 ? it->main : sender && sender->main >= 0 ? sender->main : it->mine && d.me.main >= 0 ? d.me.main : launcher::yglobby::main_of_user(it->sender);
     const double body_h = chat_body_h(it->body, content_w);
     const auto reacts = launcher::yglobby::reactions(it->id);
     const double chips_h = reacts.empty() ? 0 : 28;   // a row of reaction chips under the message
@@ -700,7 +702,7 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
           const launcher::yglobby::PublicLine* par = nullptr;
           for (const auto& l : pc.lines) if (l.id == parent_of[it->id]) { par = &l; break; }
           if (par) {
-            avatar(dc, par->main, content_x, y + 3, 14, std::string(), par->name);
+            avatar(dc, par->main >= 0 ? par->main : launcher::yglobby::main_of_user(par->sender), content_x, y + 3, 14, std::string(), par->name);
             const std::wstring pn = L"@" + par->name;
             const double pw = std::min(content_w * 0.4, text_w(dc, g_f13b, pn) * 96.0 / dpi());
             tx(dc, pn, content_x + 18, y + 3, g_f13b, name_col(par->name), pw + 2);

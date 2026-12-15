@@ -878,7 +878,7 @@ int main() {
     gx::RenderOptions high;
     high.settings_path = asio_path.string();
     gx::load_pc_settings(high, vol);
-    CHECK(high.audio_mode == 3);
+    CHECK(high.audio_mode == 4);   // the highest mode: Compatibility (owner 12-14)
     std::error_code ec;
     fs::remove(asio_path, ec);
   }

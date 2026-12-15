@@ -1871,3 +1871,5 @@ On the Friends lobby's select, each player with voice chat on: green while they 
 Your replays keep the match's voice chat (a .voice file beside the replay), and it plays\nwith the replay. Only on your PC; delete the .voice file to remove it. = Tus repeticiones conservan el chat de voz del combate (un archivo .voice junto a la repetición), y suena\ncon la repetición. Solo en tu PC; borra el archivo .voice para quitarlo.
 Players in this match = Jugadores en este combate
 Mute %s (P%d)%s = Silenciar a %s (P%d)%s
+Compatibility: classic Windows output = Compatibilidad: salida clásica de Windows
+Compatibility uses the classic Windows output on the default device. Try it when a headset plays nothing. = Compatibilidad usa la salida clásica de Windows en el dispositivo predeterminado. Pruébalo si unos auriculares no suenan.

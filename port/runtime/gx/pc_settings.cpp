@@ -2571,7 +2571,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "onlineframeprotection") {}   // removed setting (online drop to 60): older files still carry it
       else if (key == "music") slippi::jukebox::set_user_volume(std::stoi(value));
       else if (key == "musicpacks") slippi::jukebox::set_music_packs_enabled(value == "1");
-      else if (key == "audio_mode") options.audio_mode = std::clamp(std::stoi(value), 0, 3);
+      else if (key == "audio_mode") options.audio_mode = std::clamp(std::stoi(value), 0, 4);
       else if (key == "audio_asio_driver") options.audio_asio_driver = value;
       else if (key == "audio_asio_buffer") { const int b = std::stoi(value); options.audio_asio_buffer = b == 0 ? 0 : std::clamp(b, 32, 2048); }
       else if (key == "audio_device") options.audio_device = value;
@@ -10176,16 +10176,18 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         ImGui::SetTooltip("%s", settings_lang::text("SHFFL still reads the D-pad for music and volume. This only changes what the game receives in an online match."));
       if (media_plugin->panel_open()) state.open = false;   // one of its rows opened the panel
     }
-    const char* audio_modes[] = {"Auto: Windows shared (recommended)", "Low latency: Windows shared", "WASAPI exclusive", "ASIO\xC2\xAE (audio interface)"};
+    const char* audio_modes[] = {"Auto: Windows shared (recommended)", "Low latency: Windows shared", "WASAPI exclusive", "ASIO\xC2\xAE (audio interface)", "Compatibility: classic Windows output"};
     static const int mode_at_start = options.audio_mode;
-    if (settings_combo("Audio mode", &options.audio_mode, audio_modes, 4)) {
+    if (settings_combo("Audio mode", &options.audio_mode, audio_modes, 5)) {
       if (options.audio_mode == 1) options.audio_buffer_ms = 30;
       host::audio_set_buffering(options.audio_mode, options.audio_buffer_ms);
       changed = true;
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", settings_lang::text("Auto and Low latency share the Windows output with other apps.\nAuto adjusts buffering and remembers it per device; Low latency keeps your selected software buffer fixed.\nWASAPI exclusive takes over the Windows output while the game runs.\nASIO uses an installed interface driver and its outputs 1 and 2; if it cannot start, Auto is used.\nThe fastest stable choice depends on the device and driver."));
     if (options.audio_mode != mode_at_start) { ImGui::TextDisabled("%s", settings_lang::text("Applies after restart.")); restart_now_button("audio_mode"); }
-    if (options.audio_mode >= 2)
+    if (options.audio_mode == 4)
+      ImGui::TextWrapped("%s", settings_lang::text("Compatibility uses the classic Windows output on the default device. Try it when a headset plays nothing."));
+    if (options.audio_mode == 2 || options.audio_mode == 3)
       ImGui::TextWrapped("%s", settings_lang::text("Exclusive and ASIO bypass the Windows app volume. Lower the game volume and your amp before switching."));
     // This dialog can enable the manually selected interface mode, so its official logo is
     // shown with the picker even before that mode is selected. Preserve the artwork's alpha
@@ -12056,6 +12058,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         {   // owner 12-11: public chat shows in the game for everyone (never in a ranked match); this keeps it out entirely
           bool hide_public = !cs.public_in_game;
           if (settings_toggle("Hide public chat in game (only match chat)", &hide_public)) { cs.public_in_game = !hide_public; chat_changed = true; }
+          if (settings_toggle("Public chat everywhere (else the main menu only; Tab to Public shows it)", &cs.public_everywhere)) chat_changed = true;
+          if (settings_toggle("Party chat in game", &cs.party_in_game)) chat_changed = true;
         }
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", settings_lang::text("On: bad words in other players' lines show as asterisks. Off: uncensored.\nOnly changes what you see: everyone types what they like."));
         ImGui::SetNextItemWidth(220.0f);

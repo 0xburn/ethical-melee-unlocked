@@ -568,7 +568,7 @@ void load_ini() {
       else if (line.rfind("roomsplit=", 0) == 0) launcher::skin::set_room_split(std::atoi(line.c_str() + 10));   // M8 / M10 divider
       else if (line == "dmstyle=1") launcher::yglobby::set_dm_style(1);   // the chats as tabs in the rail (default: windows)
       else if (line == "chattimes=0") launcher::skin::set_chat_times(false);
-      else if (line == "gpuaccel=1") launcher::skin::set_gpu_accel(true);
+      else if (line == "gpuaccel=1") { launcher::skin::set_gpu_accel(true); launcher::yougame::web::set_gpu(true); }
       else if (line.rfind("look=", 0) == 0) launcher::melee_look::set_look(std::atoi(line.c_str() + 5));
       else if (line.rfind("pointer=", 0) == 0) launcher::melee_look::set_pointer(std::atoi(line.c_str() + 8), launcher::melee_look::pointer_left());
       else if (line == "pointer_left=1") launcher::melee_look::set_pointer(launcher::melee_look::pointer(), true);
@@ -3311,7 +3311,7 @@ void choose_version() {
   const UINT picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, at.x, at.y, 0, g_main, nullptr);
   DestroyMenu(menu);
   SetTimer(g_main, ID_TIMER_STANDBY, 800, nullptr);
-  if (picked == 1904) { launcher::skin::set_gpu_accel(!launcher::skin::gpu_accel()); save_ini(); return; }
+  if (picked == 1904) { launcher::skin::set_gpu_accel(!launcher::skin::gpu_accel()); save_ini(); return; }   // the web view keeps its start value until a restart, as the drawing does
   if (picked == 1901) { g_auto_update = !g_auto_update; save_ini(); g_update_prompted = false; return; }
   // Beta: new lobby system (owner 12-04): saved, then the launcher starts again in that mode, as a language change does.
   if (picked == 1903 && launcher::beta::kShips) { toggle_lobby_beta(); return; }

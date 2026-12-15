@@ -18,6 +18,8 @@ struct Reply {
 
 #if defined(_WIN32) && defined(_MSC_VER)
 // The browser engine is on this computer (Microsoft Edge WebView2: part of Windows 11, on nearly every Windows 10).
+// Hardware acceleration (launcher.ini gpuaccel=1): off gives WebView2 --disable-gpu. Set before the view is made.
+void set_gpu(bool on);
 bool supported();
 // The sign-in window's last page load, for the log when it closes (player report 11-29: "cant login yougame", the
 // window closed twice with nothing said about what it showed). "" before any load.

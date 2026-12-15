@@ -3,8 +3,6 @@
 
 <a href="https://recomplauncher.com/game/melee-unlocked"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-**[Wii Beta ? Windows Setup, Mac Setup (untested) and manual ZIP](https://melee-wii-yougame.pages.dev/beta)** ? Powered by YouGame ? [Wii guide](docs/wii.md) ? [Report a Wii issue](https://github.com/Hero88go/melee-unlocked/issues/new?template=wii.yml)
-
 A native Windows and Linux build of Super Smash Bros. Melee (NTSC 1.02) with **Slippi and YouGame
 online play** and an **unlocked display frame rate.** It has two engines, and the launcher lets you pick.
 

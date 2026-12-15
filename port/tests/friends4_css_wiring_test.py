@@ -485,7 +485,12 @@ class VerifyFixes(unittest.TestCase):
         self.assertIn('const int kind = lobby::doubles_frame(t == "welcome" ? m["muLobby"] : m) ? friends::kRoomDoubles : friends::kRoomFriends4;', fm)
         self.assertIn('return reroute(kind, true, "its first frames carry that lobby");', fm)
         self.assertIn('return reroute(friends::kRoom1v1, true, "its first frames carry no lobby");', fm)
-        self.assertIn('const bool kind_refusal = room->socket->kind_refused();\n'
+        # A known Friends lobby (a listed room) that answers lobby_mismatch is another version: one plain line, no reroute.
+        self.assertIn('const bool kind_refusal = room->socket->kind_refused();\n', fm)
+        self.assertIn('    if (!cancelled() && !kind_refusal && room->socket->lobby_mismatch() &&\n'
+                      '        friends::events.room_kind(room_code) == friends::kRoomFriends4) {\n', fm)
+        self.assertIn('      return fail(friends::kOtherVersionRoom);\n'
+                      '    }\n'
                       '    if (!kind_heard && !cancelled() && (room->socket->lobby_mismatch() || kind_refusal) &&\n'
                       '        friends::events.mismatch_reroutes(room_code, kind_refusal)) {\n'
                       '      const int next = friends::events.mismatch_next(room_code, joined_kind, error, kind_refusal);\n'

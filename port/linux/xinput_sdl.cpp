@@ -8,6 +8,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -32,6 +33,48 @@ bool skipped(uint16_t vendor, uint16_t product, bool steam_virtual) {
   if (vendor == 0x28DE && (product == 0x1102 || product == 0x1142 || product == 0x1302 || product == 0x1304)) return steam_virtual;
   return (vendor == 0x057E && product == 0x0337) ||   // Nintendo's Wii U / Switch GameCube adapter
          (vendor == 0x2E8A && product == 0x102B);     // the Lossless adapter in its lag-test mode
+}
+
+}  // namespace
+
+// The Switch wired layout (owner 12-15, ZETETIK's PDP Wired Fight Pad Pro, 0E6F:0185: "A, R, -, + and HOME do not work").
+// Such a pad sends HID buttons Y B A X L R ZL ZR - + LS RS HOME Capture, which the kernel names BTN_SOUTH, BTN_EAST,
+// BTN_C, BTN_NORTH, BTN_WEST, BTN_Z, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL (SDL
+// numbers them b0..b13 in that order), with its sticks on ABS_X, ABS_Y, ABS_Z, ABS_RZ (a0..a3) and the D-pad on hat 0.
+// With no mapping of its own SDL guesses one from those names (SDL 2.30, LINUX_JoystickGetGamepadMapping): BTN_C and
+// BTN_Z (A and R) are left out, ABS_Z and ABS_RZ (the C-stick) become the triggers, so - and + are left out and a
+// C-stick at rest reads as half a trigger, and the C-stick itself is lost.
+const char* linux_compat::kSwitchWiredLayout =
+    "a:b2,b:b1,x:b3,y:b0,leftshoulder:b4,rightshoulder:b5,lefttrigger:b6,righttrigger:b7,back:b8,start:b9,"
+    "leftstick:b10,rightstick:b11,guide:b12,misc1:b13,leftx:a0,lefty:a1,rightx:a2,righty:a3,"
+    "dpup:h0.1,dpright:h0.2,dpdown:h0.4,dpleft:h0.8";
+
+// True for the mapping SDL guesses from the button names for that layout: it never uses b2 or b5.
+bool linux_compat::switch_guess_mapping(const char* mapping) {
+  if (!mapping) return true;
+  for (const char* b : {":b2,", ":b5,"}) if (std::strstr(mapping, b)) return false;
+  const size_t n = std::strlen(mapping);
+  for (const char* b : {":b2", ":b5"}) if (n >= 3 && std::strcmp(mapping + n - 3, b) == 0) return false;
+  return true;
+}
+
+namespace {
+// A Switch-type pad that is not Nintendo's, read through Linux's event devices (not SDL's own HID driver, which knows
+// the layout) and given only SDL's guess: it gets the Switch wired layout before it is opened. A mapping from SDL's
+// list, the player's SDL_GAMECONTROLLERCONFIG or SDL's HID driver names b2 or b5 and is left alone.
+void switch_wired_layout(int i, uint16_t vendor, uint16_t product) {
+  if (vendor == 0x057E || SDL_GameControllerTypeForIndex(i) != SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO) return;
+  const SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(i);
+  if (guid.data[14] != 0) return;   // 'h' SDL's HID driver, 'v' virtual, and the other drivers that map it themselves
+  char* mapping = SDL_GameControllerMappingForDeviceIndex(i);
+  const bool guess = linux_compat::switch_guess_mapping(mapping);
+  SDL_free(mapping);
+  if (!guess) return;
+  char id[64];
+  SDL_JoystickGetGUIDString(guid, id, sizeof id);
+  const std::string line = std::string(id) + ",Switch wired controller," + linux_compat::kSwitchWiredLayout + ",platform:Linux";
+  if (SDL_GameControllerAddMapping(line.c_str()) >= 0)
+    host::log("pads: %04X:%04X uses the Switch wired layout (SDL's guess left out A, R, - and +)", unsigned(vendor), unsigned(product));
 }
 
 void rescan();
@@ -82,10 +125,11 @@ void rescan() {
   for (int i = 0; i < count; ++i)
     if (SDL_JoystickGetDeviceVendor(i) == 0x28DE && SDL_JoystickGetDeviceProduct(i) == 0x11FF) steam_virtual = true;
   for (int i = 0; i < count; ++i) {
-    if (!SDL_IsGameController(i)) continue;
-    const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
     const uint16_t vendor = SDL_JoystickGetDeviceVendor(i), product = SDL_JoystickGetDeviceProduct(i);
     if (skipped(vendor, product, steam_virtual)) continue;
+    switch_wired_layout(i, vendor, product);   // before SDL_IsGameController: the guess must not be what opens it
+    if (!SDL_IsGameController(i)) continue;
+    const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(i);
     if (vendor == 0x28DE && product != 0x11FF && product != 0x1205) {
       static bool said = false;
       if (!said) { said = true; host::log("pads: Steam Controller %04X read directly (Steam gave no virtual controller)", unsigned(product)); }

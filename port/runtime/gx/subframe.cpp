@@ -40,6 +40,8 @@ EndpointStats& subframe_endpoint_stats() { static EndpointStats e; return e; }
 StageSplitAudit& subframe_stage_split_audit() { static StageSplitAudit a; return a; }
 PhaseFlipStats& subframe_phase_flips() { static PhaseFlipStats p; return p; }
 PredictGlideStats& subframe_predict_glide() { static PredictGlideStats p; return p; }
+uint64_t& subframe_fighter_joined() { static uint64_t n = 0; return n; }
+uint64_t& subframe_fighter_rejected() { static uint64_t n = 0; return n; }
 static std::atomic<bool> g_predict_owners{false};
 void set_predict_owners(bool on) { g_predict_owners.store(on, std::memory_order_relaxed); }
 bool predict_owners() { return g_predict_owners.load(std::memory_order_relaxed); }
@@ -63,10 +65,14 @@ static bool audit_stage_split() {
   static const bool on = std::getenv("MELEE_AUDIT_STAGE_SPLIT") != nullptr;
   return on;
 }
-// MELEE_ROLLBACK_HOLD=1: hold every draw at its exact pose on a rollback's discontinuous frame, as
-// before fighters were exempted below. For A/B comparison only.
+// A rollback's discontinuous frame holds every draw at its exact pose: one timeline in the picture.
+// Fighters used to be exempted (their skinned bodies resampled between the mispredicted frame and the
+// corrected one) while the stage and their rigid parts were held on the corrected one: two timelines in
+// one picture, the stage seen through and Falcon's pads flaring off a body that moved without them, worst
+// online with lag where rollbacks come every few frames (owner 12-07..12-11, PS/FoD/Yoshi's).
+// MELEE_ROLLBACK_HOLD=0 brings the exemption back, for A/B comparison only.
 static bool rollback_continuity() {
-  static const bool on = [] { const char* v = std::getenv("MELEE_ROLLBACK_HOLD"); return !(v && *v == '1'); }();
+  static const bool on = [] { const char* v = std::getenv("MELEE_ROLLBACK_HOLD"); return v && *v == '0'; }();
   return on;
 }
 // How far a single presented frame may move a draw before the result is treated as wrong. One
@@ -1032,7 +1038,8 @@ bool SubFrameSolver::build(double t, bool interpolate, std::vector<DrawMatrices>
     // The sub-frame camera transform, built once and shared by every static draw in this frame.
     float stage_carry[12], stage_carry_inv[12];
     bool stage_carry_has_inverse = false, have_stage_carry = false;
-    if (camera_previous_ && camera_current_)
+    // Not across a rollback: the previous camera is the mispredicted one (see rollback_continuity).
+    if (camera_previous_ && camera_current_ && (!cur_->discontinuous || rollback_continuity()))
       have_stage_carry = camera_sub_frame_carry(*camera_previous_, *camera_current_, t, stage_carry, stage_carry_inv, stage_carry_has_inverse);
     Affine camera_step{};
     bool have_camera_step = false;
@@ -1602,6 +1609,98 @@ bool SubFrameSolver::build(double t, bool interpolate, std::vector<DrawMatrices>
     for (uint32_t c : skinned_poses) stats->posed_skinned += c;
     for (uint32_t c : menu_holds) stats->menu_held += c;
     for (uint32_t c : menu_advances) stats->menu_advanced += c;
+    // Menus are drawn at the game's own frame (owner, Sept to Dec: menu flicker on Interpolate and Predict, the Online
+    // menu's gold plate rims flashing; "with it Off it doesn't flicker"). Measured 12-08 with --flicker-scan at 240 fps:
+    // a menu rebuilds pieces on most ticks (the selected plate's glow and highlight appear and go), so some pieces have
+    // no previous frame and others change bindings, and any mix of in-between and current pieces put a rim or glow off
+    // its plate for part of a tick. Holding only those ticks still flashed where the treatment changed from one tick to
+    // the next. The whole menu at the current frame is what the game itself shows, with nothing to flash; matches keep
+    // their sub-frame motion.
+    // Owner 12-09: the outlines still flashed with it, and menus then ran at the game's 60 instead of high fps. Menus
+    // are in-between again; MELEE_SUBFRAME_DIAG bit 1024 turns this whole-menu hold on for the flicker work.
+    if (menus && (diag & 1024)) {
+      for (size_t i = 0; i < n; ++i) {
+        const DrawCall& d = cur_->draws[i];
+        std::memcpy(out[i].pos, d.posMatrices, sizeof out[i].pos);
+        std::memcpy(out[i].nrm, d.normalMatrices, sizeof out[i].nrm);
+        out[i].vertices = nullptr;
+        out[i].has_projection = false;
+        routes_[i] = 9;
+      }
+      ++stats->menu_whole_held;
+    }
+    // Predict: one fighter on one timeline. A draw of a fighter whose pose could not be sampled this
+    // present (a bone chain whose animation was swapped, a part placed by the game's own matrix such as
+    // Jigglypuff's bow or headband, a reconstruction that did not match) used to stay at the game's pose
+    // while the fighter's other draws were shown ahead of it by the phase: Mario's face sliding, Falcon's
+    // shoulder pad and Puff's headband flickering against the body (owner 12-06). Each such matrix now
+    // takes the motion of the fighter's nearest sampled matrix (the rigid move from its game pose to its
+    // shown pose), so a part rides the bone it hangs on, turn included. MELEE_SUBFRAME_DIAG bit 512 turns
+    // this off for an A/B comparison.
+    if (!interpolate && !menus && !(diag & 512)) {
+      struct Ref { float at[3]; Affine move, inverse; };
+      std::array<std::vector<Ref>, 6> refs;
+      for (size_t i = 0; i < n; ++i) {
+        const uint32_t owner = cur_->draws[i].owner_player;
+        if (owner >= 6 || routes_[i] != 1) continue;
+        for (uint64_t r = glide_rows(i); r; ) {
+          unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
+          Affine g, sh, gi;
+          std::memcpy(g.m, &cur_->draws[i].posMatrices[(size_t)bit * 4], sizeof g.m);
+          std::memcpy(sh.m, &out[i].pos[(size_t)bit * 4], sizeof sh.m);
+          if (!invert(g, gi)) continue;
+          Ref ref{{g.m[3], g.m[7], g.m[11]}, mul(sh, gi)};
+          bool ok = true;
+          for (float v : ref.move.m) if (!std::isfinite(v)) { ok = false; break; }
+          for (int c = 0; c < 3 && ok; ++c) if (std::abs(ref.move.m[c * 4 + 3]) > kGlideMax * 4.0f) ok = false;
+          // A bone moves almost rigidly within a fraction of a frame: its move turns and shifts, it does not
+          // stretch more than 2x or shrink below half. A move that does came from a degenerate matrix (a bone scaled to almost nothing to
+          // hide a part, a blended envelope row), and carried onto a part it blew that part up: Falcon's
+          // shoulder pads flaring, Puff's bow and faces spiking (owner 12-07..12-11). Such a bone lends nothing.
+          if (ok) {
+            const float* m = ref.move.m;
+            for (int a = 0; a < 3 && ok; ++a) {
+              const float len = std::sqrt(m[a] * m[a] + m[4 + a] * m[4 + a] + m[8 + a] * m[8 + a]);
+              if (!(len > 0.5f && len < 2.0f)) ok = false;
+              for (int b = a + 1; b < 3 && ok; ++b) {
+                const float lb = std::sqrt(m[b] * m[b] + m[4 + b] * m[4 + b] + m[8 + b] * m[8 + b]);
+                const float dot = m[a] * m[b] + m[4 + a] * m[4 + b] + m[8 + a] * m[8 + b];
+                if (!(lb > 0.0f) || std::abs(dot) > 0.15f * len * lb) ok = false;
+              }
+            }
+            if (!ok) ++subframe_fighter_rejected();
+          }
+          if (ok && invert(ref.move, ref.inverse)) refs[owner].push_back(ref);
+        }
+      }
+      uint32_t joined = 0;
+      for (size_t i = 0; i < n; ++i) {
+        const uint32_t owner = cur_->draws[i].owner_player;
+        if (owner >= 6 || refs[owner].empty()) continue;
+        // In Predict, a paired draw without a sampled pose holds its game-frame position on route 2.
+        if (routes_[i] != 0 && routes_[i] != 2 && routes_[i] != 3) continue;
+        const uint64_t rows = glide_rows(i);
+        if (!rows) continue;
+        for (uint64_t r = rows; r; ) {
+          unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
+          Affine h;
+          std::memcpy(h.m, &cur_->draws[i].posMatrices[(size_t)bit * 4], sizeof h.m);
+          const Ref* best = nullptr;
+          float best_d = 0.0f;
+          for (const Ref& ref : refs[owner]) {
+            const float dx = ref.at[0] - h.m[3], dy = ref.at[1] - h.m[7], dz = ref.at[2] - h.m[11];
+            const float dd = dx * dx + dy * dy + dz * dz;
+            if (!best || dd < best_d) { best = &ref; best_d = dd; }
+          }
+          // Bone scaling also changes the lighting of attached faces, capes, and accessories.
+          apply_carry(best->move.m, best->inverse.m, cur_->draws[i].posMatrices,
+                      cur_->draws[i].normalMatrices, uint64_t{1} << bit, out[i].pos, out[i].nrm);
+        }
+        routes_[i] = 8;
+        ++joined;
+      }
+      subframe_fighter_joined() += joined;
+    }
     // Two presented frames of the same simulation frame differ only in phase. A draw that takes one
     // route at one phase and another at the next is being drawn on two timelines inside a single
     // tick, which on screen is that object flashing several times per tick.

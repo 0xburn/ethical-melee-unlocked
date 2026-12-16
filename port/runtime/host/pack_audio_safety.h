@@ -1,6 +1,7 @@
 // Bounded HPS block-chain validation for local music from ISO overlays.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <set>
@@ -22,9 +23,71 @@ inline bool is_stage_file(const std::string& path) {
 // but texture and palette bytes (host::cosmetics::file_textures_only).
 // Menu files are not: online the Slippi menus replace them (source_host kSystemFileNames), on Slippi
 // Dolphin too.
-inline bool is_archive_file(const std::string& path) {
+inline bool is_menu_file(const std::string& path) {
   for (const char* menu : {"/mn", "/sd", "/slp", "/gamesetup", "/slippicss"})
-    if (path.rfind(menu, 0) == 0) return false;
+    if (path.rfind(menu, 0) == 0) return true;
+  return false;
+}
+// The character select (MnSlChr): online the native select reads it as offline does, so a pack's copy
+// (Animelee's, Seimy report 1500) is kept when select_screen_models_kept says the game finds every part
+// where the original has it.
+inline bool is_select_screen_file(const std::string& path) {
+  return path == "/mnslchr.usd" || path == "/mnslchr.dat";
+}
+// True when each of the nine models under the root MnSelectChrDataTable (+0x10, 16 bytes each, a joint
+// first) has a joint tree whose depth-first depth sequence starts with the original's: joints may only be
+// appended, so every joint the game finds by its index is the same part. Bounded: 4096 joints a model.
+inline bool select_screen_models_kept(const std::vector<uint8_t>& clean, const std::vector<uint8_t>& pack,
+                                      std::string* reason) {
+  auto fail = [&](const char* text) { if (reason) *reason = text; return false; };
+  struct Dat { const uint8_t* data = nullptr; uint32_t size = 0; uint32_t table = 0; };
+  auto word = [](const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; };
+  auto open = [&](const std::vector<uint8_t>& b, Dat* dat) {
+    if (b.size() < 0x20) return false;
+    const uint64_t dsize = word(&b[4]), nrel = word(&b[8]), nroot = word(&b[12]), nref = word(&b[16]);
+    const uint64_t roots = 0x20 + dsize + nrel * 4, names = roots + (nroot + nref) * 8;
+    if (nroot == 0 || nroot > 4096 || nref > 4096 || names > b.size()) return false;
+    static const char kRoot[] = "MnSelectChrDataTable";
+    for (uint64_t i = 0; i < nroot; ++i) {
+      const uint64_t name = names + word(&b[roots + i * 8 + 4]);
+      if (name + sizeof kRoot > b.size() || std::memcmp(&b[name], kRoot, sizeof kRoot)) continue;
+      dat->data = b.data() + 0x20;
+      dat->size = (uint32_t)dsize;
+      dat->table = word(&b[roots + i * 8]);
+      return uint64_t(dat->table) + 0x10 + 9 * 16 <= dsize;
+    }
+    return false;
+  };
+  auto depths = [&](const Dat& dat, uint32_t joint, std::vector<uint32_t>* out) {
+    std::vector<std::pair<uint32_t, uint32_t>> stack{{joint, 0}};
+    std::set<uint32_t> seen;
+    while (!stack.empty()) {
+      const auto [at, depth] = stack.back();
+      stack.pop_back();
+      if (!at) continue;
+      if (uint64_t(at) + 0x40 > dat.size || !seen.insert(at).second || out->size() >= 4096) return false;
+      out->push_back(depth);
+      stack.push_back({word(dat.data + at + 0xC), depth});       // next, after the child's whole tree
+      stack.push_back({word(dat.data + at + 0x8), depth + 1});   // child
+    }
+    return true;
+  };
+  Dat a, b;
+  if (!open(clean, &a)) return fail("the original select screen could not be read");
+  if (!open(pack, &b)) return fail("no select screen table");
+  for (uint32_t m = 0; m < 9; ++m) {
+    const uint32_t ja = word(a.data + a.table + 0x10 + m * 16), jb = word(b.data + b.table + 0x10 + m * 16);
+    std::vector<uint32_t> da, db;
+    if (!depths(a, ja, &da)) return fail("the original select screen could not be read");
+    if (!depths(b, jb, &db)) return fail("a select screen model is not a joint tree");
+    if (db.size() < da.size() || !std::equal(da.begin(), da.end(), db.begin()))
+      return fail("a select screen model moves the standard joints");
+  }
+  if (reason) *reason = "select screen models keep the standard joints";
+  return true;
+}
+inline bool is_archive_file(const std::string& path) {
+  if (is_menu_file(path)) return false;
   return path.find('/', 1) == std::string::npos && path.size() > 5 &&
          (path.compare(path.size() - 4, 4, ".dat") == 0 || path.compare(path.size() - 4, 4, ".usd") == 0);
 }

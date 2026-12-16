@@ -36,7 +36,10 @@ INDEX_URL = "https://huggingface.co/vladfi/phillip-models/resolve/main/index-v1.
 PROS = {0: ("mang0", "FALCO", ["MANG#0", "Mang0", "mang0"]),   # no published policy knows him yet (fine-tunes will)
         1: ("zain", "MARTH", ["ZAIN#0", "Zain"]),
         3: ("cody", "FOX", ["IBDW#0", "Cody"]),
-        4: ("amsa", "YOSHI", ["AMSA#0", "Amsa"])}
+        4: ("amsa", "YOSHI", ["AMSA#0", "Amsa"]),
+        5: ("wizzrobe", "CPTFALCON", ["WIZY#0", "Wizzrobe"]),   # Falcon v6 has no name table: fine-tunes only
+        6: ("rapmonster", "LUIGI", ["RAPM#151", "RapMonster"]),
+        7: ("jmook", "SHEIK", ["JM#0", "Jmook"])}
 # libmelee character names -> the game's internal fighter kind.
 KINDS = {"MARIO": 0, "FOX": 1, "CPTFALCON": 2, "DK": 3, "KIRBY": 4, "BOWSER": 5, "LINK": 6, "SHEIK": 7,
          "NESS": 8, "PEACH": 9, "POPO": 10, "NANA": 11, "PIKACHU": 12, "SAMUS": 13, "YOSHI": 14,
@@ -221,6 +224,13 @@ def main() -> None:
                 code = next((m["name_map"][i] for i in ids if i in m["name_map"]), None)
                 if code is not None:
                     names[str(pro)] = int(code)
+            if not names and not m["name_map"]:
+                # A policy without a name table (Falcon v6) fine-tuned on one pro's games only: that pro's, from its
+                # export metadata or its file name. Row 0 is never fed (the graph has no name input).
+                ft = (m.get("agent_config") or {}).get("finetune") or {}
+                for pro, (key, char, _) in PROS.items():
+                    if KINDS[char] == character and (ft.get("pro") == key or f"_{key}_" in path.name or path.stem.endswith(f"_{key}")):
+                        names[str(pro)] = 0
             if character < 0 or not names:
                 skipped.append((path.name, "no Fight a pro player in its names"))
                 continue
@@ -229,7 +239,8 @@ def main() -> None:
             models.append({"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                            "kind": "rl" if matchup else "imitation", "character": character, "opponents": matchup,
                            "delay": int(m["config"]["policy"]["delay"]), "names": names,
-                           "priority": 5 if matchup else 2, "heavy": False, "source": "", "size": path.stat().st_size,
+                           "priority": 5 if matchup else 2, "heavy": path.stat().st_size > 50 * 1024 * 1024, "source": "",
+                           "size": path.stat().st_size,
                            "trained_as": [n for n in m["name_map"] if str(m["name_map"][n]) in {str(c) for c in names.values()}][:4],
                            "pro_trained": {pro: True for pro in names}, "likeness_ok": False,
                            "temperature": float(temperatures.get(path.name, 1.0))})

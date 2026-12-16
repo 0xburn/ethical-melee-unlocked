@@ -296,6 +296,9 @@ def main():
     ap.add_argument("--no-ghost-ai", action="store_true",
                     help="ship no pro AI files (Fight a pro not in this release)")
     ap.add_argument("--out", type=Path, default=ROOT / "release")
+    # The Stage Builder's base stage kit (tools/build_stagebuilder_kit.py), kept beside the game: data only.
+    ap.add_argument("--stagebuilder-kit", type=Path, default=ROOT / "build-stagebuilder-kit/StageBuilder",
+                    help="the StageBuilder/ folder from tools/build_stagebuilder_kit.py (skipped with a warning if missing)")
     ap.add_argument("--rtx-pack", type=Path, default=None,
                     help="MeleeUnlocked-<version>-RTX-Pack.zip, built outside this repository: its SHA-256 goes in "
                          "rtxpack.sha256 so PC settings offers it (host/updater.cpp rtx_pack_download)")
@@ -406,7 +409,9 @@ def main():
             sources = ("https://huggingface.co/vladfi/phillip-models/resolve/", CONTENT_BASE)
             for model in catalog["models"]:
                 source = args.pro_ai_dir / model["file"]
-                if model["kind"] != "imitation":
+                # An imitation policy with a download source (the newer pros, 12-05: the zip keeps its size) is
+                # fetched on its first pick (phillip_ai.cpp start_pro_download), like the matchup policies.
+                if model["kind"] != "imitation" or (model.get("source") and not source.is_file()):
                     if not str(model.get("source") or "").startswith(sources):
                         raise SystemExit(f"Fight a pro policy {model['file']} has nowhere to download from: "
                                          f"run tools/build_content_release.py and upload it to the content release")
@@ -554,7 +559,8 @@ def main():
         shutil.copy2(recipes, folder / "shadercache/recipes.shipped.bin")
         print(f"pipeline recipes: {recipes} ({recipes.stat().st_size} bytes)")
     # Vulkan: the warmed SPIR-V and its pipeline recipes, from a run on Vulkan with this build
-    # (gx_vulkan.cpp prewarm_pipelines). SPIR-V is the same on every GPU and driver; pipelines.bin is
+    # (gx_vulkan.cpp prewarm_pipelines) and tools/vk_warm_cache.py, which passes through an off-screen
+    # fighter at every MSAA count so the magnifier's lens never needs its stand-in in a first session. SPIR-V is the same on every GPU and driver; pipelines.bin is
     # the driver's own and stays out. The recipes ship as vk_recipes.shipped.bin so extracting an
     # update never overwrites the player's own vk_recipes.bin.
     ship_vulkan_cache(ROOT / "shadercache/vulkan-v1", folder / "shadercache/vulkan-v1")
@@ -630,7 +636,10 @@ def main():
                      (ROOT / "port/third_party/onnxruntime/LICENSE", "onnxruntime.txt"),
                      (ROOT / "port/third_party/onnxruntime/ThirdPartyNotices.txt", "onnxruntime-third-party.txt"),
                      (ROOT / "port/runtime/gx/ui_sources/gd_melee/assets/kit/SourceSans3-OFL.md",
-                      "source-sans-3-OFL.md")):
+                      "source-sans-3-OFL.md"),
+                     (ROOT / "docs/licenses/barlow-OFL.txt", "barlow-OFL.txt"),
+                     (ROOT / "docs/licenses/barlow-condensed-OFL.txt", "barlow-condensed-OFL.txt"),
+                     (ROOT / "docs/licenses/jetbrains-mono-OFL.txt", "jetbrains-mono-OFL.txt")):
         if not src.is_file():
             raise SystemExit(f"missing license text: {src}")
         shutil.copy2(src, licenses / dst)
@@ -670,7 +679,7 @@ def main():
     # The settings appearance picker loads these at runtime from beside the executable.
     # Keep the GD import separate so it can be removed without touching the other themes.
     ui_src = ROOT / "port/runtime/gx/ui_sources"
-    for source in ("gd_melee", "mockups", "menu_previews", "vendor"):
+    for source in ("gd_melee", "mockups", "menu_previews", "vendor", "redesigned"):
         assets = ui_src / source / "assets"
         if not assets.is_dir():
             raise SystemExit(f"missing settings appearance assets: {assets}")
@@ -678,6 +687,13 @@ def main():
     shutil.copy2(ROOT / "docs/third-party-ui-attribution.md", licenses / "ui-attribution.md")
     shutil.copy2(ROOT / "docs/third-party-training-mode-ce.txt", licenses / "training-mode-ce.txt")
     shutil.copy2(ROOT / "docs/training-mods.md", folder / "TrainingMods.md")
+    if (args.stagebuilder_kit / "base_battlefield.overlay.dat").is_file():
+        shutil.copytree(args.stagebuilder_kit, folder / "StageBuilder")
+        for sub in ("exports", "imports", "downloads"):
+            (folder / "Mods/StageBuilder" / sub).mkdir(parents=True, exist_ok=True)
+    else:
+        print(f"warning: no Stage Builder kit in {args.stagebuilder_kit}: VS Mode > Stage Builder will say its base "
+              "stage is missing (run tools/build_stagebuilder_kit.py)", flush=True)
     shutil.copy2(ui_src / "gd_melee/ORIGIN.md", licenses / "gd-melee-origin.md")
     # Optional code signing (docs/windows-signing.md), off unless MU_SIGN_METADATA is set. Every program
     # this project builds is in the folder by now, and nothing below may zip or hash one before this:

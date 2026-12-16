@@ -60,6 +60,19 @@ std::filesystem::path test_dir() {
 }
 
 int main() {
+  gx::FullscreenState fullscreen;
+  gx::RenderOptions display_options;
+  display_options.window_pinned = true;
+  display_options.window_w = 1280;
+  display_options.window_h = 720;
+  CHECK(fullscreen.should_restore_window_size(display_options, true, false));
+  CHECK(!fullscreen.should_restore_window_size(display_options, false, false));
+  CHECK(!fullscreen.should_restore_window_size(display_options, true, true));
+  display_options.fullscreen = true;
+  CHECK(!fullscreen.should_restore_window_size(display_options, true, false));
+  display_options.fullscreen = false;
+  display_options.window_pinned = false;
+  CHECK(!fullscreen.should_restore_window_size(display_options, true, false));
   // The Slippi version gate's comparison: numeric per part, not text.
   CHECK(slippi::version_newer("3.6.5", "3.6.4") && slippi::version_newer("3.6.10", "3.6.4") && slippi::version_newer("3.7.0", "3.6.9"));
   CHECK(slippi::version_newer("4.0", "3.9.9") && slippi::version_newer("3.6.4.1", "3.6.4"));
@@ -231,6 +244,92 @@ int main() {
     gx::load_pc_settings(reloaded, volume);
     CHECK(reloaded.vsync == enabled);
   }
+  // Redesigned UI HUD size (compact-HUD spec 6): Standard by default, Compact survives a save and a
+  // restart, and a value from a later version is clamped to the known range.
+  CHECK(reloaded.redesigned_ui_hud_size == 0);
+  for (int size : {1, 0}) {
+    options.redesigned_ui_hud_size = size;
+    CHECK(gx::save_pc_settings(options, volume));
+    reloaded = gx::RenderOptions{};
+    reloaded.settings_path = path.string();
+    gx::load_pc_settings(reloaded, volume);
+    CHECK(reloaded.redesigned_ui_hud_size == size);
+  }
+  {
+    const fs::path clamp_path = test_dir() / "melee_unlocked_settings_hud_size_test.ini";
+    { std::ofstream f(clamp_path); f << "redesigned_ui_hud_size 7\n"; }
+    gx::RenderOptions clamped;
+    clamped.settings_path = clamp_path.string();
+    int v = 0;
+    gx::load_pc_settings(clamped, v);
+    CHECK(clamped.redesigned_ui_hud_size == 1);
+    { std::ofstream f(clamp_path); f << "redesigned_ui_hud_size -3\n"; }
+    clamped = gx::RenderOptions{};
+    clamped.settings_path = clamp_path.string();
+    gx::load_pc_settings(clamped, v);
+    CHECK(clamped.redesigned_ui_hud_size == 0);
+    std::error_code ec;
+    fs::remove(clamp_path, ec);
+    // The Redesigned UI (owner, 2026-12-05): on, it brings its F1 theme (style 8) and True widescreen
+    // 16:9 once; a later 4:3 stays; a build without the Redesigned UI that rewrites the file loses
+    // neither choice (the side file); off puts back what was there.
+    {
+      const fs::path rui_path = test_dir() / "melee_unlocked_settings_rui_test.ini";
+      const fs::path side_path = test_dir() / "melee_unlocked_settings_rui_test.redesigned-ui.ini";
+      fs::remove(side_path, ec);
+      { std::ofstream f(rui_path); f << "overlaystyle 0\ntruewidescreen 0\naspect 2\nredesigned_ui 1\n"; }
+      gx::RenderOptions rui;
+      rui.settings_path = rui_path.string();
+      gx::load_pc_settings(rui, v);
+      CHECK(rui.redesigned_ui && rui.redesigned_ui_defaults);
+      CHECK(rui.overlay_style == 8 && rui.redesigned_ui_prev_style == 0);
+      CHECK(rui.true_widescreen && rui.true_aspect == gx::TrueAspect::Wide16_9 && rui.aspect == gx::AspectMode::Auto);
+      rui.redesigned_ui_title_screen = 3;   // a start screen picked in F1 survives the rewrite below too
+      CHECK(gx::save_pc_settings(rui, v));
+      CHECK(fs::exists(side_path));
+      // A 1.0.22 build rewrites the file: no redesigned_ui keys, style 8 read and saved as 0.
+      { std::ofstream f(rui_path); f << "overlaystyle 0\ntruewidescreen 1\ntruewsaspect 0\naspect 0\n"; }
+      gx::RenderOptions back;
+      back.settings_path = rui_path.string();
+      gx::load_pc_settings(back, v);
+      CHECK(back.redesigned_ui && back.overlay_style == 8 && back.redesigned_ui_defaults);
+      CHECK(back.redesigned_ui_prev_style == 0);
+      CHECK(back.redesigned_ui_title_screen == 3);
+      // The player then picks 4:3 and another theme on purpose: both stay after a restart.
+      back.aspect = gx::AspectMode::Force4_3;
+      back.overlay_style = 4;
+      CHECK(gx::save_pc_settings(back, v));
+      gx::RenderOptions kept;
+      kept.settings_path = rui_path.string();
+      gx::load_pc_settings(kept, v);
+      CHECK(kept.aspect == gx::AspectMode::Force4_3 && kept.overlay_style == 4);
+      // Off: the theme they picked stays (not 8); the view they changed stays.
+      gx::apply_redesigned_ui_defaults(kept, false);
+      CHECK(kept.overlay_style == 4 && kept.aspect == gx::AspectMode::Force4_3 && !kept.redesigned_ui_defaults);
+      // On and off with nothing changed between: everything comes back.
+      gx::RenderOptions fresh;
+      fresh.overlay_style = 1;
+      fresh.aspect = gx::AspectMode::Native;
+      gx::apply_redesigned_ui_defaults(fresh, true);
+      CHECK(fresh.overlay_style == 8 && fresh.true_widescreen && fresh.aspect == gx::AspectMode::Auto);
+      gx::apply_redesigned_ui_defaults(fresh, true);   // a second "on" changes nothing
+      CHECK(fresh.redesigned_ui_prev_style == 1);
+      gx::apply_redesigned_ui_defaults(fresh, false);
+      CHECK(fresh.overlay_style == 1 && !fresh.true_widescreen && fresh.aspect == gx::AspectMode::Native);
+      // A wide shape already chosen (Fill my screen) stays.
+      gx::RenderOptions wide;
+      wide.true_widescreen = true;
+      wide.true_aspect = gx::TrueAspect::FitWindow;
+      gx::apply_redesigned_ui_defaults(wide, true);
+      CHECK(wide.true_aspect == gx::TrueAspect::FitWindow && wide.redesigned_ui_prev_view == -1);
+      fs::remove(rui_path, ec);
+      fs::remove(side_path, ec);
+    }
+    // Loading sets process-wide state (texture packs, bindings): load the main file again.
+    gx::RenderOptions again;
+    again.settings_path = path.string();
+    gx::load_pc_settings(again, v);
+  }
   // The volume a player set survives a save and a restart. It came back at full volume before.
   CHECK(gx::save_pc_settings(options, 35));
   int restarted = 70;
@@ -387,9 +486,17 @@ int main() {
     CHECK(options.overlay_style == 2); // legacy choice never replaces modern selection
   }
 
+  // Training's D-pad save states start on (owner 12-05): a file without "practicedpad" adds the lab bit
+  // (MU_GAME_OPTION_LAB, 0x8000) on top of the file's options; a saved 0 keeps them off.
   { std::ofstream f(path); f << "te_options 0\nte_options2 0\n"; }
   gx::load_pc_settings(options, volume);
+  CHECK(options.te_options == 0x8000u && gx::RenderOptions::live_te_options() == 0x8000u);
+  { std::ofstream f(path); f << "te_options 0\nte_options2 0\npracticedpad 0\n"; }
+  gx::load_pc_settings(options, volume);
   CHECK(options.te_options == 0 && gx::RenderOptions::live_te_options() == 0);
+  { std::ofstream f(path); f << "te_options 0\nte_options2 0\npracticedpad 1\n"; }
+  gx::load_pc_settings(options, volume);
+  CHECK(options.te_options == 0x8000u && gx::RenderOptions::live_te_options() == 0x8000u);
 
   std::error_code ec;
   fs::remove(path, ec);
@@ -447,6 +554,32 @@ int main() {
     std::error_code ec;
     fs::remove(low_path, ec);
   }
+  {   // bug 50: Direct3D 12 picked in the settings stays Direct3D 12 on Intel integrated graphics; the default still switches
+    const fs::path path = test_dir() / "melee_unlocked_settings_backend_chosen_test.ini";
+    gx::RenderOptions o;
+    o.settings_path = path.string();
+    o.api = gx::RenderApi::D3D12; o.api_chosen = true;
+    int vol = 100;
+    CHECK(gx::save_pc_settings(o, vol));
+    CHECK(read_text(path).find("\nbackend_chosen 1\n") != std::string::npos);
+    gx::RenderOptions picked;
+    picked.settings_path = path.string();
+    gx::load_pc_settings(picked, vol);
+    CHECK(picked.api == gx::RenderApi::D3D12 && picked.api_chosen);
+    CHECK(!gx::intel_vulkan_switch_applies(picked, true, false));      // picked: kept on Intel integrated
+    gx::RenderOptions fresh;                                             // no settings line: the default
+    CHECK(fresh.api == gx::RenderApi::D3D12 && !fresh.api_chosen);
+    CHECK(gx::intel_vulkan_switch_applies(fresh, true, false));        // the default still starts on Vulkan
+    CHECK(!gx::intel_vulkan_switch_applies(fresh, false, false));      // not Intel integrated: no switch
+    CHECK(!gx::intel_vulkan_switch_applies(fresh, true, true));        // MELEE_KEEP_D3D12
+    { std::ofstream f(path); f << "backend d3d12\n"; }               // an older file without backend_chosen: the default
+    gx::RenderOptions old;
+    old.settings_path = path.string();
+    gx::load_pc_settings(old, vol);
+    CHECK(!old.api_chosen && gx::intel_vulkan_switch_applies(old, true, false));
+    std::error_code ec;
+    fs::remove(path, ec);
+  }
 
   // The Lossless adapter lag test arms one launch. 0.9.62's switch stayed on, so every launch after
   // it booted to an FFA character select that rumbled and turned the picture black and white on X/A.
@@ -503,7 +636,8 @@ int main() {
     CHECK(o.path_tracing == gx::RenderOptions::kPathTracingAvailable &&
           o.ray_reconstruction == gx::RenderOptions::kPathTracingAvailable);   // loaded as before
     CHECK(o.input_overlay && o.input_overlay_ports == 3 && o.lab_view && !o.lab_skip_scene && o.dump_textures);
-    CHECK(gecko::option_no_screen_shake && o.te_options == 0x30u && o.te_options2 == 0x2100u && o.overlay_style == 3);
+    // 0x8000: the D-pad save states' lab bit, on by default (no "practicedpad" in this older file).
+    CHECK(gecko::option_no_screen_shake && o.te_options == 0x8030u && o.te_options2 == 0x2100u && o.overlay_style == 3);
     CHECK(gx::save_pc_settings(o, vol));
     const std::string written = read_text(old_path);
     for (const char* key : {"fps", "scale", "fullscreen", "exclusivefullscreen", "vsync", "widescreen", "fodreflections",
@@ -512,6 +646,7 @@ int main() {
                             "inputoverlay", "inputoverlayports", "labview", "labskipscene", "dumptextures",
                             "noscreenshake", "te_options", "te_options2", "overlaystyle"})
       CHECK(has_key_line(written, key));
+    CHECK(written.find("\npracticedpad 1\n") != std::string::npos);
     CHECK(written.find("\nadvancedvideo 0\n") != std::string::npos);
     CHECK(written.find("\nadvancedoverlays 0\n") != std::string::npos);
     gx::RenderOptions again;
@@ -743,7 +878,7 @@ int main() {
     gx::RenderOptions high;
     high.settings_path = asio_path.string();
     gx::load_pc_settings(high, vol);
-    CHECK(high.audio_mode == 3);
+    CHECK(high.audio_mode == 4);   // the highest mode: Compatibility (owner 12-14)
     std::error_code ec;
     fs::remove(asio_path, ec);
   }
@@ -913,7 +1048,7 @@ int main() {
     gx::load_pc_settings(o, vol);
     CHECK(gx::RenderOptions::mod_features_available() && vol == 35);
     CHECK(o.mod_profile == "My ACE Profile" && o.mod_choices.at("tmce") == 1);
-    CHECK(o.cpu_20xx && o.cpu_tech == 5 && o.te_options == 0x30u && o.te_options2 == 0x100u);
+    CHECK(o.cpu_20xx && o.cpu_tech == 5 && o.te_options == 0x8030u && o.te_options2 == 0x100u);   // 0x8000: D-pad states
     CHECK(lcancel::automatic_enabled());
     fs::remove(vanilla_path);
   }

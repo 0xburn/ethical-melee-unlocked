@@ -258,6 +258,19 @@ static int vs_pro_allowed(void)
     }
     return !mu_online_active() && !mu_online_pending() && !mu_replay_abi_active();
 }
+
+/* Player_SetPlayerCharacter (pl/player.c): a CPU whose pro plays Sheik (Jmook, pro 7) starts as Sheik. Melee's select
+ * only offers Zelda and a CPU cannot hold A at the start, so Jmook never played (owner's report 12-06). VS: the
+ * port's Pro AI in VS Mode; Training: the CPU (port 2) set to Fight a pro as Jmook. */
+int mu_cpu_pro_plays_sheik(int slot)
+{
+    const MuPcConfig* c;
+    if (slot < 0 || slot > 3 || mu_online_active() || mu_online_pending() || mu_replay_abi_active()) return 0;
+    if (vs_pro_allowed() && vs_pro_for(slot) == 7) return 1;
+    c = pc_settings();
+    return gm_GetCurrentGameMode() == GM_TRAINING && slot == 1 && c != NULL && c->enabled &&
+           c->preset == (mu_pc_u8) MU_PC_PRESET_PRO(7);
+}
 /* The nearest fighter on another team (any other fighter when every one shares a team: no teams). */
 static Fighter* vs_pro_opponent(Fighter* fp)
 {
@@ -573,6 +586,9 @@ static int ghost_pro(const Fighter* fp, const MuPcConfig* c)
     case Ft_Kind_Mars: return 1;    /* Zain */
     case Ft_Kind_Fox: return 3;     /* Cody Schwab */
     case Ft_Kind_Yoshi: return 4;   /* aMSa */
+    case Ft_Kind_Captain: return 5; /* Wizzrobe */
+    case Ft_Kind_Luigi: return 6;   /* RapMonster */
+    case Ft_Kind_Seak: return 7;    /* Jmook */
     default: break;
     }
     if (c->preset == MU_PC_PRESET_AI) return -1;
@@ -801,15 +817,115 @@ MU_EXCLUSIONS(practice_cpu,
 /* Pro AI name tag (ifnametag.c): the name of the pro a pro AI plays as on this CPU slot, in the game's
  * full-width text, else NULL. The game then shows it on the CPU's own grey tag in place of "CP". */
 int mu_player_badge(int slot);   /* shim/mu_entry.c: 1 the developer's account */
+int mu_player_tag(int slot, char* out, int cap);   /* shim/mu_entry.c: host API 40 */
+void* mu_nametag_gobj(int slot);                   /* if/ifnametag.c */
+
+/* A player tag Gecko code's tag (impx, chiakii 12-02: the name was drawn in the port colour over "P2", with
+ * no plate): 1 a name, which the game shows as its own name tag (white letters on the port's plate, in place
+ * of the P-number), 2 a teammate's heart and 3 an arrow, which take the P-number marker's place. Tied to the
+ * tag object it was asked with: the game makes the tag's text once, when it makes the tag. Display only. */
+static void* code_tag_owner[4];
+static int code_tag_kind[4];
+static char code_tag_sjis[4][68];
+static void code_tag_latch(int slot)
+{
+    void* owner;
+    char ascii[33];
+    int kind, n = 0;
+    const char* p;
+    if (slot < 0 || slot > 3) return;
+    owner = mu_nametag_gobj(slot);
+    if (owner == code_tag_owner[slot]) return;
+    code_tag_owner[slot] = owner;
+    code_tag_kind[slot] = 0;
+    code_tag_sjis[slot][0] = 0;
+    if (owner == NULL) return;
+    kind = mu_player_tag(slot, ascii, (int) sizeof ascii);
+    if (kind == 1) {
+        /* Full-width Shift JIS, as name tags are stored; characters the tag font lacks are left out. */
+        for (p = ascii; *p && n < 64; p++) {
+            const char c = *p;
+            unsigned code = c >= 'A' && c <= 'Z' ? 0x8260u + (unsigned) (c - 'A')
+                          : c >= 'a' && c <= 'z' ? 0x8281u + (unsigned) (c - 'a')
+                          : c >= '0' && c <= '9' ? 0x824Fu + (unsigned) (c - '0')
+                          : c == ' ' ? 0x8140u : c == '-' ? 0x817Cu : c == '_' ? 0x8151u : c == '.' ? 0x8144u
+                          : c == '!' ? 0x8149u : c == '?' ? 0x8148u : 0u;
+            if (code == 0u) continue;
+            code_tag_sjis[slot][n++] = (char) (code >> 8);
+            code_tag_sjis[slot][n++] = (char) code;
+        }
+        code_tag_sjis[slot][n] = 0;
+        code_tag_kind[slot] = n > 0 ? 1 : 0;
+    }
+}
+int mu_code_tag(int slot)
+{
+    int kind;
+    code_tag_latch(slot);
+    if (slot < 0 || slot > 3) return 0;
+    if (code_tag_kind[slot] == 1) return 1;   /* the name owns its text entry: fixed for the tag's life */
+    /* The heart and the arrow draw no text: asked each time (a teammate is known a frame or two after the
+     * tag is made). */
+    kind = mu_player_tag(slot, NULL, 0);
+    return kind == 2 || kind == 3 ? kind : 0;
+}
+/* Room after the name on the plate: the pro AI's robot, or the developer's DEV. A code's name has none. */
+/* A replay port with a recorded name shows its tag all match (ifnametag.c), as a saved name tag does: replays play
+ * with no name-tag slot (convert_player), so the tag showed only at the start and off screen. */
+int mu_replay_tag(int slot)
+{
+    extern const char* mu_replay_abi_name(int port);
+    return slot >= 0 && slot <= 3 && mu_replay_abi_name(slot) != NULL;
+}
+int mu_tag_icon_room(int slot)
+{
+    if (slot < 0 || slot > 3) return 0;
+    return (mu_player_badge(slot) == 1 || mu_player_badge(slot) == 2) || (Player_GetPlayerSlotType(slot) == Gm_PKind_Cpu && mu_code_tag(slot) != 1);   /* DEV only: the Wii badge sits beside the letters */
+}
+
 const char* mu_pro_tag_text(int slot)
 {
     /* The developer's tag (owner 11-29): its room on the plate, which shim/mu_pro_tag_robot.c fills with a
      * rainbow DEV. Three full-width spaces, so the plate is as wide as three letters. */
     static const char dev_room[] = {(char) 0x81, (char) 0x40, (char) 0x81, (char) 0x40, (char) 0x81, (char) 0x40, 0};
-    if (slot >= 0 && slot <= 3 && mu_player_badge(slot) == 1) return dev_room;
+    /* owner 12-04: an invisible tag (three blank letters) keeps the tag's own drawing hook, which draws DEV; the hook
+     * hides the plate behind it (shim/mu_pro_tag_robot.c), so DEV alone stands in the tag's place */
+    /* A replay: each player's recorded name on their tag, as Slippi's player shows it (12-08, DARKNOKO). Half-width
+     * letters become full width, as name tags are stored; Shift JIS pairs pass as they are. */
+    {
+        extern const char* mu_replay_abi_name(int port);
+        static char replay_sjis[4][40];
+        static const char* replay_from[4];
+        const char* raw = (slot >= 0 && slot <= 3) ? mu_replay_abi_name(slot) : NULL;
+        if (raw != NULL) {
+            if (replay_from[slot] != raw || replay_sjis[slot][0] == 0) {
+                const unsigned char* s = (const unsigned char*) raw;
+                int n = 0, chars = 0;
+                for (; *s && n < 36 && chars < 15; ++chars) {
+                    if ((*s >= 0x81 && *s <= 0x9F) || (*s >= 0xE0 && *s <= 0xFC)) {   /* a two-byte character */
+                        if (!s[1]) break;
+                        replay_sjis[slot][n++] = (char) s[0]; replay_sjis[slot][n++] = (char) s[1]; s += 2;
+                    } else {
+                        const unsigned c = *s++;
+                        const unsigned code = c >= 'A' && c <= 'Z' ? 0x8260u + (c - 'A')
+                                            : c >= 'a' && c <= 'z' ? 0x8281u + (c - 'a')
+                                            : c >= '0' && c <= '9' ? 0x824Fu + (c - '0')
+                                            : c == '#' ? 0x8194u : c == '-' ? 0x817Cu : c == '.' ? 0x8144u
+                                            : c == '_' ? 0x8151u : c == '!' ? 0x8149u : c == '?' ? 0x8148u : 0x8140u;
+                        replay_sjis[slot][n++] = (char) (code >> 8); replay_sjis[slot][n++] = (char) code;
+                    }
+                }
+                replay_sjis[slot][n] = 0;
+                replay_from[slot] = raw;
+            }
+            if (replay_sjis[slot][0] != 0) return replay_sjis[slot];
+        }
+    }
+    if (slot >= 0 && slot <= 3 && (mu_player_badge(slot) == 1 || mu_player_badge(slot) == 2)) return dev_room;
+    if (mu_code_tag(slot) == 1) return code_tag_sjis[slot];
     /* Capitals, as Melee's own name tags are (name entry has no lower case). */
-    static const char* const names[] = {"MANG0", "ZAIN", "", "CODY", "AMSA"};
-    static char sjis[5][16];
+    static const char* const names[] = {"MANG0", "ZAIN", "", "CODY", "AMSA", "WIZZY", "RAPMN", "JMOOK"};
+    static char sjis[8][16];
     const MuPcConfig* c;
     HSD_GObj* g;
     int pro;
@@ -848,7 +964,7 @@ const char* mu_pro_tag_text(int slot)
     } else {
         return NULL;
     }
-    if (pro < 0 || pro > 4 || names[pro][0] == 0) return NULL;
+    if (pro < 0 || pro > 7 || names[pro][0] == 0) return NULL;
     if (sjis[pro][0] == 0) {
         /* Full-width Shift JIS, as name tags are stored: A-Z 8260.., a-z 8281.., 0-9 824F.. */
         const char* s = names[pro];

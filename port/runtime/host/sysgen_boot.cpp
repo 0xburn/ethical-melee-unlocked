@@ -23,6 +23,17 @@ std::string prepare_sys_assets(const std::string& user_dir, const std::string& d
     std::string note;
     config.data_dir = sysgen::choose_data_dir(config.build_dir, user_dir, data_dir, sysgen::user_data_dir(), note);
     if (!note.empty()) host::log("%s", note.c_str());
+    {   // 1.0.85 report: Sys/GameFiles/GALE01/MxScn.dat was gone (an antivirus or a partial extract) and the game
+        // stopped on its first menu with an assertion. Said plainly at the start instead.
+      std::error_code ec;
+      const auto files = config.sys_dir / "GameFiles" / "GALE01";
+      if (std::filesystem::is_directory(files, ec) && !std::filesystem::exists(files / "MxScn.dat", ec)) {
+        host::log("Sys generation failed: %s is missing", (files / "MxScn.dat").u8string().c_str());
+        return "Some of Melee Unlocked's files are missing from this folder (its Sys folder), so it cannot start."
+               "\n\nExtract the whole download again into a normal folder, all of its files, then start "
+               "the launcher from there. If your antivirus removed files, allow the Melee Unlocked folder first.";
+      }
+    }
     sysgen::Disc disc;
     disc.verify_retail = [] { return disc_has_vanilla_dol(); };
     disc.read = [](const std::string& name, size_t expected, std::vector<uint8_t>& out) {

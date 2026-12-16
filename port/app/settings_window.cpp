@@ -280,7 +280,7 @@ int run_settings_d3d11(gx::RenderOptions& options, void* hwnd) {
     if (g_test_shot_frames >= kTestShotFrame) break;   // MELEE_TEST_SETTINGS_SHOT: one picture, then out
     // A settings box must not cost what a game costs. Unfocused it redraws a few times a second;
     // focused, vsync above already holds it at the monitor rate for one ImGui window.
-    if (GetForegroundWindow() != (HWND)hwnd) Sleep(120);
+    if (GetForegroundWindow() != GetAncestor((HWND)hwnd, GA_ROOT)) Sleep(120);   // embedded in the launcher (All settings), the launcher is the foreground window: full speed then (owner 12-12: ~8 fps)
     // Closing the panel from inside it (Return to game, or the title bar X) ends the process, since
     // there is no game to return to.
     if (gx::settings_close_requested()) { ShowWindow((HWND)hwnd, SW_HIDE); break; }
@@ -395,7 +395,7 @@ int run_settings_d3d12(gx::RenderOptions& options, void* hwnd) {
       host::window_pump();
       poll_pads_for_panel();
       draw_frame();
-      if (GetForegroundWindow() != (HWND)hwnd) Sleep(120);
+      if (GetForegroundWindow() != GetAncestor((HWND)hwnd, GA_ROOT)) Sleep(120);   // embedded in the launcher (All settings), the launcher is the foreground window: full speed then (owner 12-12: ~8 fps)
       if (gx::settings_close_requested()) { ShowWindow((HWND)hwnd, SW_HIDE); break; }
     }
     host::window_set_resize_callback({});

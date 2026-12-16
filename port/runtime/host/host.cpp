@@ -150,6 +150,8 @@ void startup_first_frame() {
 // Every line also goes to melee_port.log in the working directory (truncated at start), so a play
 // session can be inspected afterwards without the console window.
 static FILE* g_log_file = nullptr;
+static std::string g_log_path;
+std::string log_path() { return g_log_path; }
 static void open_log_file() {
   static bool tried = false;
   if (tried) return;
@@ -171,6 +173,7 @@ static void open_log_file() {
       if (g_log_file) path = moved;
     }
   }
+  g_log_path = path;   // Send logs reads it back (send_logs.cpp)
   if (!rotated) {
     std::fprintf(stderr,"log: could not rotate %s; appending to preserve the previous session\n",path.c_str());
     if (g_log_file) std::fprintf(g_log_file,"log: could not rotate previous session; appending\n");
@@ -1362,6 +1365,7 @@ bool exit_requested() { return g_exit; }
 void request_exit(int code) { g_exit_code.store(code); g_exit.store(true); }
 static std::atomic<bool> g_replay_viewing{false};
 void set_replay_viewing(bool on) { g_replay_viewing.store(on); }
+bool replay_viewing() { return g_replay_viewing.load(); }
 // The player closed the window. If the game is stuck and never gets to its own exit, the process stayed
 // in the background holding the controllers and the adapter (a replay that froze, tyler631 11-23: the
 // adapter read "in use by another program" until Task Manager ended it). A closed window ends the
@@ -1465,6 +1469,42 @@ static std::filesystem::path launcher_folder() {
         std::filesystem::is_regular_file(dir / "MeleeUnlockedLauncher.exe", ec))
       return dir;
   return {};
+}
+// The launcher's replay list draws each player's own costume (12-08: a green Falcon showed in his first colours): the
+// disc's stock icons, written once beside the launcher as User\StockIcons\<character>-<costume>.rgba (two little-endian
+// 32-bit sizes, then straight RGBA). Nothing of the game ships with the launcher; this is the player's own disc.
+void write_stock_icon_cache() {
+#ifdef _WIN32
+  static bool done = false;
+  if (done) return;
+  done = true;
+  const std::filesystem::path base = launcher_folder();
+  if (base.empty()) return;
+  const std::filesystem::path dir = base / "User" / "StockIcons";
+  std::error_code ec;
+  if (std::filesystem::is_regular_file(dir / "done", ec)) return;   // written before (for this disc)
+  std::filesystem::create_directories(dir, ec);
+  int written = 0;
+  for (int c = 0; c < 26; ++c)
+    for (int k = 0; k < 6; ++k) {
+      std::vector<uint8_t> rgba;
+      int w = 0, h = 0;
+      if (!cosmetics::standard_stock_icon(c, k, &rgba, &w, &h) || w <= 0 || h <= 0 || rgba.size() < size_t(w) * size_t(h) * 4) continue;
+      const auto path = dir / (std::to_string(c) + "-" + std::to_string(k) + ".rgba");
+      const auto tmp = std::filesystem::path(path).concat(".tmp");
+      {
+        std::ofstream out(tmp, std::ios::binary);
+        const uint32_t size[2] = {(uint32_t)w, (uint32_t)h};
+        out.write(reinterpret_cast<const char*>(size), sizeof size);
+        out.write(reinterpret_cast<const char*>(rgba.data()), std::streamsize(size_t(w) * size_t(h) * 4));
+        if (!out) continue;
+      }
+      std::filesystem::rename(tmp, path, ec);
+      if (!ec) ++written;
+    }
+  if (written > 0) std::ofstream(dir / "done") << written;
+  log("replays: %d stock icons written for the launcher's replay list", written);
+#endif
 }
 bool engine_switch_available() {
   wchar_t module[MAX_PATH]{};
@@ -1789,8 +1829,12 @@ void install_console_clock() {
 
 // ---- the game's language as a PC setting ----
 std::atomic<int> g_game_language{0};
+std::atomic<int> g_css_p1_fighter{-1};
+std::atomic<bool> g_replay_hide_names{false};
 std::atomic<bool> g_cpu_20xx{false};   // "20XX CPUs", see hackpack_ai.cpp
 std::atomic<bool> g_freeze_fd{false};   // "Freeze Final Destination", see apply_freeze_final_destination
+std::atomic<int> g_tag_bind[4]{};   // MeleeVS "Tag Bind", see h_meleevs_tag_bind
+std::atomic<bool> g_meleevs_battle{false};   // MeleeVS Tag Battle on, see h_meleevs_battle
 std::atomic<bool> g_hide_ko_explosions{false};   // "Hide KO explosions", see apply_ko_explosions
 std::atomic<bool> g_stage_file_modded{false};
 std::atomic<bool> g_stage_water{false};
@@ -2122,7 +2166,11 @@ void apply_shield_colors() {
   for (int port = 0; port < 4; ++port) {
     const uint32_t at = table + 4u * port;
     const uint32_t choice = gx::shield_color(port);
-    const bool own = rd8(0x80453080u + 0xE90u * port + 0x45u) == port;
+    bool own = rd8(0x80453080u + 0xE90u * port + 0x45u) == port;
+    // Teams: teammates share one colour entry (both reds read entry 0), so a choice written there coloured the
+    // teammate's shield too (1.0.52, a player). Then the entry keeps the team colour.
+    for (int q = 0; q < 4 && own; ++q)
+      if (q != port && rd8(0x80453080u + 0xE90u * q + 0x45u) == port) own = false;
     if ((choice & 0x1000000u) && own) {
       if (!changed[port]) { for (int k = 0; k < 3; ++k) original[port][k] = rd8(at + k); changed[port] = true; }
       for (int k = 0; k < 3; ++k) {
@@ -3378,6 +3426,11 @@ static double g_sim_ms_window = 0, g_sim_ms_worst = 0;
 static ULONG64 g_slow_frame_cycles = 0;   // this thread's cycle count at the start of the frame, for the slow-frame line
 static const char* const g_sim_cost_names[SIM_COST_COUNT] = {"disc", "ax", "jukebox", "exi", "texsnap", "queue", "observe", "record", "gxdecode", "input", "wait", "late"};   // record includes texsnap and observe; gxdecode includes record and queue
 static double g_sim_frame_start = 0.0, g_last_sim_ms = 0.0, g_last_sim_work_ms = 0.0;
+// The last completed frame's work in three parts, microseconds, readable from any thread (the
+// Redesigned UI's budget line, docs/redesigned-ui/live-3d.md 6): the thread's own work without the
+// hand-over, the hand-over (the frame queue's push, or the whole render when the renderer runs on
+// this thread), and its GX decode outside the hand-over (perf::Stage::Decode, exclusive; part of the first).
+static std::atomic<uint32_t> g_last_frame_own_us{0}, g_last_frame_handover_us{0}, g_last_frame_decode_us{0};
 static FILE* g_sim_times = nullptr;
 static bool g_last_sim_late = false;   // the most recent frame missed its place on the 60 Hz schedule
 static ULONG64 g_sim_frame_start_cycles = 0;   // this thread's cycle count at g_sim_frame_start (MELEE_SIM_TIMES)
@@ -3420,6 +3473,11 @@ void report_sim_work() {
   log("%s", cpu_power_line("at the end").c_str());
 }
 double last_sim_frame_work_ms() { return g_last_sim_work_ms; }
+void last_sim_frame_parts(double* own_us, double* handover_us, double* decode_us) {
+  if (own_us) *own_us = g_last_frame_own_us.load(std::memory_order_relaxed);
+  if (handover_us) *handover_us = g_last_frame_handover_us.load(std::memory_order_relaxed);
+  if (decode_us) *decode_us = g_last_frame_decode_us.load(std::memory_order_relaxed);
+}
 bool last_sim_frame_late() { return g_last_sim_late; }
 // The game thread's work over the last two seconds, menus included, for the online late read's
 // offer: a computer whose frames leave no room for the wait must not start a match that way.
@@ -3438,6 +3496,24 @@ static void note_recent_late(bool late) {
   const unsigned n = g_recent_late_count.load(std::memory_order_relaxed);
   g_recent_late[n % g_recent_late.size()].store(late, std::memory_order_relaxed);
   g_recent_late_count.store(n + 1, std::memory_order_relaxed);
+}
+// The same without the time spent handing frames to a renderer that is behind (SIM_QUEUE): the game's own work,
+// what the authored capture's relief can lower (owner 12-11: a slow-drawn match switched the in-between frames
+// away from authored, though the game itself fit, and Falcon's shoulder pads broke).
+static std::array<std::atomic<float>, 120> g_recent_own{};
+static std::atomic<unsigned> g_recent_own_count{0};
+static void note_recent_own(double ms) {
+  const unsigned n = g_recent_own_count.load(std::memory_order_relaxed);
+  g_recent_own[n % g_recent_own.size()].store((float)ms, std::memory_order_relaxed);
+  g_recent_own_count.store(n + 1, std::memory_order_relaxed);
+}
+double recent_sim_frame_own_ms() {
+  const unsigned have = std::min<unsigned>(g_recent_own_count.load(std::memory_order_relaxed), (unsigned)g_recent_own.size());
+  if (!have) return 0.0;
+  std::array<float, 120> sorted{};
+  for (unsigned i = 0; i < have; ++i) sorted[i] = g_recent_own[i].load(std::memory_order_relaxed);
+  std::sort(sorted.begin(), sorted.begin() + have);
+  return sorted[std::min(have - 1, have * 19 / 20)];
 }
 bool recent_sim_frames_steady() {
   const unsigned have = std::min<unsigned>(g_recent_late_count.load(std::memory_order_relaxed), (unsigned)g_recent_late.size());
@@ -3771,11 +3847,25 @@ void retrace() {
     if (g_sim_frame_start > 0.0) {
       g_last_sim_ms = (now - g_sim_frame_start) * 1000.0;
       g_last_sim_work_ms = g_last_sim_ms - g_sim_costs[SIM_WAIT] * 1000.0;
+      {
+        const double handover_ms = work_frame.get(perf::Stage::Submit);
+        const auto us = [](double ms) { return (uint32_t)std::clamp(ms * 1000.0, 0.0, 4.0e9); };
+        g_last_frame_own_us.store(us(g_last_sim_work_ms - handover_ms), std::memory_order_relaxed);
+        g_last_frame_handover_us.store(us(handover_ms), std::memory_order_relaxed);
+        g_last_frame_decode_us.store(us(work_frame.get(perf::Stage::Decode)), std::memory_order_relaxed);
+      }
       note_recent_work(g_last_sim_work_ms);
+      note_recent_own(std::max(0.0, g_last_sim_work_ms - g_sim_costs[SIM_QUEUE] * 1000.0));
       g_sim_ms_window += g_last_sim_ms;
       if (g_last_sim_ms > g_sim_ms_worst) g_sim_ms_worst = g_last_sim_ms;
-      if (g_last_sim_ms > 20.0) {
-        g_slow_sim_frames.push_back(completed_frame);
+      // A PC whose every frame is slow wrote 17 lines a frame here, on the thread short of time (a
+      // 12-05 report: 7,860 lines in one log). The first 30 in full, then one a second.
+      static double slow_logged_at = 0.0;
+      static unsigned slow_logged = 0;
+      const bool slow_log = g_last_sim_ms > 20.0 && (slow_logged < 30 || now - slow_logged_at >= 1.0);
+      if (g_last_sim_ms > 20.0) g_slow_sim_frames.push_back(completed_frame);
+      if (slow_log) {
+        ++slow_logged; slow_logged_at = now;
         char detail[256] = ""; size_t n = 0;
         for (int i = 0; i < SIM_COST_COUNT; ++i) if (g_sim_costs[i] * 1000.0 >= 0.5) n += (size_t)std::snprintf(detail + n, sizeof detail - n, " %s %.1f", g_sim_cost_names[i], g_sim_costs[i] * 1000.0);
         // How long this thread actually ran during the frame: far below the frame's length means it

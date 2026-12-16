@@ -41,6 +41,7 @@ struct SubFrameStats { uint32_t draws = 0, paired = 0, rigid = 0, blended = 0, c
   uint32_t stage_locked = 0;
   // Menu draws whose vertex stream cannot blend (route 6), held or advanced this build.
   uint32_t menu_held = 0, menu_advanced = 0;
+  uint32_t menu_whole_held = 0;   // presents whose menu was drawn whole at the current frame (one timeline)
 };
 
 // Cached diagnostic bit 64, exposed so backend startup can report the legacy menu hold mode.
@@ -72,6 +73,9 @@ PhaseFlipStats& subframe_phase_flips();
 // the largest correction, in view-space units.
 struct PredictGlideStats { uint64_t ticks = 0, draws = 0, arrival_ticks = 0; float largest = 0; };
 PredictGlideStats& subframe_predict_glide();
+// Predict: draws of a fighter that could not be sampled, moved with the rest of that fighter (one timeline).
+uint64_t& subframe_fighter_joined();
+uint64_t& subframe_fighter_rejected();   // bones whose move stretched: lent to no part
 StageSplitAudit& subframe_stage_split_audit();
 
 class SubFrameSolver {

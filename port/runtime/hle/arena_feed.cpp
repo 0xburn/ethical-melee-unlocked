@@ -1,6 +1,7 @@
 // Arena spectator feed (see arena_feed.h).
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "arena_feed.h"
+#include "../abi/mu_squad_replay_wire.h"
 #include <cstring>
 #include <ctime>
 #include <filesystem>
@@ -36,6 +37,11 @@ uint32_t game_tag(const uint8_t* start, size_t size) {
   uint32_t h = 2166136261u;
   const size_t n = size < 0x1A0 ? size : 0x1A0;   // the game's settings and seed; names after differ per side
   for (size_t i = 0; i < n; ++i) { h ^= start[i]; h *= 16777619u; }
+  // Squad players can agree on the first two fighters yet differ on the rest of the draft.
+  // A watcher must never combine confirmed frames from two different lineups.
+  if (size >= 0x2F8 + MU_SQUAD_REPLAY_SIZE && !std::memcmp(start + size - MU_SQUAD_REPLAY_SIZE, "MUQS", 4)) {
+    for (size_t i = size - MU_SQUAD_REPLAY_SIZE; i < size; ++i) { h ^= start[i]; h *= 16777619u; }
+  }
   return h ? h : 1;
 }
 

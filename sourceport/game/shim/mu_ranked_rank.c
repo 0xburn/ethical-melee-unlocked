@@ -238,3 +238,15 @@ void mu_ranked_rank_frame(void)
     }
     score_line(score);
 }
+
+/* Keep the standalone Ranked panel in charge throughout the select. */
+int mu_ranked_rank_animating(void) { return active(); }
+
+void mu_ranked_rank_summary(char* out, unsigned int cap)
+{
+    if (!out || !cap) return;
+    const char* detail = active() ? panel.lines[LOCAL_DETAIL] : "";
+    unsigned int i = 0;
+    while (i + 1 < cap && detail[i]) { out[i] = detail[i]; ++i; }
+    out[i] = 0;
+}

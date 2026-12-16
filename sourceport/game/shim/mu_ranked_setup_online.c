@@ -26,6 +26,9 @@ static unsigned ready_frames;
 static int sent_result, ended, result_winner = -1, result_disconnect = 1;
 static unsigned result_end;
 const MuRankedSetupModel* mu_ranked_setup_model(void) { return &model; }
+/* MELEE_TEST_RANKED_SETUP (tests only): mu_slippi_menu.c sets this to fill the model with stand-in players;
+ * it returns 1 when it did. frame() and submit() then do nothing (ended), so the screen holds its first step. */
+int (*mu_ranked_setup_test_begin)(MuRankedSetupModel*, MuRankedSet*);
 int mu_ranked_setup_cpu(void)
 {
 #if defined(MU_RANKED_TEST_CPU)
@@ -94,6 +97,11 @@ void mu_ranked_setup_begin(void)
     sent_result = ended = has_draft = 0; ready_frames = 0;
     /* Require a fresh finalized result for every match (including a tiebreak). */
     result_winner = -1; result_disconnect = 1; result_end = 0;
+    if (mu_ranked_setup_test_begin && mu_ranked_setup_test_begin(&model, mu_ranked_set_mut())) {
+        ended = 1;
+        mu_online_abi_log("ranked setup: test screen with stand-in players (MELEE_TEST_RANKED_SETUP)");
+        return;
+    }
     if (mu_slippi_load_match_state(NULL)) { abort_setup("no match state"); return; }
     if (!mu_ranked_read_policy(&policy)) { abort_setup("no ranked rules from the host"); return; }
     ms = mu_slippi_match_state();

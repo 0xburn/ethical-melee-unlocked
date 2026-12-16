@@ -71,6 +71,18 @@ test("old launcher ZIP receives scrubbed logs and drops dump, lobby and unknown 
 });
 
 
+test("a report from the Beta lobby says so in its Build block; one without the header does not", () => {
+  const bytes = zip([["melee_port.log", "Melee Unlocked 1.0.59, melee_source.exe\nbeta: new lobby system on (Beta switch in the launcher)\n"]]);
+  const beta = sanitizedReport(bytes, "1.0.59", "Source Port", "", "[Beta: new lobby system] lobby froze", "logs", true);
+  assert.equal(beta.beta, true);
+  assert.match(beta.markdown, /Engine: Source Port\nLobby: Beta \(new lobby system\)/);
+  assert.match(beta.markdown, /\[Beta: new lobby system\] lobby froze/);
+  assert.match(beta.markdown, /beta: new lobby system on/);
+  const stable = sanitizedReport(bytes, "1.0.59", "Source Port", "", "", "logs");
+  assert.equal(stable.beta, false);
+  assert.doesNotMatch(stable.markdown, /Lobby: Beta/);
+});
+
 test("CR runs, terminal controls and fence injection are normalized", () => {
   const report = crashMarkdown(zip([["melee_port.log", "FATAL: missing itPublicData\r\r\nscene: major 01 minor 02 (frame 94)\r\0\x1b\x7f\u0085```\nattack\n````\n"]]));
   assert.ok(report.includes("FATAL: missing itPublicData\nscene: major 01 minor 02 (frame 94)\n"));
@@ -377,6 +389,27 @@ test("reports are stored with the player's note and trace, and only the admin to
   assert.match(trace, /^frame,inputs,checksum\n1,0000,abcd/);
   const denied = await relay.fetch(new Request("https://relay.invalid/admin/list", { headers: { authorization: "Bearer wrong-token-xxxxx" } }), env);
   assert.equal(denied.status, 401);
+});
+
+test("the game's own Send logs: its frozen session text is in the report and its picture is kept beside it", async () => {
+  const kv = memKV();
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), Buffer.alloc(64, 7)]);
+  const bytes = zip([["melee_port.log", "Melee Unlocked 1.0.63, melee_source.exe\nsend logs: opened"],
+    ["game_session.txt", "Opened at 12:00:00.000\n12:00:00.000  -  1.20s  [event] trace mark F8\n"], ["screenshot.png", png],
+    ["notes.bin", Buffer.from([1, 2, 3])]]);
+  const env = { QUOTA: openQuota, REPORTS: kv, ADMIN_TOKEN: "t0ken-long-enough" };
+  const response = await relay.fetch(new Request("https://relay.invalid/report", { method: "POST", body: bytes,
+    headers: { "content-type": "application/zip", "content-length": String(bytes.length), "x-mu-kind": "logs",
+      "x-mu-version": "1.0.63", "x-mu-engine": "Source Port (in game)", "x-mu-beta": "lobby" } }), env);
+  assert.equal(response.status, 200);
+  const auth = { headers: { authorization: "Bearer t0ken-long-enough" } };
+  const { items } = await (await relay.fetch(new Request("https://relay.invalid/admin/list", auth), env)).json();
+  assert.equal(items.length, 1); assert.equal(items[0].meta.screenshot, true);
+  const md = await (await relay.fetch(new Request("https://relay.invalid/admin/get?key=" + encodeURIComponent(items[0].key), auth), env)).text();
+  assert.match(md, /## game_session.txt/); assert.match(md, /trace mark F8/); assert.match(md, /Screen picture: attached/);
+  assert.doesNotMatch(md, /notes.bin/);
+  const got = Buffer.from(await (await relay.fetch(new Request("https://relay.invalid/admin/screenshot?key=" + encodeURIComponent(items[0].key), auth), env)).arrayBuffer());
+  assert.deepEqual(got, png);
 });
 
 test("the header names the crashed game's version when it differs from the launcher's", () => {

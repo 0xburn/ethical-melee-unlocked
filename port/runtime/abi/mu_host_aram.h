@@ -9,7 +9,7 @@
 
 #ifndef MU_HOST_ARAM_BYTES
 #if defined(MU_SQUAD) && MU_SQUAD
-#define MU_HOST_ARAM_BYTES 0x02800000u
+#define MU_HOST_ARAM_BYTES 0x04000000u
 #else
 #define MU_HOST_ARAM_BYTES 0x02000000u
 #endif

@@ -71,7 +71,7 @@ std::atomic<uint8_t> g_ram_watched[RAM_WATCH_COUNT]{};
 std::atomic<uint32_t> g_ram_versions[RAM_WATCH_COUNT]{};
 
 static std::vector<Fn> g_dispatch;   // indexed by (addr - RAM_BASE) / 4
-static uint8_t g_locked_cache[LC_SIZE];
+static uint8_t g_locked_cache[LC_SIZE + 8];   // + 8: a 2-8 byte access at the last bytes (ppc.h slowptr) stays inside
 uint64_t g_resumed_returns = 0;      // see ppc.h
 uint64_t g_computed_return_checks = 0; // see ppc.h
 

@@ -78,7 +78,9 @@ inline bool apply_stick_actions(uint32_t actions, int8_t& stick_x, int8_t& stick
   int push = 127;
   if (actions & (1u << (int)BindAction::StickMod)) {
     const int pct = modifier_percent < 0 ? 0 : modifier_percent > 100 ? 100 : modifier_percent;
-    push = (127 * pct + 50) / 100;
+    // Of the game's full push (80: Melee reads 80 units as all the way), not of the raw 127, so the slider
+    // means what it says (Weatherman 12-05: above about 63% the old scale was already a full push).
+    push = (80 * pct + 50) / 100;
   }
   if (up != down) stick_y = (int8_t)(up ? push : -push);
   if (left != right) stick_x = (int8_t)(right ? push : -push);
@@ -576,7 +578,9 @@ struct BoxXInputDetect {
 inline bool box_xinput_grid(int16_t v, int* units) {
   if (v == 0 || v == 32767 || v == -32768) return false;
   const int o = (int)std::lround(v / kBoxXInputStep);
-  if (o == 0 || o <= -70 || o >= 70 || (int)(o * kBoxXInputStep) != v) return false;
+  // Within one count of the grid: a firmware that rounds where this one truncates (-69 as -32300, not -32299) fell
+  // off it and read as a plain pad's -126 (the emulated Frame1 test, owner 12-11).
+  if (o == 0 || o <= -70 || o >= 70 || std::fabs(o * kBoxXInputStep - (double)v) > 1.0) return false;
   if (units) *units = o;
   return true;
 }
@@ -637,7 +641,10 @@ struct PortSource {
 // window and the input preview use this same configured-route fallback policy.
 struct InputDeviceFacts {
   bool xinput[4]{}, ds4[4]{}, gc[4]{}, switch_pro[4]{}, hid[4]{};
-  bool skip_xinput_fallback[4]{}; // Automatic P1 only; explicit routes stay connected.
+  bool skip_xinput_fallback[4]{}; // Automatic routes only; explicit routes stay connected.
+  // The app owns the controllers (controller_relay): ports 2-4 left on an empty GameCube adapter port
+  // take the next pad no port has, so two pads on one computer are two players with nothing to set up.
+  bool app_pads = false;
 };
 inline bool input_device_connected(PortSource source, const InputDeviceFacts& facts) {
   if (source.kind == DeviceKind::Keyboard) return true;
@@ -655,21 +662,26 @@ inline PortSource effective_port_source(const std::array<PortSource, 4>& sources
                                        const InputDeviceFacts& facts, int port) {
   if (port < 0 || port >= 4) return {};
   const PortSource source = sources[port];
-  if (source.kind != DeviceKind::Keyboard &&
-      !(port == 0 && source.kind == DeviceKind::GCAdapter && !input_device_connected(source, facts)))
+  const bool empty_adapter = source.kind == DeviceKind::GCAdapter && !input_device_connected(source, facts);
+  const bool spare = port > 0 && empty_adapter && facts.app_pads;
+  if (source.kind != DeviceKind::Keyboard && !(port == 0 && empty_adapter) && !spare)
     return source;
+  // Ports before this one that took a pad of their own already have it.
+  std::array<PortSource, 4> taken = sources;
+  for (int earlier = 0; spare && earlier < port; ++earlier) taken[earlier] = effective_port_source(sources, facts, earlier);
   constexpr DeviceKind order[] = {DeviceKind::GCAdapter, DeviceKind::XInputPad,
                                  DeviceKind::DS4Pad, DeviceKind::SwitchPro, DeviceKind::HidPad};
   for (DeviceKind kind : order) for (int index = 0; index < 4; ++index) {
     const PortSource candidate{kind, index};
     if (!input_device_connected(candidate, facts)) continue;
-    if (port == 0 && kind == DeviceKind::XInputPad && facts.skip_xinput_fallback[index]) continue;
+    if ((port == 0 || spare) && kind == DeviceKind::XInputPad && facts.skip_xinput_fallback[index]) continue;
     bool routed = false;
-    for (const PortSource assigned : sources)
+    for (const PortSource assigned : taken)
       if (assigned.kind == kind && assigned.index == index) { routed = true; break; }
     if (!routed) return candidate;
   }
-  return {DeviceKind::Keyboard, 0};
+  // No spare pad: ports 2-4 keep their empty adapter port, never the keyboard player 1 already has.
+  return spare ? source : PortSource{DeviceKind::Keyboard, 0};
 }
 
 // Default: GameCube adapter port N drives game port N, as it did through 0.1.7. Port 1 falls back to

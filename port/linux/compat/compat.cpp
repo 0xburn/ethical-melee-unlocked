@@ -838,6 +838,8 @@ HINSTANCE ShellExecuteA(HWND, LPCSTR, LPCSTR file, LPCSTR params, LPCSTR, int) {
     std::vector<std::string> args{program};
     if (params) for (auto& a : split_command_line(params)) args.push_back(a);
     spawn_detached(args);
+  } else if (std::getenv("MELEE_LAUNCHER_TEST") && (target.rfind("http://", 0) == 0 || target.rfind("https://", 0) == 0)) {
+    std::fprintf(stderr, "test: not opening %s in the browser\n", target.c_str());   // test runs never open a browser
   } else {
     spawn_detached({"xdg-open", target});
   }
@@ -873,7 +875,14 @@ static std::atomic<bool> g_focused{false};
 static std::atomic<HWND> g_game_window{nullptr};
 void set_key_state(int vk, bool down) { if (vk >= 0 && vk < 256) g_keys[vk].store(down); }
 void set_window_focused(bool focused) { g_focused.store(focused); }
-bool window_focused() { return g_focused.load(); }
+// SteamOS game mode and any other gamescope session (it sets GAMESCOPE_WAYLAND_DISPLAY for the game): one game fills the
+// screen and gamescope's focus events are not reliable (the Steam overlay's focus loss can come with no gain after it),
+// and a window taken as in the background reads every pad as neutral. Under gamescope the game is always in front
+// (owner 12-12, a player: "games not working with steam input on SteamOS").
+bool window_focused() {
+  static const bool gamescope = [] { const char* v = std::getenv("GAMESCOPE_WAYLAND_DISPLAY"); return v && *v; }();
+  return gamescope || g_focused.load();
+}
 void set_game_window(HWND window) { g_game_window.store(window); }
 }
 // The game window, when it has focus. The pad read compares this with the game window itself
@@ -1086,7 +1095,7 @@ NTSTATUS BCryptGenRandom(BCRYPT_ALG_HANDLE, PUCHAR buffer, ULONG size, ULONG) {
 // ---- WinHTTP over libcurl ----
 namespace {
 struct HttpSession { std::string agent; int connect_ms = 60000, receive_ms = 30000; bool follow = true, https_only = false; };
-struct HttpConnect { HttpSession* session; std::string host; INTERNET_PORT port; };
+struct HttpConnect { HttpSession* session; std::string host; INTERNET_PORT port; bool loopback_plain = false; };
 struct HttpRequest {
   HttpConnect* connect; std::string verb, path; bool secure; std::vector<std::string> headers;
   std::string body, response; size_t read_at = 0; long status = 0; bool done = false; bool follow;
@@ -1120,13 +1129,27 @@ HINTERNET WinHttpOpen(LPCWSTR agent, DWORD, LPCWSTR, LPCWSTR, DWORD) {
 HINTERNET WinHttpConnect(HINTERNET session, LPCWSTR host, INTERNET_PORT port, DWORD) {
   auto* a = static_cast<Any*>(session);
   if (!a || a->kind != Kind::Session) return nullptr;
-  return new Any{Kind::Connect, new HttpConnect{static_cast<HttpSession*>(a->p), narrow(host), port}};
+  std::string h = narrow(host);
+  // Hidden test runs only (MELEE_LAUNCHER_TEST): a loopback site given with its port (MELEE_YOUGAME_SITE=
+  // http://127.0.0.1:PORT) reaches that local fixture over plain HTTP, though the caller asked for HTTPS on 443.
+  bool loopback_plain = false;
+  if (std::getenv("MELEE_LAUNCHER_TEST") && (h.rfind("127.0.0.1:", 0) == 0 || h.rfind("localhost:", 0) == 0)) {
+    const std::string digits = h.substr(h.find(':') + 1);
+    if (!digits.empty() && digits.size() <= 5 && digits.find_first_not_of("0123456789") == std::string::npos) {
+      port = INTERNET_PORT(std::stoi(digits));
+      h.resize(h.find(':'));
+      loopback_plain = true;
+    }
+  }
+  auto* c = new HttpConnect{static_cast<HttpSession*>(a->p), h, port};
+  c->loopback_plain = loopback_plain;
+  return new Any{Kind::Connect, c};
 }
 HINTERNET WinHttpOpenRequest(HINTERNET connect, LPCWSTR verb, LPCWSTR path, LPCWSTR, LPCWSTR, LPCWSTR*, DWORD flags) {
   auto* a = static_cast<Any*>(connect);
   if (!a || a->kind != Kind::Connect) return nullptr;
   auto* c = static_cast<HttpConnect*>(a->p);
-  auto* r = new HttpRequest{c, verb ? narrow(verb) : "GET", narrow(path), (flags & WINHTTP_FLAG_SECURE) != 0};
+  auto* r = new HttpRequest{c, verb ? narrow(verb) : "GET", narrow(path), (flags & WINHTTP_FLAG_SECURE) != 0 && !c->loopback_plain};
   r->follow = c->session->follow; r->https_only = c->session->https_only;
   r->connect_ms = c->session->connect_ms; r->receive_ms = c->session->receive_ms;
   return new Any{Kind::Request, r};
@@ -1188,7 +1211,8 @@ BOOL WinHttpReceiveResponse(HINTERNET request, LPVOID) {
   if (r->done) return TRUE;
   if (r->upgrade) {
     r->done = winhttp_ws_open(r->connect->host, r->connect->port, r->secure, r->path, r->headers,
-                             r->connect_ms, r->receive_ms, r->status, r->websocket, r->cancelled);
+                             r->connect_ms, r->receive_ms, r->status, r->websocket, r->cancelled, &r->response);
+    r->read_at = 0;   // a refused upgrade's body (its reason) is read back with WinHttpReadData
     return r->done;
   }
   CURL* curl = curl_easy_init();

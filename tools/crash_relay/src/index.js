@@ -54,7 +54,7 @@ async function admin(request, env, url) {
     let cursor;
     do {
       const page = await env.REPORTS.list({ prefix: "r:", cursor });
-      for (const k of page.keys) if (!k.name.endsWith("/trace") && k.name > after) items.push({ key: k.name, meta: k.metadata || {} });
+      for (const k of page.keys) if (!k.name.endsWith("/trace") && !k.name.endsWith("/screenshot") && k.name > after) items.push({ key: k.name, meta: k.metadata || {} });
       cursor = page.list_complete ? undefined : page.cursor;
     } while (cursor && items.length < 500);
     items.sort((a, b) => a.key < b.key ? -1 : 1);
@@ -70,8 +70,12 @@ async function admin(request, env, url) {
     const tr = await env.REPORTS.get(key + "/trace", "arrayBuffer");
     return tr === null ? new Response("missing", { status: 404 }) : new Response(tr, { headers: { "content-type": "text/plain" } });
   }
+  if (url.pathname === "/admin/screenshot") {
+    const png = await env.REPORTS.get(key + "/screenshot", "arrayBuffer");
+    return png === null ? new Response("missing", { status: 404 }) : new Response(png, { headers: { "content-type": "image/png" } });
+  }
   if (url.pathname === "/admin/delete" && request.method === "POST") {
-    await env.REPORTS.delete(key); await env.REPORTS.delete(key + "/trace");
+    await env.REPORTS.delete(key); await env.REPORTS.delete(key + "/trace"); await env.REPORTS.delete(key + "/screenshot");
     return new Response("deleted");
   }
   return new Response("not found", { status: 404 });
@@ -114,7 +118,7 @@ export default {
     try {
       report = sanitizedReport(body, request.headers.get("x-mu-version"),
         request.headers.get("x-mu-engine"), request.headers.get("x-mu-crash") || "",
-        decodeNote(request.headers.get("x-mu-note")), kind);
+        decodeNote(request.headers.get("x-mu-note")), kind, request.headers.get("x-mu-beta") === "lobby");
     } catch (error) {
       if (error instanceof InvalidZip) return new Response("unsupported diagnostic zip", { status: 415 });
       throw error;
@@ -122,9 +126,10 @@ export default {
     const now = new Date();
     const id = now.toISOString().replace(/[:.]/g, "-") + "-" + crypto.randomUUID().slice(0, 8);
     const key = "r:" + id;
-    const meta = { kind, version: report.version, engine: report.engine, where: report.where.slice(0, 200),
-                   note: report.note.slice(0, 300), trace: !!report.trace };
+    const meta = { kind, beta: report.beta, version: report.version, engine: report.engine, where: report.where.slice(0, 200),
+                   note: report.note.slice(0, 300), trace: !!report.trace, screenshot: !!report.picture };
     await env.REPORTS.put(key, report.markdown, { metadata: meta, expirationTtl: KEEP_SECONDS });
+    if (report.picture) await env.REPORTS.put(key + "/screenshot", report.picture.slice(), { expirationTtl: KEEP_SECONDS });
     if (report.trace) {
       // The trace stays a plain CSV for tools/net_trace readers: drop the privacy header line.
       const text = new TextDecoder().decode(report.trace).replace(/^\[Privacy:[^\n]*\n/, "");
@@ -139,14 +144,15 @@ export default {
         // Logs are a player's "Send logs" (the game kept running), not a crash: said so in the text
         // and the file names, so the channel does not read as a list of crashes.
         content: kind === "logs"
-          ? `Logs (not a crash): ${report.label} (${report.engine})`
-          : `Crash report: ${report.label} (${report.engine})\n${report.where}`,
+          ? `Logs (not a crash): ${report.label} (${report.engine})${report.beta ? " [Beta lobby]" : ""}`
+          : `Crash report: ${report.label} (${report.engine})${report.beta ? " [Beta lobby]" : ""}\n${report.where}`,
         allowed_mentions: { parse: [] },
       }));
       const reportId = now.getTime();
       const stem = (kind === "logs" ? "logs-" : "crash-") + reportId;
       form.append("files[0]", new Blob([report.zip], { type: "application/zip" }), `${stem}.zip`);
       form.append("files[1]", new Blob([report.markdown], { type: "text/markdown; charset=utf-8" }), `${stem}.md`);
+      if (report.picture) form.append("files[2]", new Blob([report.picture], { type: "image/png" }), `${stem}.png`);
       // The report is already stored, so a Discord outage does not fail the player's send.
       try { await fetch(env.DISCORD_WEBHOOK_URL, { method: "POST", body: form }); } catch {}
     }

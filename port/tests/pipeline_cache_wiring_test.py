@@ -185,6 +185,16 @@ class PipelineCacheWiring(unittest.TestCase):
         self.assertIn("show_progress(done++, total);", body(vk, "prewarm_recipes"))
         self.assertTrue(class_tail(vk, "cache_store::Saver cache_saver_;"))
 
+    def test_vulkan_cold_draw_skip_is_offline_diagnostic_only(self):
+        vk = source(VULKAN)
+        start = body(vk, "start_pipeline_worker")
+        self.assertIn('host::test_env::getenv("MELEE_TEST_VULKAN_SKIP_COLD_DRAWS")', start)
+        self.assertLess(start.index("!host::options.no_gc_adapter"), start.index("async_pipelines_ = true"))
+        self.assertIn("bool async_pipelines_ = false", vk)
+        pipeline = body(vk, "pipeline")
+        self.assertIn("if (async_pipelines_ &&", pipeline)
+        self.assertLess(pipeline.index("return VK_NULL_HANDLE;"), pipeline.index("VkPipeline p = game_pipeline("))
+
     def test_opengl_writes_programs_on_the_saver_thread(self):
         gl = source(OPENGL)
         save_binary = body(gl, "save_binary")

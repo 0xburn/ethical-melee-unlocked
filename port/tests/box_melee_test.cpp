@@ -91,8 +91,8 @@ void stick_modifier() {
   const uint32_t mod = 1u << (int)BindAction::StickMod;
   int8_t x = 0, y = 0;
   CHECK(apply_stick_actions(right, x, y) && x == 127 && y == 0);             // without it: full push
-  x = y = 0; CHECK(apply_stick_actions(right | mod, x, y) && x == 64);       // 50% by default
-  x = y = 0; CHECK(apply_stick_actions(right | up | mod, x, y, 30) && x == 38 && y == 38);
+  x = y = 0; CHECK(apply_stick_actions(right | mod, x, y) && x == 40);       // 50% of the game's full 80 by default
+  x = y = 0; CHECK(apply_stick_actions(right | up | mod, x, y, 30) && x == 24 && y == 24);
   x = y = 0; CHECK(!apply_stick_actions(mod, x, y) && x == 0 && y == 0);     // the modifier alone moves nothing
   CHECK((int)BindAction::StickMod == 26);   // appended after the box buttons
 }

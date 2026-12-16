@@ -11,12 +11,12 @@ static int checks = 0;
 template<size_t N> static bool any(const uint8_t (&odds)[N]) { for (auto n : odds) if (n) return true; return false; }
 int main() {
   using namespace practice_ghosts;
-  CHECK(std::size(kGhosts) == 5);
-  const int kinds[] = {22, 18, 15, 1, 14};
-  const char* characters[] = {"Falco", "Marth", "Jigglypuff", "Fox", "Yoshi"};
-  const bool released[] = {true, true, false, true, true};
-  const uint8_t costumes[] = {0, 1, 0, 3, 1};
-  const bool habits[] = {true, true, false, true, false};   // Yoshi's table is still zero on main
+  CHECK(std::size(kGhosts) == 8);
+  const int kinds[] = {22, 18, 15, 1, 14, 2, 17, 7};
+  const char* characters[] = {"Falco", "Marth", "Jigglypuff", "Fox", "Yoshi", "Captain Falcon", "Luigi", "Sheik"};
+  const bool released[] = {true, true, false, true, true, true, true, true};   // 1.0.61: Wizzrobe, RapMonster, Jmook
+  const uint8_t costumes[] = {0, 1, 0, 3, 1, 0, 2, 0};
+  const bool habits[] = {true, true, false, true, false, false, false, false};   // Yoshi's and 1.0.61's three are zero (policies only)
   for (size_t i = 0; i < std::size(kGhosts); ++i) {
     const auto& g = kGhosts[i];
     CHECK(g.name != nullptr && g.name[0] != 0);

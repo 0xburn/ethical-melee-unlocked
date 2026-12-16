@@ -28,6 +28,7 @@ typedef int INTERNET_SCHEME;
 #define WINHTTP_QUERY_STATUS_CODE 19u
 #define WINHTTP_QUERY_CONTENT_LENGTH 5u
 #define WINHTTP_QUERY_FLAG_NUMBER 0x20000000u
+#define WINHTTP_QUERY_RETRY_AFTER 36u   // not kept: the query answers FALSE
 #define WINHTTP_OPTION_REDIRECT_POLICY 88u
 #define WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET 114u
 #define WINHTTP_OPTION_RECEIVE_TIMEOUT 6u
@@ -80,4 +81,5 @@ DWORD WinHttpWebSocketSend(HINTERNET socket, WINHTTP_WEB_SOCKET_BUFFER_TYPE type
 DWORD WinHttpWebSocketReceive(HINTERNET socket, LPVOID buffer, DWORD size, LPDWORD got, WINHTTP_WEB_SOCKET_BUFFER_TYPE* type);
 DWORD WinHttpWebSocketQueryCloseStatus(HINTERNET socket, USHORT* status, LPVOID reason, DWORD length, LPDWORD reason_length);
 DWORD WinHttpWebSocketShutdown(HINTERNET socket, USHORT status, LPVOID reason, DWORD length);
+DWORD WinHttpWebSocketClose(HINTERNET socket, USHORT status, LPVOID reason, DWORD length);
 BOOL WinHttpCrackUrl(LPCWSTR url, DWORD length, DWORD flags, URL_COMPONENTS* parts);

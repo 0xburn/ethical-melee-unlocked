@@ -230,6 +230,14 @@ int main() {
     other[0x13D] ^= 1;                                     // another seed
     CHECK(feed::game_tag(a.data(), a.size()) != feed::game_tag(other.data(), other.size()));
     CHECK(feed::game_tag(a.data(), 0) != 0);               // never 0
+    auto squad = a, other_squad = b2;
+    for (auto* start : {&squad, &other_squad}) {
+      start->insert(start->end(), {'M', 'U', 'Q', 'S', 1});
+      start->resize(0x2F8 + 44, 0);
+    }
+    CHECK(feed::game_tag(squad.data(), squad.size()) == feed::game_tag(other_squad.data(), other_squad.size()));
+    other_squad.back() = 1;  // different fighter in the roster after an identical first stock
+    CHECK(feed::game_tag(squad.data(), squad.size()) != feed::game_tag(other_squad.data(), other_squad.size()));
     // A Sender stamps each game with its own tag unless told one.
     Fighter f(0);
     f.start();

@@ -56,6 +56,8 @@
 #include "audio_core.h"
 #include "ax_ucode.h"
 #include "gx_core.h"
+#include "pc_settings.h"
+#include "redesigned_ui.h"
 #include "gx_retro.h"
 #include "gx_shader.h"
 #include "render_options.h"
@@ -3729,7 +3731,7 @@ std::vector<uint8_t> g_replay_game_start;   // the original Game Start payload (
 std::vector<uint8_t> g_replay_game_end;
 slippi::NativeReplayStream g_replay_stream;
 // Replay playback uses the recorded tap jump and tilt stick settings (muControls).
-uint32_t g_replay_controls = 0;
+uint64_t g_replay_controls = 0;
 // Skins online (MuHostApi.costume_visual, shim/mu_skin_visual.c): the skin files the game draws over
 // the disc's costumes while online play runs those. They live in a 32 MB area of their own after the
 // 64 MB GX can address and Melee Maker's 32 MB cache: outside every game heap (the fighters' heap has
@@ -3792,13 +3794,17 @@ uint32_t h_costume_visual(const char* dat_name, uint32_t* size) {
   return (uint32_t)(skin_visual::kArenaBase + at);
 }
 void h_costume_visual_reset() { skin_visual::g_used = 0; }
-uint32_t h_control_flags() {
-  uint32_t word = 0;
+uint64_t h_control_flags64() {
+  uint64_t word = 0;
   if (g_replaying) word = g_replay_controls;
-  else if (!slippi::online::is_online_match() && !source_p2p::requested()) word = controls::match_word();
-  g_replay_stream.set_controls(word);
+  else if (!slippi::online::is_online_match() && !source_p2p::requested()) {
+    const uint32_t local = controls::match_word();
+    word = local | (uint64_t(local & 0xffffu) << 32);
+  }
+  g_replay_stream.set_controls64(word);
   return word;
 }
+uint32_t h_control_flags() { return uint32_t(h_control_flags64()); }
 bool g_replay_written = false;
 #if MU_SQUAD
 // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
@@ -4415,6 +4421,27 @@ MuHostApi make_host() {
   h.player_badge = h_player_badge;   // version 37: the developer's DEV tag
 #endif
   h.triples_flags = h_triples_flags;
+  h.control_flags64 = []() -> uint64_t {
+#ifdef MELEE_NO_SLIPPI
+    const uint32_t word = source_p2p::requested() ? 0u : controls::match_word();
+    return word | (uint64_t(word & 0xffffu) << 32);
+#else
+    return h_control_flags64();
+#endif
+  };
+  h.offline_movement_assists = []() -> int32_t {
+    if (host::gameplay::vanilla_only() || source_p2p::requested()) return 0;
+#ifndef MELEE_NO_SLIPPI
+    if (slippi::online::warmup_parked() || slippi::online::session_mode() >= 0) return 0;
+#endif
+    return gx::offline_movement_assists();
+  };
+  h.meleevs_tag_bind = [](int32_t port) -> int32_t {
+    return port >= 0 && port < 4 ? host::g_tag_bind[port].load() : 0;
+  };
+  h.meleevs_battle = [](int32_t on) { host::g_meleevs_battle.store(on != 0); };
+  h.redesigned_ui_flags = []() -> uint32_t { return gx::redesigned_ui::game_flags(); };
+  h.redesigned_ui_snapshot = [](const MuRedesignedUiSnapshot* snap) { gx::redesigned_ui::publish_snapshot(snap); };
   h.pad_read_extra = h_pad_read_extra;
   controls::set_engine_supported(true);   // the Source Port runs them (the Static Recomp never sets this)
   h.grid_color = h_grid_color;
@@ -4700,6 +4727,18 @@ uint32_t read_replay_feature_options(const char* path, int word = 0) {   // 0 "m
   const uint8_t* p = (const uint8_t*)&*(at + key_len);
   return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
+uint64_t read_replay_controls64(const char* path) {
+  std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+  std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  static const char key[] = "U\x0cmuControls64L";
+  const auto at = std::search(bytes.begin(), bytes.end(), key, key + sizeof key - 1);
+  if (at == bytes.end() || bytes.end() - at < (std::ptrdiff_t)(sizeof key - 1 + 8))
+    return read_replay_feature_options(path, 3);
+  const auto* p = (const uint8_t*)&*(at + sizeof key - 1);
+  uint64_t word = 0;
+  for (int i = 0; i < 8; ++i) word = (word << 8) | p[i];
+  return word;
+}
 std::string read_replay_mod_profile(const char* path) {
   std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
   std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -4729,8 +4768,8 @@ bool set_replay(const char* path) {
   g_replay_feature_options = read_replay_feature_options(path);
   g_replay_feature_options2 = read_replay_feature_options(path, 1);
   g_replay_feature_options3 = read_replay_feature_options(path, 2);
-  g_replay_controls = read_replay_feature_options(path, 3);
-  if (g_replay_controls) host::log("replay: recorded with control options %08X (tap jump, tilt stick)", g_replay_controls);
+  g_replay_controls = read_replay_controls64(path);
+  if (g_replay_controls) host::log("replay: recorded with control options %012llX (tap jump, tilt stick)", (unsigned long long)g_replay_controls);
   if (host::gameplay::vanilla_only() &&
       (!g_replay_mod_profile.empty() || g_replay_feature_options || g_replay_feature_options2 ||
        (g_replay_feature_options3 & MU_GAME_OPTION3_CPU_ALL))) {

@@ -424,6 +424,20 @@ if(MU_ROGUE)
   list(APPEND SHIM_SOURCES ${MAKER_SOURCES})
 endif()
 
+# MeleeVS's 2v2 Tag Battle, native (meleevs/): its own C under meleevs/melee/mod (the include root is
+# meleevs/, so <melee/mod/tag_assist.h> resolves), its edits to the game's source in
+# sourceport/patches/meleevs-native.patch under #if MU_MELEEVS, and its host side in
+# meleevs/mu_meleevs*.c. Always built, like Squad Strike: MeleeVS is a runtime mode (TagAssist_IsTagBattleOn),
+# off unless a player picks it, and with it off every hook returns before it touches anything. The option
+# stays only so a build that must leave the module out can; the default build has it.
+option(MU_MELEEVS "Build MeleeVS's Tag Battle natively (meleevs/)" ON)
+if(MU_MELEEVS)
+  target_compile_definitions(game_flags INTERFACE MU_MELEEVS=1)
+  target_include_directories(game_flags INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/meleevs")
+  file(GLOB_RECURSE MELEEVS_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/meleevs/*.c")
+  list(APPEND SHIM_SOURCES ${MELEEVS_SOURCES})
+endif()
+
 if(NOT Python3_EXECUTABLE)
   find_package(Python3 COMPONENTS Interpreter REQUIRED)
 endif()
@@ -501,6 +515,19 @@ else()
   add_test(NAME native_elf_game_load COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_elf_load.py" $<TARGET_FILE:melee_game>)
 endif()
+# The live 3D fighter's import list is the rule (docs/redesigned-ui/live-3d.md 5.11): the link stops if
+# shim/mu_live3d.c references any symbol outside shim/mu_live3d.imports.
+if(NOT Python3_EXECUTABLE)
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+endif()
+add_custom_command(TARGET melee_game PRE_LINK
+  COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/check_live3d_imports.py"
+          --nm "${CMAKE_NM}"
+          --object "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/melee_game.dir/shim/mu_live3d.c${CMAKE_C_OUTPUT_EXTENSION}"
+          --list "${CMAKE_CURRENT_SOURCE_DIR}/shim/mu_live3d.imports"
+  VERBATIM)
+add_test(NAME native_live3d_imports COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../tools/test_check_live3d_imports.py")
 add_custom_command(TARGET melee_game POST_BUILD
   COMMAND "${CMAKE_OBJCOPY}" --only-keep-debug $<TARGET_FILE:melee_game> $<TARGET_FILE_DIR:melee_game>/melee_game.dbg
   COMMAND "${CMAKE_OBJCOPY}" --strip-debug --add-gnu-debuglink=$<TARGET_FILE_DIR:melee_game>/melee_game.dbg $<TARGET_FILE:melee_game>
@@ -563,6 +590,12 @@ target_include_directories(mu_training_select_test PRIVATE "${CMAKE_CURRENT_BINA
 target_compile_options(mu_training_select_test PRIVATE -UNDEBUG)
 add_test(NAME native_training_select COMMAND mu_training_select_test)
 
+add_executable(mu_movement_assists_test tests/movement_assists_test.c shim/mu_movement_assists.c)
+set_target_properties(mu_movement_assists_test PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
+target_link_libraries(mu_movement_assists_test PRIVATE game_flags)
+target_compile_options(mu_movement_assists_test PRIVATE -UNDEBUG)
+add_test(NAME native_movement_assists COMMAND mu_movement_assists_test)
+
 set(MU_FIGHTER_SCREEN_FIXTURE "${CMAKE_CURRENT_BINARY_DIR}/fighter_screen_position_body.h")
 add_custom_command(OUTPUT "${MU_FIGHTER_SCREEN_FIXTURE}"
   COMMAND "${Python3_EXECUTABLE}" "${REPO}/tools/native_major_fixture.py"
@@ -608,9 +641,17 @@ mu_boundary_fixture(boot_match_destination "${CMAKE_CURRENT_SOURCE_DIR}/shim/mu_
 mu_boundary_fixture(skin_cycle_bridge "${CMAKE_CURRENT_SOURCE_DIR}/shim/mu_content.c" mu_skin_cycle)
 mu_boundary_fixture(costume_parts "${D}/src/melee/ft/ftparts.c" ftParts_80074D7C ftParts_80074CA0)
 mu_boundary_fixture(stage_item_link "${D}/src/melee/it/kinds/itwhitebea.c" mu_whitebea_block_alive mu_whitebea_validate_block)
+mu_boundary_fixture(stage_expansion "${CMAKE_CURRENT_SOURCE_DIR}/shim/mu_stageexp.c" stage_table_fits grStageExp_On)
 mu_boundary_fixture(envelope_ready "${D}/src/sysdolphin/baselib/pobj.c" PObjNativeEnvelopeReady)
 mu_boundary_fixture(fod_scenery "${D}/src/melee/gr/grizumi.c"
   mu_fod_joint_uses_image mu_fod_scenery_plan mu_fod_draw_scenery mu_fod_render_reflection_scene)
+# The select screens in a console session (docs/redesigned-ui/live-3d.md 5.10; review M1): the shipping
+# session rule, both screens' switches and the hit-box sync, with each session condition true in turn.
+mu_boundary_fixture(rui_session "${CMAKE_CURRENT_SOURCE_DIR}/shim/mu_redesigned_ui.c"
+  rui_test_session mu_rui_session_vanilla mu_rui_css_active mu_rui_sss_active rui_bounds_log mu_rui_sync_css_bounds
+  mu_rui_hud_active mu_rui_pause_active
+  rui_clampi rui_decode_sjis_name rui_rules_compose rui_name_compose rui_count_lr_edges)
+target_include_directories(mu_rui_session_test PRIVATE "${REPO}/port/runtime/abi")
 
 add_test(NAME native_collision_geometry
   COMMAND "${Python3_EXECUTABLE}" "${REPO}/tools/check_collision_geometry.py" "${D}/src/melee/lb/lbcollision.c")

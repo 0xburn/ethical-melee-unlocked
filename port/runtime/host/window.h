@@ -42,6 +42,9 @@ using DpiCallback = std::function<void(int)>;
 void window_set_dpi_callback(DpiCallback cb);
 void window_pump();
 void window_set_fullscreen(bool enabled);
+// A match was found: when the game is not in front its taskbar button flashes until it is, and (g_match_to_front) the
+// window is brought to the front. Nothing when it is already in front.
+void window_match_alert();
 bool window_is_fullscreen();
 // Before the game window is made: it opens where it was last closed (Windows; window-place.ini in the
 // settings file's folder). Only a visible game window uses it, never a hidden test window.
@@ -101,6 +104,9 @@ void window_presented(uint64_t frame);    // SDL hosts (Mac, Linux): after each 
 // Resize the client area, as the resolution picker in the PC settings panel does. Ignored while
 // the window is fullscreen (there the client area is the monitor) and clamped to the monitor.
 void window_set_client_size(int w, int h);
+// Export video (--dump-unpaced), before window_create: the window it makes is never shown, and with fill_display its
+// client area is the size of the main display whatever size it is asked for, so the video has full-screen resolution.
+void window_export(bool fill_display);
 bool window_take_fullscreen_toggle();   // true once per Alt+Enter press in the game window
 // True once each time the game window comes back to the front: exclusive fullscreen, which Windows
 // leaves on Alt+Tab, is entered again then.
@@ -115,6 +121,10 @@ bool window_take_legacy_settings_toggle(); // true once per F11 press (auto-repe
 int window_take_trace_mark();             // once per mark key press, its kind: 1 plain (F8), 2 looked wrong (F6), 3 input wrong (F7), 4 sounded wrong (F9); else 0
 int window_take_settings_controller_port(); // adapter port that last opened settings with Z+Start, or -1
 bool window_take_practice_toggle();     // true once per Tab press (auto-repeat ignored)
+// Tab on the Doubles select, once Practice has not taken that press (pc_settings.cpp).
+// The select polls it; a press older than half a second is dropped.
+void window_offer_partner_tab();
+bool window_take_partner_tab();
 unsigned window_take_media_key();          // a D-pad Left / Right press in a match for the plugin's player (VK_MEDIA_PREV/NEXT_TRACK | MU_MEDIA_KEY_PAD), else 0
 bool window_take_media_toggle();        // true once per F3 or Start + D-pad Right + Z while a plugin's panel is loaded
 double window_refresh_rate();
@@ -140,4 +150,7 @@ void window_client_size(int* w, int* h);
 // until the next line. Buttons: A B X Y Z L R START DU DD DL DR. A line with only a frame releases all.
 bool input_load_script(const char* path);
 void input_mark_match_start();   // online match reached frame 1: `@match` script sections begin now
+// Tests only (the loopback console session, tools/console_pair.py): the script's p=1 pad for this
+// retrace, which is the seat's own pad whatever its session port. False without a script.
+bool input_script_seat_pad(PadState& out);
 }  // namespace host

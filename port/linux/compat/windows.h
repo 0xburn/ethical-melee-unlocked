@@ -394,4 +394,15 @@ inline int wcscpy_s(wchar_t* dst, size_t size, const wchar_t* src) { return wcsn
 template <size_t N> inline int strcpy_s(char (&dst)[N], const char* src) { return strncpy_s(dst, N, src, _TRUNCATE); }
 template <size_t N> inline int wcscpy_s(wchar_t (&dst)[N], const wchar_t* src) { return wcsncpy_s(dst, N, src, _TRUNCATE); }
 
+// The .bmp headers, laid out as Windows writes them (14 and 40 bytes): shared files dump test images with them
+// (launcher_melee_assets.cpp).
+#pragma pack(push, 2)
+typedef struct tagBITMAPFILEHEADER { WORD bfType; DWORD bfSize; WORD bfReserved1, bfReserved2; DWORD bfOffBits; } BITMAPFILEHEADER;
+#pragma pack(pop)
+typedef struct tagBITMAPINFOHEADER {
+  DWORD biSize; LONG biWidth, biHeight; WORD biPlanes, biBitCount; DWORD biCompression, biSizeImage;
+  LONG biXPelsPerMeter, biYPelsPerMeter; DWORD biClrUsed, biClrImportant;
+} BITMAPINFOHEADER;
+static_assert(sizeof(BITMAPFILEHEADER) == 14 && sizeof(BITMAPINFOHEADER) == 40, "bmp header layout");
+
 #include "windows_more.h"

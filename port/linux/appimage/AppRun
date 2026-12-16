@@ -1,0 +1,77 @@
+#!/bin/sh
+# Melee Unlocked AppImage entry point (tools/package_linux_appimage.py puts it at the AppDir's root).
+#
+# The game is a portable folder: it keeps its settings, saves, replays and mods beside itself, and its updater writes
+# new releases over that folder. An AppImage is read-only, so the release inside it is copied once into a folder of
+# the player's own and started from there:
+#
+#   $MELEE_UNLOCKED_HOME, else $XDG_DATA_HOME/MeleeUnlocked (~/.local/share/MeleeUnlocked).
+#
+# The copy is refreshed only when this AppImage carries a newer version than the folder has (the launcher's own
+# updater may already have moved the folder past it). Only program files are written: everything the player made
+# (User/, Replays/, port-settings.ini, launcher.ini, Mods/, MusicPacks/ ...) is not in the release and stays.
+#
+#   MeleeUnlocked.AppImage [launcher arguments]   start the launcher (--play, --update ... pass through)
+#   MeleeUnlocked.AppImage --install-udev-rules   GameCube adapter, box and PlayStation/Switch pad access (asks for
+#                                                 the administrator password through pkexec or sudo)
+#   MeleeUnlocked.AppImage --data-folder          print the folder the game runs from
+set -eu
+
+HERE="$(dirname "$(readlink -f "$0")")"
+PAYLOAD="$HERE/usr/share/meleeunlocked"
+VERSION="$(cat "$PAYLOAD/VERSION")"
+DATA="${MELEE_UNLOCKED_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/MeleeUnlocked}"
+STAMP="$DATA/.installed-version"
+
+say() { printf 'Melee Unlocked: %s\n' "$*" >&2; }
+
+case "${1:-}" in
+  --data-folder)
+    printf '%s\n' "$DATA"
+    exit 0
+    ;;
+  --install-udev-rules)
+    rules="$PAYLOAD/51-melee-unlocked-gc-adapter.rules"
+    if [ "$(id -u)" -eq 0 ]; then run=""
+    elif command -v pkexec >/dev/null 2>&1; then run="pkexec"
+    else run="sudo"; fi
+    $run sh -c "install -m 644 '$rules' /etc/udev/rules.d/ && udevadm control --reload-rules && udevadm trigger"
+    say "controller rules installed. Unplug and reconnect the adapter or controller."
+    exit 0
+    ;;
+esac
+
+# The newer of two versions ("1.0.75" style, any number of parts).
+newer() { printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1; }
+
+# What the folder has: the Source Port says (the launcher's updater replaces it without touching the stamp), else the
+# stamp this script wrote.
+installed=""
+if [ -x "$DATA/melee_source" ]; then
+  installed="$("$DATA/melee_source" --version 2>/dev/null | head -n 1 || true)"
+fi
+case "$installed" in [0-9]*) ;; *) installed="" ;; esac
+[ -z "$installed" ] && [ -f "$STAMP" ] && installed="$(cat "$STAMP")"
+
+if [ ! -x "$DATA/MeleeUnlocked" ] || [ -z "$installed" ] || \
+   { [ "$installed" != "$VERSION" ] && [ "$(newer "$installed" "$VERSION")" = "$VERSION" ]; }; then
+  if [ -x "$DATA/MeleeUnlocked" ]; then say "updating $DATA from ${installed:-an unknown version} to $VERSION"
+  else say "installing $VERSION into $DATA"; fi
+  mkdir -p "$DATA"
+  # Copy over what is there, file by file: program files are replaced, nothing else is touched or removed.
+  # --no-preserve=mode: the AppImage's files are read-only and the updater must be able to replace them later.
+  cp -R --no-preserve=mode,ownership "$PAYLOAD/." "$DATA/"
+  # Executables lost their x bit with the mode above; give it back to the programs and the bundled tools.
+  for exe in MeleeUnlocked melee_source melee_source_compat; do
+    [ -f "$DATA/$exe" ] && chmod 755 "$DATA/$exe"
+  done
+  for dir in bin tools lib; do
+    [ -d "$DATA/$dir" ] && find "$DATA/$dir" -type f -exec chmod 755 {} +
+  done
+  printf '%s\n' "$VERSION" > "$STAMP"
+elif [ "$installed" != "$VERSION" ]; then
+  say "$DATA already has $installed (newer than this AppImage's $VERSION); starting that"
+fi
+
+cd "$DATA"
+exec "$DATA/MeleeUnlocked" "$@"

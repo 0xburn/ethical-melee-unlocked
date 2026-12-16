@@ -189,6 +189,10 @@ void handle_event(const SDL_Event& e) {
           SDL_GL_GetDrawableSize(sdl_window(), &w, &h);
           if (w > 0 && h > 0) {
             g_client_w = w; g_client_h = h;
+            {   // the mouse's places are in window units: its size in those
+              int ww = 0, wh = 0;
+              SDL_GetWindowSize(sdl_window(), &ww, &wh);
+            }
             if (g_on_resize) g_on_resize(w, h);
           }
           return;
@@ -303,7 +307,11 @@ void window_prefer_background(bool on) {
 bool g_vulkan_window = false;
 void window_prefer_vulkan(bool on) { g_vulkan_window = on; }
 
+static bool g_export_window = false, g_fill_display = false;
+void window_export(bool fill_display) { g_export_window = true; g_fill_display = fill_display; }
+
 void* window_create(int w, int h, const wchar_t* title, bool visible) {
+  if (g_export_window) visible = false;   // Export video: never on screen (window_export)
   // Claim before SDL initialization and the Mac/X11 adapters, including their startup pumps.
   g_sdl_video_thread.claim();
   g_window_thread.store(std::this_thread::get_id(), std::memory_order_release);
@@ -312,6 +320,19 @@ void* window_create(int w, int h, const wchar_t* title, bool visible) {
   SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_GAMECUBE, "0");
   if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS) != 0)
     die("cannot start SDL video: %s", SDL_GetError());
+  if (g_fill_display) {   // Export video: the main display's size (window_fill_display)
+    SDL_DisplayMode mode{};
+    if (SDL_GetDesktopDisplayMode(0, &mode) == 0 && mode.w >= 320 && mode.h >= 240) {
+      w = mode.w; h = mode.h;
+      host::log("window: export window %dx%d, the main display's size", w, h);
+    }
+  }
+#ifdef MELEE_LINUX_X11_EMBED
+  if (const char* driver = SDL_GetCurrentVideoDriver(); driver && std::strcmp(driver, "x11") == 0) {
+    XSetErrorHandler(x_error_logged);   // after SDL's own safety-net handler, which exits
+    XSetIOErrorHandler(x_io_error_logged);
+  }
+#endif
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 4);
 #ifdef __APPLE__
   SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
@@ -337,6 +358,8 @@ void* window_create(int w, int h, const wchar_t* title, bool visible) {
   if (visible) { SDL_RaiseWindow(window); linux_compat::set_window_focused(true); }
   return g_hwnd;
 }
+
+void window_match_alert() {}   // a match was found: no taskbar flash in the SDL window yet
 
 void window_set_fullscreen(bool enabled) {
 #ifdef __APPLE__

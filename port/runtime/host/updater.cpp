@@ -931,6 +931,13 @@ std::string install_script(const std::string& batch_dir, unsigned long self, con
     << "echo robocopy failed too>> %LOG%\r\n"
     << failed("Could not copy the update into place.")
     << ":copied\r\n"
+    // 12-15 (two players: "after an update my launcher disappeared"): the copy finished but the launcher was not
+    // there afterwards, which is an antivirus taking the new file. Said in a window, with where to get it back.
+    << "if exist \"%SRC%\\MeleeUnlockedLauncher.exe\" if not exist \"MeleeUnlockedLauncher.exe\" (echo the launcher was missing after the copy, an antivirus removed it>> %LOG% & "
+    << (show_failure ? "start \"Melee Unlocked update\" %SystemRoot%\\System32\\cmd.exe /k \"echo The update was copied, but Windows Security or your antivirus removed MeleeUnlockedLauncher.exe. "
+                       "& echo Open Windows Security, Virus and threat protection, Protection history, and restore it with Allow on device. "
+                       "& echo Or download the release again from GitHub and add the Melee Unlocked folder as an exclusion.\" & " : "")
+    << "exit /b 1)\r\n"
     << "rmdir /s /q update_tmp\r\ndel update.zip\r\n"
     << "echo restarting application>> %LOG%\r\n"
     << "start \"\" " << relaunch << "\r\n"

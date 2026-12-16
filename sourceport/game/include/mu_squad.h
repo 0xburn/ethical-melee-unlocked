@@ -20,6 +20,7 @@
 
 #include <mu_squad_wire.h>
 struct GameCache;
+unsigned gmSquad_AceRandomSwitches(void);
 /* Explicit Online row. Virtual picker door 0 maps to the local controller;
  * negotiated game ports are imported only from the host's exchanged bytes. */
 bool gmSquad_OnlineChosen(void);
@@ -27,6 +28,8 @@ bool gmSquad_OnlineReady(void);
 void gmSquad_GetBudgets(u32* main_bytes, u32* animation_bytes);
 void gmSquad_TrimOnline(StartMeleeData* start);
 void gmSquad_ApplyLiveStart(StartMeleeData* start);
+bool gmSquad_PrepareReplay(void);
+bool gmSquad_ReplayStageRule(bool* enabled);
 bool gmSquad_OnlineEditable(void);
 void gmSquad_OnlineChoose(bool chosen);
 /* Friend rooms (Direct): Squad Strike picked for a friend room, by "Play a friend" on the Squad

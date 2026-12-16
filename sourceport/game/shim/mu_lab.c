@@ -341,13 +341,18 @@ static u32 lab_test_presses(void)
 void mu_lab_frame_begin(void)
 {
     u32 pressed;
+    int keys_only;
     void mu_redo_frame_begin(void);
     mu_redo_frame_begin();   /* tick re-run (shim/mu_redo.c): back to the kept state first */
     {
         void mu_skin_test_frame(void);
         mu_skin_test_frame();   /* tests only: MELEE_TEST_SKIN_METAL (shim/mu_skin_visual.c) */
     }
-    if (!lab_on()) {
+    /* The D-pad row alone (on by default, owner 12-05, as UnclePunch and 20XX have it): Right saves and Left
+     * loads in Training with the Lab off too. Down and Up (recording, and the taunt) stay the Lab's. */
+    keys_only = !lab_on() && mu_practice_dpad_keys() && gm_GetCurrentGameMode() == GM_TRAINING &&
+                !mu_online_active() && !mu_online_pending() && !mu_replay_abi_active();
+    if (!lab_on() && !keys_only) {
         lab_bubbles_release();
         return;
     }
@@ -358,6 +363,9 @@ void mu_lab_frame_begin(void)
     /* The keys follow the Practice panel's "D-pad" row (or the Hack Pack's switch): its hitboxes
      * also turn the lab on, and must not take over the D-pad (Up is a taunt) by themselves. */
     pressed = (mu_practice_dpad_keys() || mu_hp_training(MU_HP_TRAINING_ON) ? lab_pressed() : 0u) | lab_test_presses();
+    if (keys_only) {
+        pressed &= HSD_PAD_DPADLEFT | HSD_PAD_DPADRIGHT;
+    }
     if (pressed & (HSD_PAD_DPADDOWN | HSD_PAD_DPADUP | HSD_PAD_DPADLEFT | HSD_PAD_DPADRIGHT)) {
         lab_loop_pending = 0;   /* any lab key ends a loop */
     }
@@ -725,6 +733,10 @@ int mu_lab_input(void* fighter, MuLabInput* out)
                     out->buttons = (lab_pos % 90) < 3 ? HSD_PAD_X : 0;
                 }
             }
+            /* The D-pad is the lab's own keys, never the dummy's input: a recording that caught the Up that starts
+             * playback pressed Up again on the dummy's port at its end, which lab_pressed (every port) read as a new
+             * playback, for ever (player report 12-12, "Game froze in Training mode": 1871 loops). */
+            out->buttons &= ~(u32) (HSD_PAD_DPADUP | HSD_PAD_DPADDOWN | HSD_PAD_DPADLEFT | HSD_PAD_DPADRIGHT);
             lab_rec[lab_pos++] = *out;
             lab_rec_len = lab_pos;
             if (lab_pos >= LAB_MAX_FRAMES) {
@@ -839,6 +851,13 @@ int mu_test_vs_stage(void)
 {
     const char* v = mu_test_getenv("MELEE_TEST_VS_STAGE");
     int n = 0;
+    if (sb_session_active()) {
+        /* Stage Builder session: straight to its stage, as this test setting does, with the editor's base stage
+         * ready (made from the player's disc the first time, sb_base.c). */
+        n = sb_session_stage();
+        sb_base_prepare(n);
+        return n;
+    }
     if (v == NULL || *v < '0' || *v > '9') {
         return -1;
     }

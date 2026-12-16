@@ -34,16 +34,27 @@ inline const Ghost kGhosts[] = {
     // its statistics and independent neural specialist are packaged.
     {"aMSa", "Yoshi", 14, 0, 0,
      {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, 0, 0},
+    // Added 2026-11-17. No habit tables (zero odds keep the defaults, like aMSa's); they play only through
+    // Phillip's policies fine-tuned on their own exact-code games, and stay hidden until those pass.
+    {"Wizzrobe", "Captain Falcon", 2, 0, 0,
+     {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, 0, 0},
+    {"RapMonster", "Luigi", 17, 0, 0,
+     {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, 0, 0},
+    {"Jmook", "Sheik", 7, 0, 0,
+     {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, {0}, 0, 0},
 };
 
 // The players Fight a pro offers. Every entry keeps its place (the index is saved in settings and sent to
 // the game); slot 2 is never offered.
-inline constexpr bool kReleased[] = {true, true, false, true, true};
+// Wizzrobe, RapMonster and Jmook (5 to 7) are offered once their fine-tunes pass the likeness and strength gates.
+inline constexpr bool kReleased[] = {true, true, false, true, true, true, true, true};
 // Preferred costumes from 25 evenly spaced games among each pro's latest 200 Lunar Melee
 // entries, using /api/replays/<id>/stats summary.players.characterColor (2026-11-04).
 // Zain: red Marth (25/25), Cody: green Fox (costume 3, 25/25), aMSa: red Yoshi (25/25).
 // Fox's zero-based order is neutral, orange/red, lavender/blue, green. Other slots keep the default.
-inline constexpr uint8_t kPreferredCostume[] = {0, 1, 0, 3, 1};
+// 2026-11-17, same method: Wizzrobe default Falcon (23/25), RapMonster Luigi costume 2 (23/25), Jmook default
+// Sheik (17/25; costume 4 in the other 8).
+inline constexpr uint8_t kPreferredCostume[] = {0, 1, 0, 3, 1, 0, 2, 0};
 static_assert(sizeof kReleased / sizeof kReleased[0] == sizeof kGhosts / sizeof kGhosts[0], "one flag per ghost");
 static_assert(sizeof kPreferredCostume / sizeof kPreferredCostume[0] == sizeof kGhosts / sizeof kGhosts[0], "one costume per ghost");
 

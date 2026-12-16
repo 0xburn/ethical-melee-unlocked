@@ -47,7 +47,7 @@ class ReplayModsFolderWiring(unittest.TestCase):
         self.assertLess(load.index('g_mod_fingerprint = identity.hex();'), call)
         self.assertIn('load_mod_overlay();', load[call:call + 200])
         # No disc recorded it: the check still stops with the same message.
-        check = function(HOST, 'void check_replay_content()', last=True)
+        check = function(HOST, 'bool check_replay_content()', last=True)
         self.assertIn('enable the same mods to play it', check)
         # The second pass does not scan the Mods folder again.
         self.assertIn('if (g_replay_layers_chosen) return;', function(HOST, 'void apply_detected_mods()'))

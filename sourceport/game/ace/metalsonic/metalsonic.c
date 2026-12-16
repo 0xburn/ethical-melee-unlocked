@@ -28,6 +28,8 @@
 #include <melee/ft/kinds/ftFox/ftfoxspeciallw.h>
 #include <melee/ft/kinds/ftFox/ftfoxspecials.h>
 #include <melee/ft/types.h>
+#include <melee/it/it_3F14.h>
+#include <melee/it/types.h>
 #include <melee/gm/gmresultplayer.static.h>
 #include <melee/pl/player.h>
 #include <sysdolphin/baselib/gobj.h>
@@ -209,7 +211,11 @@ typedef DISC_PTR(void) ftNm_ArticleSlot;
  *
  * Mod behaviour kept: Fox's load gives his first three articles to Fox's item kinds. Two kinds
  * have one article each in the item code, so in a match with Fox, whichever loaded last owns
- * Fox's laser, blaster and illusion data (the same on the console). */
+ * Fox's laser, blaster and illusion data (the same on the console). Except the illusion: his
+ * third article has no model, and a Fox in the same match who used side B after him read it and
+ * stopped the game (1.0.64 crash in Item_80267AA8 from ftFox_SpecialS_CreateGhostItem). His own
+ * side B never makes the ghost (his rows 347 and 348), so the illusion kind keeps the article it
+ * had when his has no model. */
 static void ftNm_Init_OnLoad(HSD_GObj* gobj)
 {
     Fighter* fp = GET_FIGHTER(gobj);
@@ -218,7 +224,16 @@ static void ftNm_Init_OnLoad(HSD_GObj* gobj)
     ftParts_80074A4C(gobj, 0, 0);
     ftParts_80074A4C(gobj, 1, 0);
     memcpy(fp->dat_attrs_backup, DP(fp->ft_data->ext_attr), FTNM_ATTRS_SIZE);
-    ftFx_Init_OnLoad(gobj);
+    {
+        ArticleSlot* slot = &it_804D6D38[It_Kind_Fox_Illusion - It_Kind_Kuriboh];
+        const ArticleSlot before = *slot;
+        Article* mine;
+        ftFx_Init_OnLoad(gobj);
+        mine = DP(*slot);
+        if (mine == NULL || DISC_NULL(mine->x10_modelDesc)) {
+            *slot = before;
+        }
+    }
     fp->dat_attrs = fp->dat_attrs_backup;
     ftParts_80074A4C(gobj, 0, 0);
     ftParts_80074A4C(gobj, 1, 0);

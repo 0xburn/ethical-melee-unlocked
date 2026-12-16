@@ -1,7 +1,8 @@
 /* Control options: tap jump off and tilt stick, per player, as the later Smash games offer them.
  *
- * Each player slot carries one byte of MU_CONTROL_* bits for the whole match. The host decides the
- * four bytes once, when the match starts (MuHostApi.control_flags), and the game keeps them until the
+ * Each player slot carries one byte of MU_CONTROL_* bits for the whole match. ABI v34 passes the
+ * four-port word through MuHostApi.control_flags; ABI v39 adds a six-port word through
+ * MuHostApi.control_flags64. The game keeps it until the
  * next match: offline every human port gets this PC's choices, a network match gets the bytes every
  * machine agreed on (port/runtime/host/controls_wire.h), and replay playback gets the bytes the replay
  * recorded ("muControls"). With every bit clear the game runs exactly as it always has.
@@ -34,6 +35,8 @@
 #define MU_CONTROL_20XX103 0x20u     /* 20XX Melee 1.03's ruleset (Hax$, Altimor): one player's bit turns it on for the match */
 #define MU_CONTROL_GAME_BITS 0x2Fu   /* the bits the game reads */
 #define MU_CONTROL_ALL_BITS 0x3Fu
+/* Frozen match/replay only. Not a personal setting or a valid offered bit. */
+#define MU_CONTROL_TAPJUMP_LOCKED 0x40u
 
 /* The sub-choices mean nothing without tilt stick: dropped, so a byte names only what it does. */
 static inline unsigned mu_controls_normalize(unsigned bits)
@@ -52,5 +55,18 @@ static inline unsigned int mu_controls_with_slot(unsigned int word, int slot, un
 {
     if (slot < 0 || slot >= 4) return word;
     return (word & ~(0xFFu << (8 * slot))) | ((unsigned int) (bits & 0xFFu) << (8 * slot));
+}
+
+/* Version 2's match word carries all six Triples seats. Keep the original helpers above for ABI v34
+ * and four-port recordings; these helpers are used only when the host/game ABI and every peer agree. */
+static inline unsigned mu_controls_slot64(unsigned long long word, int slot)
+{
+    return slot >= 0 && slot < 6 ? (unsigned) ((word >> (8 * slot)) & 0xFFu) : 0u;
+}
+static inline unsigned long long mu_controls_with_slot64(unsigned long long word, int slot, unsigned bits)
+{
+    if (slot < 0 || slot >= 6) return word;
+    return (word & ~((unsigned long long) 0xFFu << (8 * slot))) |
+           ((unsigned long long) (bits & 0xFFu) << (8 * slot));
 }
 #endif

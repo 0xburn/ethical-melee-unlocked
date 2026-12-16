@@ -73,6 +73,45 @@ int main() {
   check(is_fighter_data_file("/plca.dat") && is_fighter_data_file("plfx.dat") && !is_fighter_data_file("/plco.dat") &&
         !is_fighter_data_file("/plcanr.dat") && !is_fighter_data_file("/plcaaj.dat") && !is_fighter_data_file("/grps.dat"),
         "fighter data files");
+
+  // The character select (Seimy report 1500): a pack's copy is kept online when its nine models only
+  // append joints to the original's trees.
+  using source_port::skins::is_select_screen_file; using source_port::skins::select_screen_models_kept;
+  check(is_select_screen_file("/mnslchr.usd") && is_select_screen_file("/mnslchr.dat") && !is_select_screen_file("/mnslmap.usd"),
+        "the character select file");
+  // shape[m] = depths of model m's joints in depth-first order (child before next).
+  auto select_dat = [](const std::vector<std::vector<uint32_t>>& shape) {
+    std::vector<uint8_t> data(0xA0, 0);
+    auto put = [&](size_t at, uint32_t v) { data[at] = uint8_t(v >> 24); data[at + 1] = uint8_t(v >> 16); data[at + 2] = uint8_t(v >> 8); data[at + 3] = uint8_t(v); };
+    for (size_t m = 0; m < shape.size(); ++m) {
+      std::vector<uint32_t> at;
+      for (size_t i = 0; i < shape[m].size(); ++i) { at.push_back((uint32_t)data.size()); data.resize(data.size() + 0x40, 0); }
+      if (!at.empty()) put(0x10 + m * 16, at[0]);
+      for (size_t i = 0; i < at.size(); ++i) {
+        // The child is the next joint one deeper; the next sibling the later joint at the same depth.
+        if (i + 1 < at.size() && shape[m][i + 1] == shape[m][i] + 1) put(at[i] + 8, at[i + 1]);
+        for (size_t k = i + 1; k < at.size() && shape[m][k] >= shape[m][i]; ++k)
+          if (shape[m][k] == shape[m][i]) { put(at[i] + 0xC, at[k]); break; }
+      }
+    }
+    const char name[] = "MnSelectChrDataTable";
+    std::vector<uint8_t> file(0x20, 0);
+    auto put32 = [&](size_t at, uint32_t v) { file[at] = uint8_t(v >> 24); file[at + 1] = uint8_t(v >> 16); file[at + 2] = uint8_t(v >> 8); file[at + 3] = uint8_t(v); };
+    file.insert(file.end(), data.begin(), data.end());
+    file.resize(file.size() + 8, 0);           // one root: the table at 0, its name at 0
+    file.insert(file.end(), name, name + sizeof name);
+    put32(4, (uint32_t)data.size()); put32(12, 1); put32(0, (uint32_t)file.size());
+    return file;
+  };
+  std::vector<std::vector<uint32_t>> retail(9, {0, 1, 1, 2, 1});
+  std::vector<std::vector<uint32_t>> appended = retail, moved = retail;
+  appended[3] = {0, 1, 1, 2, 1, 2, 1};
+  moved[5] = {0, 1, 2, 1, 1};
+  std::string why;
+  check(select_screen_models_kept(select_dat(retail), select_dat(retail), &why), "the same select screen is kept");
+  check(select_screen_models_kept(select_dat(retail), select_dat(appended), &why), "appended joints are kept");
+  check(!select_screen_models_kept(select_dat(retail), select_dat(moved), &why), "moved joints are not");
+  check(!select_screen_models_kept(select_dat(retail), std::vector<uint8_t>(0x40, 0), &why), "a file with no table is not");
   if (failures) std::fprintf(stderr, "%d pack skin rule test(s) failed\n", failures);
   else std::puts("pack skin rule tests passed");
   return failures ? 1 : 0;

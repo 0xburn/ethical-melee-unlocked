@@ -1,0 +1,497 @@
+#include "gr_stagebuilder.h"
+
+#include <math.h>
+#include <string.h>
+
+static uint16_t read_be16(const uint8_t* p) {
+    return (uint16_t)(((uint16_t)p[0] << 8) | (uint16_t)p[1]);
+}
+
+static uint32_t read_be32(const uint8_t* p) {
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  | (uint32_t)p[3];
+}
+
+static float read_bef32(const uint8_t* p) {
+    uint32_t bits = read_be32(p);
+    float f = 0.0f;
+    memcpy(&f, &bits, sizeof(f));
+    return f;
+}
+
+#define SB_PI 3.14159265f
+#define SB_PEND_NO_OWNER 0xFFu
+
+static float clampf_nan(float v, float lo, float hi) {
+    if (!(v == v)) return 0.0f;
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+static void sanitize_title(char dst[24], const uint8_t* src) {
+    int n = 0;
+    for (int i = 0; i < 23 && src[i]; i++) {
+        char ch = (char)src[i];
+        if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') ||
+            (ch >= '0' && ch <= '9') || ch == ' ' || ch == ':' || ch == '-' || ch == '\'') {
+            dst[n++] = ch;
+        }
+    }
+    while (n > 0 && dst[n - 1] == ' ') n--;
+    dst[n] = '\0';
+}
+
+uint8_t sb_title_alpha(uint32_t age) {
+    if (age >= SB_TITLE_DURATION) return 0u;
+    if (age < 15u) return (uint8_t)(age * 17u);
+    if (age > 150u) return (uint8_t)((SB_TITLE_DURATION - age) * 8u);
+    return 255u;
+}
+
+int sb_load_table(SbStageState* st, const uint8_t* data, uint32_t len) {
+    memset(st, 0, sizeof(*st));
+    if (!data || len < SB_BEHAV_HEADER_SIZE) {
+        return -1;
+    }
+    uint32_t magic = read_be32(data + 0);
+    uint16_t version = read_be16(data + 4);
+    uint16_t nbh = read_be16(data + 6);
+    uint16_t nob = read_be16(data + 8);
+    uint16_t flags = read_be16(data + 10);
+    if (magic != SB_BEHAV_MAGIC || version != SB_BEHAV_VERSION) {
+        return -1;
+    }
+    uint32_t need = SB_BEHAV_HEADER_SIZE + (uint32_t)nbh * SB_BEHAV_ENTRY_SIZE + (uint32_t)nob * SB_OBJ_ENTRY_SIZE;
+    if (len < need) {
+        return -1;
+    }
+    sanitize_title(st->name, data + 12);
+    st->flags = flags;
+    st->title_age = 0;
+
+    uint16_t keep_bh = nbh > SB_MAX_BEHAVIOURS ? SB_MAX_BEHAVIOURS : nbh;
+    st->behav_count = keep_bh;
+    for (uint16_t i = 0; i < keep_bh; i++) {
+        const uint8_t* e = data + SB_BEHAV_HEADER_SIZE + (uint32_t)i * SB_BEHAV_ENTRY_SIZE;
+        SbBehaviourState* bs = &st->behaviours[i];
+        bs->desc.kind      = e[0];
+        bs->desc.flags     = e[1];
+        bs->desc.group_idx = read_be16(e + 2);
+        bs->desc.jobj_idx  = read_be16(e + 4);
+        bs->desc.period    = read_be16(e + 6);
+        bs->desc.x         = read_bef32(e + 8);
+        bs->desc.y         = read_bef32(e + 12);
+        bs->desc.w         = read_bef32(e + 16);
+        bs->desc.h         = read_bef32(e + 20);
+        bs->desc.rot       = read_bef32(e + 24);
+        bs->desc.param_a   = read_bef32(e + 28);
+        bs->desc.param_b   = read_bef32(e + 32);
+        bs->phase = SB_PHASE_IDLE;
+        bs->timer = 0;
+        bs->cooldown = 0;
+        bs->fall_y = 0.0f;
+        if (bs->desc.kind == SB_BH_PENDULUM) {
+            /* starting angle, degrees: anything outside one turn (or not a number) starts it hanging */
+            float a0 = clampf_nan(bs->desc.param_a, -180.0f, 180.0f);
+            bs->theta = a0 * (SB_PI / 180.0f);
+        }
+        bs->owner = SB_PEND_NO_OWNER;
+    }
+
+    uint32_t obj_base = SB_BEHAV_HEADER_SIZE + (uint32_t)nbh * SB_BEHAV_ENTRY_SIZE;
+    uint16_t keep_ob = nob > SB_MAX_OBJECTS ? SB_MAX_OBJECTS : nob;
+    st->obj_count = keep_ob;
+    for (uint16_t j = 0; j < keep_ob; j++) {
+        const uint8_t* o = data + obj_base + (uint32_t)j * SB_OBJ_ENTRY_SIZE;
+        SbObjectState* os = &st->objects[j];
+        os->desc.kind      = o[0];
+        os->desc.item_kind = o[1];
+        os->desc.jobj_idx  = read_be16(o + 2);
+        os->desc.period    = read_be16(o + 4);
+        os->desc.reserved  = read_be16(o + 6);
+        os->desc.x         = read_bef32(o + 8);
+        os->desc.y         = read_bef32(o + 12);
+        os->live_gobj      = NULL;
+        os->timer          = 0;
+    }
+    return (int)(keep_bh + keep_ob);
+}
+
+/* Oriented bounding box hit check against active fighter hitboxes (matches canvas_core.h struck()). */
+static bool shape_struck(const SbBehaviourDesc* d, const SbFighterSnapshot* fighters, uint32_t fighter_count) {
+    float c = cosf(d->rot), s = sinf(d->rot);
+    float hw = d->w * 0.5f, hh = d->h * 0.5f;
+    for (uint32_t f = 0; f < fighter_count; f++) {
+        uint8_t nh = fighters[f].hitbox_count;
+        if (nh > SB_MAX_HITBOXES) nh = SB_MAX_HITBOXES;
+        for (uint8_t h = 0; h < nh; h++) {
+            const SbHitboxSnapshot* hb = &fighters[f].hitboxes[h];
+            float dx = hb->x - d->x, dy = hb->y - d->y;
+            float lx = c * dx + s * dy;
+            float ly = -s * dx + c * dy;
+            if (fabsf(lx) <= hw + hb->radius && fabsf(ly) <= hh + hb->radius) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* Check that no fighter overlaps the shape's regrow clearance radius (matches canvas_core.h behavStep()). */
+static bool shape_clear_of_fighters(const SbBehaviourDesc* d, const SbFighterSnapshot* fighters, uint32_t fighter_count) {
+    float rx = d->w * 0.5f + SB_CRUMBLE_CLEAR_MARGIN;
+    float ry = d->h * 0.5f + SB_CRUMBLE_CLEAR_MARGIN;
+    float r = rx > ry ? rx : ry;
+    for (uint32_t f = 0; f < fighter_count; f++) {
+        if (fabsf(fighters[f].x - d->x) < r && fabsf(fighters[f].y - d->y) < r) {
+            return false;
+        }
+    }
+    return true;
+}
+
+
+/* ---- Pendulum (Pendulum Pit's physics) ---- */
+
+static float pend_length(const SbBehaviourDesc* d) {
+    return sb_hang_length(SB_BH_PENDULUM, d->param_b);
+}
+
+/* Ball radius: half the shape's larger side, within reason. */
+static float pend_radius(const SbBehaviourDesc* d) {
+    float w = clampf_nan(d->w, 0.0f, 400.0f), h = clampf_nan(d->h, 0.0f, 400.0f);
+    float r = (w > h ? w : h) * 0.5f;
+    return r < 1.0f ? 1.0f : r;
+}
+
+void sb_pendulum_pivot(const SbBehaviourDesc* d, float* px, float* py) {
+    *px = clampf_nan(d->x, -20000.0f, 20000.0f);
+    *py = clampf_nan(d->y, -20000.0f, 20000.0f) + pend_length(d);
+}
+
+static void pend_ball(const SbBehaviourState* bs, float* bx, float* by) {
+    float px, py, L = pend_length(&bs->desc);
+    sb_pendulum_pivot(&bs->desc, &px, &py);
+    *bx = px + L * sinf(bs->theta);
+    *by = py - L * cosf(bs->theta);
+}
+
+static float pend_speed(const SbBehaviourState* bs) {
+    return fabsf(bs->omega * pend_length(&bs->desc));
+}
+
+static bool pend_dangerous(const SbBehaviourState* bs) {
+    return bs->hitstop == 0u && pend_speed(bs) >= SB_PEND_MIN_SPEED;
+}
+
+static float pend_contact_damage(const SbBehaviourState* bs) {
+    return SB_PEND_DMG_BASE + (pend_speed(bs) - SB_PEND_MIN_SPEED) * SB_PEND_DMG_PER_SPEED;
+}
+
+/* Squared distance from (px, py) to the segment a-b; the closest point in *cx, *cy. */
+static float seg_dist2(float px, float py, float ax, float ay, float bx, float by, float* cx, float* cy) {
+    float ux = bx - ax, uy = by - ay, uu = ux * ux + uy * uy, k = 0.0f;
+    if (uu > 0.0f) {
+        k = ((px - ax) * ux + (py - ay) * uy) / uu;
+        if (k < 0.0f) k = 0.0f;
+        if (k > 1.0f) k = 1.0f;
+    }
+    *cx = ax + ux * k;
+    *cy = ay + uy * k;
+    float dx = px - *cx, dy = py - *cy;
+    return dx * dx + dy * dy;
+}
+
+static int32_t lag_frames(float lag_damage) {
+    return (int32_t)(lag_damage * SB_PEND_LAG_MUL + SB_PEND_LAG_ADD);
+}
+
+static void step_pendulum(SbBehaviourState* bs, const SbFighterSnapshot* fighters, uint32_t fighter_count,
+                          const SbHostOps* ops, void* ctx) {
+    float L = pend_length(&bs->desc), r = pend_radius(&bs->desc);
+    float bx, by;
+    pend_ball(bs, &bx, &by);
+    float s = sinf(bs->theta), c = cosf(bs->theta);
+    for (uint32_t i = 0; i < SB_PEND_SLOTS; i++) if (bs->hurt_cd[i]) bs->hurt_cd[i]--;
+
+    for (uint32_t f = 0; f < fighter_count; f++) {
+        const SbFighterSnapshot* ft = &fighters[f];
+        uint8_t slot = ft->slot < SB_PEND_SLOTS ? ft->slot : (uint8_t)(SB_PEND_SLOTS - 1u);
+        if (bs->hit_cd[slot]) { bs->hit_cd[slot]--; continue; }
+
+        /* A fast ball reaching a raised shield bounces off it (checked a frame of travel early, so the block lands
+         * before the ball can touch the body inside the bubble). */
+        if (pend_dangerous(bs) && ft->port != bs->owner && ft->shield) {
+            float sx = ft->shield_x - bx, sy = ft->shield_y - by;
+            float reach = clampf_nan(ft->shield_r, 0.0f, 100.0f) + r + pend_speed(bs);
+            if (sx * sx + sy * sy <= reach * reach) {
+                float dmg = pend_contact_damage(bs);
+                int32_t idmg = (int32_t)dmg;
+                if (idmg < 1) idmg = 1;
+                bs->omega = -bs->omega * SB_PEND_SHIELD_REST;
+                bs->pending_w = 0.0f;
+                int32_t lag = lag_frames(dmg);
+                if (lag > 255) lag = 255;
+                if (lag > (int32_t)bs->hitstop) bs->hitstop = (uint8_t)lag;
+                bs->hit_cd[slot] = SB_PEND_COOLDOWN;
+                float d = sqrtf(sx * sx + sy * sy), ex = bx, ey = by;
+                if (d > 0.0f) { ex = bx + sx * r / d; ey = by + sy * r / d; }
+                if (ops && ops->shield_hit) ops->shield_hit(ctx, ft->gobj, idmg, ft->x > bx ? -1.0f : 1.0f, ex, ey);
+                continue;
+            }
+        }
+
+        uint8_t nh = ft->hitbox_count > SB_MAX_HITBOXES ? (uint8_t)SB_MAX_HITBOXES : ft->hitbox_count;
+        for (uint8_t h = 0; h < nh; h++) {
+            const SbHitboxSnapshot* hb = &ft->hitboxes[h];
+            float rr = clampf_nan(hb->radius, 0.0f, 200.0f) + r;
+            float qx, qy;
+            if (seg_dist2(bx, by, hb->prev_x, hb->prev_y, hb->x, hb->y, &qx, &qy) > rr * rr) continue;
+            /* Pushed away from the attacker along the hit's angle (from the left it goes right). */
+            float away = bx >= ft->x ? 1.0f : -1.0f;
+            float a = (hb->angle == 361 ? SB_PEND_ANGLE_361 : clampf_nan((float)hb->angle, -360.0f, 360.0f))
+                      * (SB_PI / 180.0f);
+            float vx = cosf(a) * away, vy = sinf(a);
+            float dmg = clampf_nan(hb->damage, 0.0f, 999.0f);
+            float strength = dmg + clampf_nan((float)hb->bkb, 0.0f, 999.0f) * SB_PEND_BKB_SCALE
+                                 + clampf_nan((float)hb->kbg, 0.0f, 999.0f) * SB_PEND_KBG_SCALE;
+            bs->pending_w += (vx * c + vy * s) * strength * SB_PEND_IMPULSE / L; /* tangent of rising theta */
+            float ldmg = dmg * SB_PEND_LAG_DMG_MUL;
+            int32_t idmg = (int32_t)ldmg;
+            if (idmg < 1) idmg = 1;
+            int32_t lag = lag_frames(ldmg);
+            if (lag > 255) lag = 255;
+            if (lag > (int32_t)bs->hitstop) bs->hitstop = (uint8_t)lag;
+            bs->hit_cd[slot] = SB_PEND_COOLDOWN;
+            if (ft->port != bs->owner) {
+                bs->owner = ft->port;
+                /* new owner: the host shows their colour and stock icon on the shape */
+                if (ops && ops->set_owner && bs->desc.jobj_idx != SB_NO_INDEX) ops->set_owner(ctx, bs->desc.jobj_idx, ft->gobj, ft->port);
+            }
+            if (ops && ops->attacker_hit) ops->attacker_hit(ctx, ft->gobj, hb->index, idmg);
+            break;
+        }
+    }
+
+    /* Rigid pendulum (full loops allowed), frozen during hitstop. A hit against the swing reverses it at full
+     * strength instead of only cancelling it; one with the swing adds to it. */
+    float max_w = SB_PEND_MAX_SPEED / L;
+    if (bs->hitstop) {
+        bs->hitstop--;
+        if (bs->hitstop == 0u && bs->pending_w != 0.0f) {
+            if ((bs->pending_w > 0.0f) != (bs->omega > 0.0f)) bs->omega = bs->pending_w;
+            else bs->omega += bs->pending_w;
+            bs->pending_w = 0.0f;
+        }
+        bs->pending_w = clampf_nan(bs->pending_w, -4.0f * max_w, 4.0f * max_w);
+    } else {
+        bs->omega += bs->pending_w;
+        bs->pending_w = 0.0f;
+        bs->omega -= SB_PEND_GRAVITY / L * s;
+        bs->omega *= SB_PEND_DAMP;
+        bs->omega = clampf_nan(bs->omega, -max_w, max_w);
+        bs->theta += bs->omega;
+        if (bs->theta > SB_PI) bs->theta -= 2.0f * SB_PI;
+        if (bs->theta < -SB_PI) bs->theta += 2.0f * SB_PI;
+    }
+    bs->theta = clampf_nan(bs->theta, -SB_PI, SB_PI);
+    if (ops && ops->set_joint_rotation && bs->desc.jobj_idx != SB_NO_INDEX) {
+        float px, py;
+        sb_pendulum_pivot(&bs->desc, &px, &py);
+        ops->set_joint_rotation(ctx, bs->desc.jobj_idx, px, py, bs->theta);
+    }
+}
+
+bool sb_pendulum_contact(SbStageState* st, uint8_t slot, uint8_t port, bool shield, float facing,
+                         const SbHurtCapsule* caps, uint32_t cap_count, SbStageHit* out) {
+    if (!st || !out || !caps) return false;
+    if (slot >= SB_PEND_SLOTS) slot = (uint8_t)(SB_PEND_SLOTS - 1u);
+    if (cap_count > 32u) cap_count = 32u;
+    uint16_t n = st->behav_count > SB_MAX_BEHAVIOURS ? (uint16_t)SB_MAX_BEHAVIOURS : st->behav_count;
+    for (uint16_t i = 0; i < n; i++) {
+        SbBehaviourState* bs = &st->behaviours[i];
+        if (bs->desc.kind != SB_BH_PENDULUM || !pend_dangerous(bs)) continue;
+        if (port == bs->owner || bs->hurt_cd[slot] || shield) continue; /* the owner (and their Nana) is immune */
+        float bx, by, r = pend_radius(&bs->desc);
+        pend_ball(bs, &bx, &by);
+        for (uint32_t k = 0; k < cap_count; k++) {
+            const SbHurtCapsule* hc = &caps[k];
+            float cx, cy, rr = r + clampf_nan(hc->radius, 0.0f, 100.0f);
+            if (seg_dist2(bx, by, hc->ax, hc->ay, hc->bx, hc->by, &cx, &cy) > rr * rr) continue;
+            /* Launched from the ball's centre through the contact point. A stage hit takes its horizontal
+             * direction from the victim's facing (launched backwards), so mirror it for right-facing victims. */
+            float deg = atan2f(cy - by, cx - bx) * (180.0f / SB_PI);
+            if (!(deg == deg)) deg = 90.0f;
+            if (facing > 0.0f) deg = 180.0f - deg;
+            if (deg < 0.0f) deg += 360.0f;
+            if (deg >= 360.0f) deg -= 360.0f;
+            float extra = pend_speed(bs) - SB_PEND_MIN_SPEED;
+            out->angle = (int32_t)(deg + 0.5f);
+            out->damage = (int32_t)pend_contact_damage(bs);
+            out->kbg = (int32_t)(SB_PEND_KBG_BASE + extra * SB_PEND_KBG_PER_SPEED);
+            out->wdsk = (int32_t)(SB_PEND_WDSK_BASE + extra * SB_PEND_WDSK_PER_SPEED);
+            bs->hurt_cd[slot] = SB_PEND_COOLDOWN;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void step_behaviours(SbStageState* st, const SbFighterSnapshot* fighters, uint32_t fighter_count,
+                            const SbHostOps* ops, void* ctx) {
+    bool stood[SB_MAX_BEHAVIOURS];
+    memset(stood, 0, sizeof(stood));
+
+    /* 1. Fighter floor interactions (crumble contact, bounce launch, conveyor slide). */
+    for (uint32_t f = 0; f < fighter_count; f++) {
+        const SbFighterSnapshot* ft = &fighters[f];
+        if (!ft->grounded || ft->floor_group < 0) continue;
+        for (uint16_t i = 0; i < st->behav_count; i++) {
+            SbBehaviourState* bs = &st->behaviours[i];
+            if ((int32_t)bs->desc.group_idx != ft->floor_group) continue;
+            if (bs->phase == SB_PHASE_GONE) continue;
+
+            if (bs->desc.kind == SB_BH_CRUMBLE) {
+                stood[i] = true;
+            } else if (bs->desc.kind == SB_BH_BOUNCE) {
+                if (!ft->state_owns_pos && bs->cooldown == 0 && ops && ops->apply_bounce) {
+                    float v = clampf_nan(bs->desc.param_a, 0.0f, SB_MAX_SPEED);
+                    if (v == 0.0f) v = SB_DEFAULT_BOUNCE_POWER;
+                    ops->apply_bounce(ctx, ft->gobj, v);
+                    bs->cooldown = 6;
+                }
+            } else if (bs->desc.kind == SB_BH_CONVEYOR) {
+                if (ops && ops->apply_conveyor) {
+                    float v = clampf_nan(bs->desc.param_a, -SB_MAX_SPEED, SB_MAX_SPEED);
+                    if (v == 0.0f) v = SB_DEFAULT_CONVEYOR_SPEED;
+                    ops->apply_conveyor(ctx, ft->gobj, v * cosf(bs->desc.rot), v * sinf(bs->desc.rot));
+                }
+            }
+        }
+    }
+
+    /* 2. Crumble & breakable timers, shake/fall offsets, and fighter-safe regrow; pendulums. */
+    for (uint16_t i = 0; i < st->behav_count; i++) {
+        SbBehaviourState* bs = &st->behaviours[i];
+        if (bs->cooldown > 0) bs->cooldown--;
+        uint8_t ty = bs->desc.kind;
+        if (ty == SB_BH_PENDULUM) {
+            step_pendulum(bs, fighters, fighter_count, ops, ctx);
+            continue;
+        }
+        if (ty != SB_BH_CRUMBLE && ty != SB_BH_BREAKABLE) continue;
+        uint16_t regrow = (ty == SB_BH_BREAKABLE && bs->desc.period) ? bs->desc.period : SB_REGROW_FRAMES;
+
+        if (bs->phase == SB_PHASE_GONE) {
+            if (bs->timer < regrow) {
+                bs->timer++;
+                if (ty == SB_BH_CRUMBLE && bs->desc.jobj_idx != SB_NO_INDEX && ops && ops->set_joint_offset) {
+                    float t = (float)bs->timer;
+                    bs->fall_y = -0.5f * SB_CRUMBLE_FALL_G * t * t;
+                    ops->set_joint_offset(ctx, bs->desc.jobj_idx, 0.0f, bs->fall_y);
+                }
+            } else if (shape_clear_of_fighters(&bs->desc, fighters, fighter_count)) {
+                bs->phase = SB_PHASE_IDLE;
+                bs->timer = 0;
+                bs->fall_y = 0.0f;
+                if (bs->desc.jobj_idx != SB_NO_INDEX) {
+                    if (ops && ops->set_joint_offset) ops->set_joint_offset(ctx, bs->desc.jobj_idx, 0.0f, 0.0f);
+                    if (ops && ops->set_joint_hidden) ops->set_joint_hidden(ctx, bs->desc.jobj_idx, false);
+                }
+                if (bs->desc.group_idx != SB_NO_INDEX && ops && ops->set_group_enabled) {
+                    ops->set_group_enabled(ctx, bs->desc.group_idx, true);
+                }
+            }
+        } else if (ty == SB_BH_BREAKABLE) {
+            if (shape_struck(&bs->desc, fighters, fighter_count)) {
+                bs->phase = SB_PHASE_GONE;
+                bs->timer = 0;
+                if (bs->desc.jobj_idx != SB_NO_INDEX && ops && ops->set_joint_hidden) {
+                    ops->set_joint_hidden(ctx, bs->desc.jobj_idx, true);
+                }
+                if (bs->desc.group_idx != SB_NO_INDEX && ops && ops->set_group_enabled) {
+                    ops->set_group_enabled(ctx, bs->desc.group_idx, false);
+                }
+            }
+        } else if (ty == SB_BH_CRUMBLE) {
+            if (stood[i]) {
+                bs->phase = SB_PHASE_SHAKING;
+                bs->timer++;
+                if (bs->timer >= SB_CRUMBLE_FRAMES) {
+                    bs->phase = SB_PHASE_GONE;
+                    bs->timer = 0;
+                    bs->fall_y = 0.0f;
+                    if (bs->desc.jobj_idx != SB_NO_INDEX && ops && ops->set_joint_hidden) {
+                        ops->set_joint_hidden(ctx, bs->desc.jobj_idx, true);
+                    }
+                    if (bs->desc.group_idx != SB_NO_INDEX && ops && ops->set_group_enabled) {
+                        ops->set_group_enabled(ctx, bs->desc.group_idx, false);
+                    }
+                } else if (bs->desc.jobj_idx != SB_NO_INDEX && ops && ops->set_joint_offset) {
+                    float sign = (bs->timer & 2u) ? 1.0f : -1.0f;
+                    ops->set_joint_offset(ctx, bs->desc.jobj_idx, sign * SB_CRUMBLE_SHAKE_AMP, 0.0f);
+                }
+            } else if (bs->phase == SB_PHASE_SHAKING) {
+                /* Hold accumulated crumble progress (like ISO) and stop jittering while nobody stands on it. */
+                if (bs->desc.jobj_idx != SB_NO_INDEX && ops && ops->set_joint_offset) {
+                    ops->set_joint_offset(ctx, bs->desc.jobj_idx, 0.0f, 0.0f);
+                }
+            }
+        }
+    }
+}
+
+static void step_objects(SbStageState* st, const SbHostOps* ops, void* ctx) {
+    for (uint16_t j = 0; j < st->obj_count; j++) {
+        SbObjectState* os = &st->objects[j];
+        if (os->live_gobj && ops && ops->query_item) {
+            SbItemStatus s = { false, false, 0.0f, 0.0f };
+            ops->query_item(ctx, os->live_gobj, &s);
+            bool lost = !s.alive;
+            if (!lost && os->desc.kind == SB_OBJ_ITEM) {
+                float dx = s.x - os->desc.x, dy = s.y - os->desc.y;
+                if (s.held || dx * dx + dy * dy > SB_ITEM_LOST_DIST * SB_ITEM_LOST_DIST) {
+                    lost = true;
+                }
+            }
+            if (lost) {
+                os->live_gobj = NULL;
+                os->timer = os->desc.period ? os->desc.period : SB_DEFAULT_ITEM_RESPAWN;
+            }
+        }
+        if (!os->live_gobj) {
+            if (os->timer > 0) {
+                os->timer--;
+            } else if (os->desc.kind == SB_OBJ_FLIPPER) {
+                if (ops && ops->spawn_flipper) {
+                    os->live_gobj = ops->spawn_flipper(ctx, os->desc.jobj_idx, os->desc.x, os->desc.y);
+                }
+            } else if (os->desc.kind == SB_OBJ_ITEM) {
+                if (ops && ops->spawn_item) {
+                    os->live_gobj = ops->spawn_item(ctx, os->desc.item_kind, os->desc.x, os->desc.y);
+                }
+            }
+        }
+    }
+}
+
+static void step_title_card(SbStageState* st, const SbHostOps* ops, void* ctx) {
+    if (!(st->flags & SB_HDR_FLAG_TITLE_CARD) || st->name[0] == '\0') return;
+    if (st->title_age <= SB_TITLE_DURATION) {
+        uint8_t a = sb_title_alpha(st->title_age);
+        if (ops && ops->update_title_card) {
+            ops->update_title_card(ctx, st->name, a, a > 0);
+        }
+        if (st->title_age < SB_TITLE_DURATION) {
+            st->title_age++;
+        }
+    }
+}
+
+void sb_step_frame(SbStageState* st, const SbFighterSnapshot* fighters, uint32_t fighter_count,
+                   const SbHostOps* ops, void* ctx) {
+    step_behaviours(st, fighters, fighter_count, ops, ctx);
+    step_objects(st, ops, ctx);
+    step_title_card(st, ops, ctx);
+}

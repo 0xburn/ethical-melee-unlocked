@@ -304,7 +304,7 @@ int main(int argc, char** argv) {
   obs.self.num[0] = 0;
   g_specialists[4] = model; g_specialists[4].n_pros = 1; g_specialists[4].pro.resize(1);
   g_specialist_status[4] = 1;
-  CHECK(available(4)); CHECK(specialist_available(4)); CHECK(!available(5));
+  CHECK(available(4)); CHECK(specialist_available(4)); CHECK(!available(5)); CHECK(!available(8));
   uint32_t row = 999;
   CHECK(selected_model(4, 1, row) == &g_specialists[4] && row == 0);
   obs.slot = 1; obs.pro = 4;

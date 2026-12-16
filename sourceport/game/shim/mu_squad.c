@@ -5,6 +5,9 @@
 #include "mu_native.h"
 
 #if MU_SQUAD
+#include <mu_squad_replay_wire.h>
+#include "mu_stageexp.h"
+#include "mu_squad_falcon.h"
 
 /* Game code uses the MSL headers; bounded host formatting is declared here. */
 int snprintf(char* buffer, __SIZE_TYPE__ size, const char* format, ...);
@@ -43,6 +46,7 @@ static bool s_init;
 
 /* The match in progress is a squad match. */
 static bool s_live;
+static bool s_replay_live, s_replay_stage_exp;
 /* Respawns held by gmSquad_HoldRespawn, waiting for gmSquad_OnVsFrame. */
 static bool s_held[GMSQUAD_PORTS];
 /* Set while gmSquad_OnVsFrame calls fn_8016719C itself. */
@@ -67,6 +71,7 @@ static void init(void)
 
 bool gmSquad_ModeAllowed(void)
 {
+    if (s_replay_live && gm_GetCurrentGameMode() == GM_DEBUG_VS) return true;
     /* The explicit squad row runs unranked singles on each player's own CSS. */
     if (gm_GetCurrentGameMode() == GM_HANYU_CSS && false) return true;
     /* Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
@@ -81,6 +86,7 @@ bool gmSquad_ModeAllowed(void)
 
 bool gmSquad_Live(void) {
     return s_live && (gm_GetCurrentGameMode() == GM_VS ||
+        (s_replay_live && gm_GetCurrentGameMode() == GM_DEBUG_VS) ||
         ((gm_GetCurrentGameMode() == GM_HANYU_CSS ||
           (gm_GetCurrentGameMode() == GM_DEBUG_VS && mu_online_harness())) && gmSquad_OnlineReady()));
 }
@@ -176,13 +182,18 @@ u32 mu_squad_main_heap(u32 original, uintptr_t lo, uintptr_t hi)
 
 u32 mu_squad_animation_heap(u32 original, uintptr_t lo, uintptr_t hi)
 {
-    u32 available = hi > lo ? (u32) (hi - lo) & ~31u : 0;
+    /* AllA ends where it did on 40 MiB of ARAM; a larger host ARAM (mu_host_aram.h) goes to
+     * heap 1 above it, so the lineup budget and every online floor stay as they were. */
+    const uintptr_t top = hi < 0x02800000u ? hi : 0x02800000u;
+    u32 available = top > lo ? (u32) (top - lo) & ~31u : 0;
     /* Heap 1's retail match user is ftData_80085A14's animation fallback.
      * With every fighter preloaded it needs zero bytes; stages, effects and
-     * items use MEM1. Keep 1 MiB for fallback/fragmentation, also the maker's
-     * documented ARAM_KEEP floor (donor_load.c). Refuse oversized lineups. */
+     * items use MEM1. A 6-player online match still fell back to this heap for
+     * a 1.63 MiB fighter file (1.0.51 crash reports). Keep 3 MiB so it fits
+     * with room for fragmentation; refuse lineups that exceed the remaining
+     * animation budget. */
     (void) original;
-    s_alla_budget = available > 0x100000u ? available - 0x100000u : 0;
+    s_alla_budget = available > 0x300000u ? available - 0x300000u : 0;
     return s_alla_budget;
 }
 
@@ -547,8 +558,57 @@ void gmSquad_AddPreloads(struct GameCache* cache)
 void gmSquad_Disable(void)
 {
     s_live = false;
+    mu_squad_falcon_replay_setup(0);
+    s_replay_live = false;
+    s_replay_stage_exp = false;
     memset(s_held, 0, sizeof(s_held));
     s_respawning = false;
+}
+
+bool gmSquad_PrepareReplay(void)
+{
+    extern int mu_slippi_command(u8, const u8*, unsigned int, u8*, unsigned int, unsigned int*);
+    const u8 op = MU_SQUAD_OP_REPLAY_SETUP;
+    u8 wire[MU_SQUAD_REPLAY_SIZE];
+    unsigned got = 0;
+    MuSquadReplay desc;
+    int p, i;
+    gmSquad_Disable();
+    grStageExp_SetFrozenPick(false);
+    if (mu_slippi_command(MU_SQUAD_COMMAND, &op, 1, wire, sizeof wire, &got) ||
+        !mu_squad_replay_decode(wire, got, &desc)) return false;
+
+    init();
+    memset(s_lineup, GMSQUAD_NONE, sizeof s_lineup);
+    memset(s_lineup_count, 0, sizeof s_lineup_count);
+    memset(s_current, 0, sizeof s_current);
+    memset(gmSquad_rows, GMSQUAD_NONE, sizeof gmSquad_rows);
+    memset(gmSquad_coin_pos, GMSQUAD_NONE, sizeof gmSquad_coin_pos);
+    s_stocks = desc.stocks;
+    for (p = 0; p < GMSQUAD_PORTS; ++p) {
+        const MuSquadSide* side = &desc.ports[p];
+        s_lineup_count[p] = side->count;
+        if (!side->count) continue;
+        gmSquad_coin_pos[p] = 0;
+        for (i = 0; i < side->count; ++i) {
+            s_lineup[p][i].ckind = side->members[i].kind;
+            s_lineup[p][i].color = side->members[i].color;
+            if (i > 0) gmSquad_rows[p][i - 1] = s_lineup[p][i];
+        }
+    }
+    s_replay_stage_exp = (desc.stage_flags & MU_SQUAD_REPLAY_STAGE_EXP) != 0;
+    grStageExp_SetFrozenPick((desc.stage_flags & MU_SQUAD_REPLAY_FROZEN) != 0);
+    s_replay_live = s_live = true;
+    mu_squad_falcon_replay_setup(desc.falcon_mask);
+    OSReport("squad replay: restored %u stocks and both lineups before preloading\n", desc.stocks);
+    return true;
+}
+
+bool gmSquad_ReplayStageRule(bool* enabled)
+{
+    if (!s_replay_live || !gmSquad_Live() || !enabled) return false;
+    *enabled = s_replay_stage_exp;
+    return true;
 }
 
 /* Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026).
@@ -662,6 +722,29 @@ void gmSquad_OnEnterVs(StartMeleeData* start)
         }
     }
     squad_tint_start(start);
+    {
+        MuSquadReplay desc;
+        u8 data[1 + MU_SQUAD_REPLAY_SIZE];
+        memset(&desc, 0, sizeof desc);
+        desc.stocks = s_stocks;
+        desc.stage_flags = (mu_game_options2() & MU_TE2_SQUAD_STAGE_EXP) ? MU_SQUAD_REPLAY_STAGE_EXP : 0;
+        if (start->rules.stkind == St_Kind_PStadium && grStageExp_PendingFrozenPick()) {
+            desc.stage_flags |= MU_SQUAD_REPLAY_FROZEN;
+        }
+        for (i = 0; i < GMSQUAD_PORTS; ++i) {
+            int k;
+            desc.ports[i].count = s_lineup_count[i];
+            for (k = 0; k < s_lineup_count[i]; ++k) {
+                desc.ports[i].members[k].kind = s_lineup[i][k].ckind;
+                if (s_lineup[i][k].ckind == CKind_Captain && mu_squad_falcon_local() &&
+                    mu_squad_falcon_selected(i)) desc.falcon_mask |= 1u << i;
+                desc.ports[i].members[k].color = s_lineup[i][k].color;
+            }
+        }
+        data[0] = MU_SQUAD_OP_REPLAY_DESC;
+        if (mu_squad_replay_encode(&desc, data + 1, sizeof data - 1))
+            mu_slippi_command(MU_SQUAD_COMMAND, data, sizeof data, NULL, 0, NULL);
+    }
 }
 
 void gmSquad_ApplyLiveStart(StartMeleeData* start)

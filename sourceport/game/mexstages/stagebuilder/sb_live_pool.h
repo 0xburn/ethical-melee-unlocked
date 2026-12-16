@@ -1,0 +1,94 @@
+#ifndef SB_LIVE_POOL_H
+#define SB_LIVE_POOL_H
+
+#include "sb_editor.h"
+
+/*
+ * Deterministic live geometry & collision pool synchronizer for in-match playtesting.
+ *
+ * Maps the editor's shapes onto pre-allocated mover/pool joints and collision groups so shapes
+ * placed or moved in the in-game editor update live without restarting. A polygon takes one
+ * slot per edge, and a polygon being drawn shows a marker per corner plus its edges. Returns
+ * the number of slots used.
+ */
+
+typedef struct SbLivePoolOps {
+    void (*set_slot_transform)(void* ctx, uint16_t slot, float x, float y, float w, float h, float rot_rad, bool visible);
+    void (*set_slot_coll_enabled)(void* ctx, uint16_t slot, bool enabled);
+    void (*set_cursor_pos)(void* ctx, uint8_t port, float x, float y, bool visible);
+    /* Triangle slots: a unit right triangle (corner at the origin, legs along +x and +y) scaled by (sx, sy),
+     * rotated by rot_rad about its corner and moved to (x, y). Drawn only, never solid. */
+    void (*set_tri_transform)(void* ctx, uint16_t slot, float x, float y, float sx, float sy, float rot_rad, bool visible);
+    /* The texture (0..15, stagedoc TEXTURES order) a visible slot shows; tri = false for box slots. */
+    void (*set_slot_texture)(void* ctx, bool tri, uint16_t slot, uint8_t texture);
+    /* Which shape (index in ed->doc.shapes) a box slot belongs to, SB_POOL_NO_OWNER for drafts, markers and
+     * unused slots: the host maps a fighter's floor back to the shape for its effect (bounce, conveyor...). */
+    void (*set_slot_owner)(void* ctx, uint16_t slot, uint16_t shape);
+    /* A visible slot's depth offset and depth (world units towards / away from the camera; the pool's unit
+     * cube and prisms are 12 deep). */
+    void (*set_slot_depth)(void* ctx, bool tri, uint16_t slot, float z, float depth);
+    /* Outline collision: outline idx gets m corners (xy[2 * i], xy[2 * i + 1]), clockwise, every edge longer than
+     * zero, for shape `shape`; visible = false parks it (shape SB_POOL_NO_OWNER). Solid circles, wedges and
+     * polygons use one while any is free, so their edges join as one linked loop; otherwise edge bars. */
+    void (*set_outline)(void* ctx, uint8_t idx, const float* xy, uint8_t m, uint16_t shape, bool visible);
+    /* Whether the lines of box slot idx (outline = false) or outline loop idx (outline = true) are ledges: true for
+     * the slots and loop of a solid shape of any type with ledges on (SB_SHAPE_LEDGES), and the ledge stubs of a
+     * "solid from below" one, false for everything else, unused
+     * slots included. As baked (stagebuilder/bake.py), every line of the shape is marked; the game grabs at the
+     * ends of the floors among them. */
+    void (*set_ledges)(void* ctx, bool outline, uint16_t idx, bool ledges);
+    /* Which of the lines of box slot idx (outline = false) or outline loop idx (outline = true) collide, as an
+     * SbSolidity: SB_SOLID_FULL every line; SB_SOLID_PLATFORM the floors only, which can be dropped through;
+     * SB_SOLID_ABOVE the floors only, no drop-through; SB_SOLID_BELOW the ceilings only; SB_SOLID_TOPBOTTOM floors and ceilings. Floor or ceiling is the
+     * line's direction as the game sorts it (stagebuilder/bake.py line_kind), so it follows a turning slot.
+     * Unused slots and loops get SB_SOLID_FULL. Set together with set_ledges. */
+    void (*set_one_way)(void* ctx, bool outline, uint16_t idx, uint8_t solidity);
+    /* A visible slot's colour over its texture: 0 the plain material, else 0x01RRGGBB (SbPoolLive.tint). */
+    void (*set_slot_tint)(void* ctx, bool tri, uint16_t slot, uint32_t rgb);
+} SbLivePoolOps;
+
+#define SB_POOL_NO_OWNER 0xFFFFu
+
+/* Playtest state of the shapes' effects, from the host: a hidden shape (crumbled or broken) takes no slots,
+ * and an offset moves a shape (a crumbling shape shakes, then falls). */
+typedef struct SbPoolLive {
+    uint32_t frame;                        /* playtest frame, for move and spin */
+    uint64_t hidden;                       /* bit i: shape i is gone */
+    float    offset[SB_ED_MAX_SHAPES][2];  /* per-shape x, y offset */
+    uint8_t  outlines;                     /* outline collision loops the host has (0: edge bars only) */
+    uint8_t  outline_verts;                /* corners per outline loop (at most SB_POOL_MAX_OUTLINE_VERTS) */
+    float    angle[SB_ED_MAX_SHAPES];      /* pendulum shapes: radians turned about the pivot (counter-clockwise) */
+    uint32_t tint[SB_ED_MAX_SHAPES];       /* 0, or 0x01RRGGBB: a pendulum's owner colour on the shape (not its rope) */
+} SbPoolLive;
+
+#define SB_POOL_MAX_OUTLINE_VERTS 32u
+
+#define SB_POOL_EDIT_TEXTURE 9u     /* checker: polygon drafts and corner markers */
+#define SB_POOL_FLIPPER_TEXTURE 5u  /* metal: flipper markers while editing */
+#define SB_POOL_ITEM_TEXTURE 7u     /* lava: item spawner markers while editing */
+#define SB_POOL_OBJECT_MARKER 8.0f
+#define SB_POOL_ROPE_TEXTURE 4u     /* wood: the rope of a swing or pendulum, from its pivot to its centre */
+#define SB_POOL_ROPE_WIDTH 1.5f  /* marker half-size, matching the editor's 10-unit grab box */
+
+/* Box slots only (no fills): kept for hosts without triangle slots. */
+SB_API uint16_t sb_live_pool_sync(const SbEditor* ed, uint16_t pool_capacity,
+                                  const SbLivePoolOps* ops, void* ctx);
+
+/* Box slots carry collision: solid and platform boxes, slabs and circles take one, and every edge of a solid
+ * wedge or polygon takes one (a thin bar; a one-way shape only takes bars for the edges that collide). Triangle slots fill wedges, polygons (ear clipped) and decoration
+ * boxes. Returns box slots used; *tris_used (optional) gets triangle slots used. */
+SB_API uint16_t sb_live_pool_sync2(const SbEditor* ed, uint16_t box_capacity, uint16_t tri_capacity,
+                                   const SbLivePoolOps* ops, void* ctx, uint16_t* tris_used);
+
+/* Like sb_live_pool_sync2, at a match frame: in playtest, shapes with a move or spin effect are drawn (and
+ * collide) where the baked joint animation would put them: move eases out to (dx, dy) and back each period,
+ * spin turns once per period (default periods 240 and 360 frames, as stagebuilder/bake.py). Circles are the
+ * baker's 16-gon. */
+SB_API uint16_t sb_live_pool_sync_frame(const SbEditor* ed, uint16_t box_capacity, uint16_t tri_capacity,
+                                        const SbLivePoolOps* ops, void* ctx, uint16_t* tris_used, uint32_t frame);
+
+/* Like sb_live_pool_sync_frame, with the effects' playtest state (NULL: none). */
+SB_API uint16_t sb_live_pool_sync_live(const SbEditor* ed, uint16_t box_capacity, uint16_t tri_capacity,
+                                       const SbLivePoolOps* ops, void* ctx, uint16_t* tris_used, const SbPoolLive* live);
+
+#endif /* SB_LIVE_POOL_H */

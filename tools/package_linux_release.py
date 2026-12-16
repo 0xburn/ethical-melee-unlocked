@@ -420,7 +420,7 @@ def main():
     (folder / 'ui').mkdir()
     shutil.copy2(ROOT / 'port/app/bailey_cut.bmp', folder / 'ui/bailey.bmp')
     ui_src = ROOT / 'port/runtime/gx/ui_sources'
-    for source in ('gd_melee', 'mockups', 'menu_previews', 'vendor'):
+    for source in ('gd_melee', 'mockups', 'menu_previews', 'vendor', 'redesigned'):
         shutil.copytree(ui_src / source / 'assets', folder / 'ui_sources' / source)
     for sub in ('User/Slippi', 'Replays', 'MusicPacks', 'Borders', 'VideoBackgrounds', 'Mods/Discs', 'Mods/Saves'):
         (folder / sub).mkdir(parents=True, exist_ok=True)
@@ -446,6 +446,9 @@ def main():
                      (ROOT / 'port/third_party/onnxruntime/LICENSE', 'onnxruntime.txt'),
                      (ROOT / 'port/third_party/onnxruntime/ThirdPartyNotices.txt', 'onnxruntime-third-party.txt'),
                      (ROOT / 'port/runtime/gx/ui_sources/gd_melee/assets/kit/SourceSans3-OFL.md', 'source-sans-3-OFL.md'),
+                     (ROOT / 'docs/licenses/barlow-OFL.txt', 'barlow-OFL.txt'),
+                     (ROOT / 'docs/licenses/barlow-condensed-OFL.txt', 'barlow-condensed-OFL.txt'),
+                     (ROOT / 'docs/licenses/jetbrains-mono-OFL.txt', 'jetbrains-mono-OFL.txt'),
                      (ROOT / 'docs/third-party-ui-attribution.md', 'ui-attribution.md'),
                      (ROOT / 'docs/third-party-training-mode-ce.txt', 'training-mode-ce.txt')):
         if not src.is_file():

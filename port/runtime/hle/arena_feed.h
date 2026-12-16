@@ -32,7 +32,8 @@ constexpr int32_t kFirstFrame = -123;
 enum Kind : uint8_t { kStart = 1, kFrame = 2, kEnd = 3 };
 
 // A game's tag: a hash of its Game Start payload's settings and seed (the first 0x1A0 bytes), which
-// both fighters' recordings share (the player names after them are each side's own). Never 0.
+// both fighters' recordings share (the player names after them are each side's own), and any Squad
+// roster extension at the end. Never 0.
 uint32_t game_tag(const uint8_t* start, size_t size);
 
 // Who won a game, from its Game End payload (method, LRA-Start port, each port's placement) and,

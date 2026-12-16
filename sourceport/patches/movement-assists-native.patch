@@ -1,0 +1,182 @@
+diff --git a/src/melee/ft/fighter.c b/src/melee/ft/fighter.c
+index f8af2f7..ceaeb3e 100644
+--- a/src/melee/ft/fighter.c
++++ b/src/melee/ft/fighter.c
+@@ -1115,6 +1115,10 @@ void Fighter_ChangeMotionState(Fighter_GObj* gobj, FtMotionId msid,
+     if (mu_tmce_active()) {
+         mu_tmce_osd_change_motion(fp);
+     }
++#endif
++#ifdef MU_NATIVE
++    extern void mu_assist_motion(Fighter*, int);
++    mu_assist_motion(fp, msid);
+ #endif
+     fp->motion_id = msid;
+     fp->facing_dir1 = fp->facing_dir;
+@@ -2467,7 +2471,11 @@ void Fighter_procInput(Fighter_GObj* gobj)
+ #endif
+ 
+             if (fp->input_cb) {
++#ifdef MU_NATIVE
++                mu_assist_input(gobj);
++#else
+                 fp->input_cb(gobj);
++#endif
+             }
+         }
+     }
+diff --git a/src/melee/ft/ftwalljump.c b/src/melee/ft/ftwalljump.c
+index 2f8d543..339b6f5 100644
+--- a/src/melee/ft/ftwalljump.c
++++ b/src/melee/ft/ftwalljump.c
+@@ -7,6 +7,9 @@
+ #include "kinds/ftCommon/ftCo_PassiveWall.h"
+ #include "types.h"
+ #include <dolphin/mtx.h>
++#ifdef MU_NATIVE
++#include <sysdolphin/baselib/controller.h>
++#endif
+ #include <melee/mp/mplib.h>
+ 
+ static int const max_input_frames = 254;
+@@ -90,10 +93,17 @@ bool ftWallJump_8008169C(HSD_GObj* gobj)
+                 }
+             }
+ 
++#ifdef MU_NATIVE
++            extern int mu_assist_flags(const Fighter*);
++            const bool button = (mu_assist_flags(fp0) & 4) &&
++                (fp0->input.pressed_buttons & HSD_PAD_XY);
++#else
++            const bool button = false;
++#endif
+             if (
+                 // walljump timer within limits?
+                 fp0->wall_jump_input_timer < p_ftCommonData->x768 &&
+-                ((
++                (button || (((
+                      // left wall & control stick right?
+                      fp0->x2110_walljumpWallSide == -1 &&
+                      fp0->input.lstick[0].x >= p_ftCommonData->x76C) ||
+@@ -102,7 +112,7 @@ bool ftWallJump_8008169C(HSD_GObj* gobj)
+                      fp0->x2110_walljumpWallSide == +1 &&
+                      fp0->input.lstick[0].x <= -p_ftCommonData->x76C)) &&
+                 // control stick didn't stay too long in the tilt area?
+-                fp0->active_timer.lstick.x < p_ftCommonData->x770)
++                fp0->active_timer.lstick.x < p_ftCommonData->x770)))
+             {
+                 // do a walljump!
+                 ftCo_800C1E64(gobj, ftCo_MS_PassiveWallJump,
+diff --git a/src/melee/ft/kinds/ftCommon/ftCo_Fall.c b/src/melee/ft/kinds/ftCommon/ftCo_Fall.c
+index 9596555..8a94f4b 100644
+--- a/src/melee/ft/kinds/ftCommon/ftCo_Fall.c
++++ b/src/melee/ft/kinds/ftCommon/ftCo_Fall.c
+@@ -216,6 +216,10 @@ void ftCo_Fall_Anim_Inner(Fighter_GObj* gobj, f32* mv_x4,
+ 
+ void ftCo_Fall_IASA(Fighter_GObj* gobj)
+ {
++#ifdef MU_NATIVE
++    extern void mu_assist_offer(Fighter_GObj*);
++    mu_assist_offer(gobj);
++#endif
+     RETURN_IF(ftCo_Fall_IASA_Inner(gobj));
+ }
+ 
+diff --git a/src/melee/ft/kinds/ftCommon/ftCo_JumpAerial.c b/src/melee/ft/kinds/ftCommon/ftCo_JumpAerial.c
+index ba82202..a6b2920 100644
+--- a/src/melee/ft/kinds/ftCommon/ftCo_JumpAerial.c
++++ b/src/melee/ft/kinds/ftCommon/ftCo_JumpAerial.c
+@@ -2,6 +2,9 @@
+ #include <mu_bm.h>
+ #endif
+ #include "ftCo_JumpAerial.h"
++#ifdef MU_NATIVE
++#include <melee/ft/ftwalljump.h>
++#endif
+ 
+ #include <melee/ft/forward.h>
+ 
+@@ -107,6 +110,13 @@ bool ftCo_JumpAerial_CheckInput(Fighter_GObj* gobj, bool arg1)
+     Fighter* fp = GET_FIGHTER(gobj);
+     PAD_STACK(8);
+     co_attrs = &fp->co_attrs;
++#ifdef MU_NATIVE
++    extern int mu_assist_flags(const Fighter*);
++    if ((mu_assist_flags(fp) & 4) && (fp->input.pressed_buttons & HSD_PAD_XY) &&
++        fp->can_walljump && fp->wall_jump_input_timer < p_ftCommonData->x768 &&
++        (fp->coll_data.env_flags & (Collide_RightWallHug | Collide_LeftWallHug)) &&
++        ftWallJump_8008169C(gobj)) return true;
++#endif
+     if (ft_did_jump(fp, arg1)) {
+         if (ft_800D2D0C(gobj)) {
+             Vec3 v;
+diff --git a/src/melee/ft/kinds/ftCommon/ftCo_KneeBend.c b/src/melee/ft/kinds/ftCommon/ftCo_KneeBend.c
+index 0f22ab5..9274410 100644
+--- a/src/melee/ft/kinds/ftCommon/ftCo_KneeBend.c
++++ b/src/melee/ft/kinds/ftCommon/ftCo_KneeBend.c
+@@ -41,6 +41,10 @@ void ftCo_KneeBend_Anim(Fighter_GObj* gobj)
+             ftCo_ItemScrew_Enter(gobj);
+         } else {
+             ftCo_Jump_Enter(gobj);
++#ifdef MU_NATIVE
++            extern void mu_assist_wavedash(Fighter_GObj*);
++            mu_assist_wavedash(gobj);
++#endif
+         }
+     }
+ }
+diff --git a/src/melee/ft/kinds/ftCommon/ftCo_Landing.c b/src/melee/ft/kinds/ftCommon/ftCo_Landing.c
+index 5a323de..dec2577 100644
+--- a/src/melee/ft/kinds/ftCommon/ftCo_Landing.c
++++ b/src/melee/ft/kinds/ftCommon/ftCo_Landing.c
+@@ -137,6 +137,10 @@ void ftCo_Landing_IASA(Fighter_GObj* gobj)
+     landing_lag = fp->co_attrs.normal_landing_lag;
+     RETURN_IF(fp->cur_anim_frame < landing_lag);
+     RETURN_IF(!fp->mv.co.landing.allow_interrupt);
++#ifdef MU_NATIVE
++    extern void mu_assist_offer(Fighter_GObj*);
++    mu_assist_offer(gobj);
++#endif
+     RETURN_IF(ftCo_SpecialS_CheckInput(gobj));
+     RETURN_IF(ftCo_Attack100_CheckInput(gobj));
+     RETURN_IF(ftCo_800D6824(gobj));
+diff --git a/src/melee/ft/kinds/ftCommon/ftCo_Wait.c b/src/melee/ft/kinds/ftCommon/ftCo_Wait.c
+index 390b286..c17b43f 100644
+--- a/src/melee/ft/kinds/ftCommon/ftCo_Wait.c
++++ b/src/melee/ft/kinds/ftCommon/ftCo_Wait.c
+@@ -43,6 +43,10 @@ void ftCo_Wait_Anim(HSD_GObj* gobj)
+ 
+ void ftCo_Wait_IASA(Fighter_GObj* gobj)
+ {
++#ifdef MU_NATIVE
++    extern void mu_assist_offer(Fighter_GObj*);
++    mu_assist_offer(gobj);
++#endif
+     RETURN_IF(ftCo_SpecialS_CheckInput(gobj));
+     RETURN_IF(ftCo_Attack100_CheckInput(gobj));
+     RETURN_IF(ftCo_800D6824(gobj));
+diff --git a/src/melee/ft/types.h b/src/melee/ft/types.h
+index 8e06266..4a9db02 100644
+--- a/src/melee/ft/types.h
++++ b/src/melee/ft/types.h
+@@ -2040,6 +2040,8 @@ struct Fighter {
+             u8 rtrigger;
+         } inputs[32];
+     } mu_tm;
++    u16 mu_assist_button;
++    u8 mu_assist_age;
+ #endif
+ };
+ ASSERT_SIZE(struct Fighter, 0x23EC);
+diff --git a/src/melee/gm/gmvs.c b/src/melee/gm/gmvs.c
+index 50379a4..46e8e7a 100644
+--- a/src/melee/gm/gmvs.c
++++ b/src/melee/gm/gmvs.c
+@@ -2462,6 +2462,7 @@ void fn_8016E730(StartMeleeData* arg0)
+         mu_tmce_osd_frame_counter_init();
+     }
+     mu_controls_match_start();
++    mu_assist_match_start();
+     /* Slippi playback, RestoreGameInfo: the replay's match data, seed and per-frame seed process. */
+     mu_replay_start_melee(arg0);
+     /* Slippi online, InitOnlinePlay: the negotiated match, its seed, delay and pad exchange. */

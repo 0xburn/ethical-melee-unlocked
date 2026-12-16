@@ -24,7 +24,7 @@ class ComplianceDiagnosticsTest(unittest.TestCase):
         # One build (0.9.990, owner's call): Fight a pro shows the pro's name on screen, as every main
         # release has. Only main's Fight a pro files may name a pro, and only on as many lines as main.
         fight_a_pro = {
-            "port/runtime/hle/practice_ghosts.h": 6,       # the roster, its costumes note
+            "port/runtime/hle/practice_ghosts.h": 7,       # the roster, its costumes note, the 1.0.61 slots note
             "port/runtime/hle/ghost_ai.cpp": 1,            # the specialist file names
             "port/runtime/hle/phillip_ai.cpp": 1,          # the order note
             "port/runtime/gx/practice_menu.h": 1,          # the sparring note
@@ -45,13 +45,14 @@ class ComplianceDiagnosticsTest(unittest.TestCase):
                         continue
                     self.assertIsNone(pattern.search(text), rel)
         tag = source("sourceport/game/shim/mu_practice_cpu.c")
-        tag_names = '", "'.join(n.upper() for n in (names[0], names[1], "", names[3], names[4]))
+        tag_names = '", "'.join(n.upper() for n in (names[0], names[1], "", names[3], names[4])) + '", "WIZZY", "RAPMN", "JMOOK'
         self.assertIn('static const char* const names[] = {"' + tag_names + '"};', tag)
 
     def test_specialist_paths_match_main(self):
         ai = source("port/runtime/hle/ghost_ai.cpp")
-        files = ("man" + "g0", "za" + "in", "slot2", "co" + "dy", "am" + "sa")
-        self.assertIn('{"' + '", "'.join(files) + '"}', ai)
+        files = ("man" + "g0", "za" + "in", "slot2", "co" + "dy", "am" + "sa", "wizzrobe", "rapmonster", "jmook")
+        self.assertIn("constexpr unsigned kSpecialists = " + str(len(files)) + ";", ai)
+        self.assertIn('{"' + '", "'.join(files) + '"}', re.sub(r",\s+", ", ", ai))
 
 if __name__ == "__main__":
     unittest.main()

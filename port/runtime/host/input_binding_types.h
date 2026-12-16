@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstddef>
 
@@ -50,7 +51,14 @@ extern std::array<HidBindings, 4> g_hid_bindings;
 // Per HID pad: its sticks read the other way round (HID_INVERT_*), set in Controls > Box layouts. A box
 // whose firmware reports a direction reversed is fixed there without a binding (sticks have none).
 enum : uint8_t { HID_INVERT_STICK_X = 1, HID_INVERT_STICK_Y = 2, HID_INVERT_CSTICK_X = 4, HID_INVERT_CSTICK_Y = 8 };
-inline std::array<uint8_t, 4> g_hid_stick_invert{};   // one definition for every target (tests link hid_pad alone)
+inline std::array<uint8_t, 4> g_hid_stick_invert{};
+// The same switches for XInput pads (a Frame1 in XInput mode, owner 12-11): HID_INVERT_* bits per XInput slot.
+inline std::array<uint8_t, 4> g_xinput_stick_invert{};
+// And for GameCube adapter sockets (a Frame1 plugged in normally counts as an adapter, owner 12-11).
+inline std::array<uint8_t, 4> g_gc_stick_invert{};
+// Windows named a pad read through XInput "Frame1 Xinput" (hid_pad.cpp): its sticks are the Frame1 grid from the first
+// press, not only once two in-between values were seen (owner 12-11: Trance's Frame1 read as a plain Xbox pad).
+inline std::atomic<bool> g_frame1_xinput_named{false};   // one definition for every target (tests link hid_pad alone)
 // Per HID pad: which of its axes carries each stick direction and each trigger, set in Controls by moving it.
 // The value is the reader's axis index (X, Y, Z, Rx, Ry, Rz, Slider); kHidAxisAuto leaves the reader's own
 // choice. A pad's descriptor does not say which axis is the C-stick and which a trigger, and the reader's

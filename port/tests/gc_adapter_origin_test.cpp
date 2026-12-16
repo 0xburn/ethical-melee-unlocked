@@ -2,7 +2,9 @@
 // the neutral point taken at rest: the released stick reads centre, not a push the other way.
 #define GC_ADAPTER_TEST_HOOK
 #include "../runtime/host/gc_adapter.cpp"
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 
 namespace host {
@@ -82,6 +84,51 @@ int main() {
   check(p.trig_l == 0, "a trigger resting at 110 (no digital press) reads 0");
   p = poll(0x10, 128, 128, 200);
   check(p.trig_l == 90, "that trigger pressed further reads from its rest");
+
+  // The trigger trick (help-me 12-09): L held fully on the port's first connection this session becomes its zero,
+  // so the full press stays under Melee's light shield (43) and only the click shields.
+  for (auto& o : g_rest_origin) o = Origin{};
+  for (bool& s : g_port_seen) s = false;
+  for (auto& k : g_trick) k = {};
+  for (bool& e : g_port_empty) e = false;
+  poll(0x00, 128, 128);
+  p = poll(0x10, 128, 128, 230);
+  check(p.trig_l == 0, "first connection with L held: that press is L's zero");
+  p = poll(0x10, 128, 128, 255);
+  check(p.trig_l == 25, "the trick's full press reads under the light shield");
+  // An adapter drop mid-session, L released or held, keeps the trick (it lasts until the game restarts).
+  poll(0x00, 128, 128, 0);
+  p = poll(0x10, 128, 128, 0);
+  p = poll(0x10, 128, 128, 255);
+  check(p.trig_l == 25, "after a drop at rest the trick still holds");
+  poll(0x00, 128, 128, 230);
+  p = poll(0x10, 128, 128, 230);
+  p = poll(0x10, 128, 128, 255);
+  check(p.trig_l == 25, "after a drop with L held the trick still holds");
+  // Unplugged and plugged back in at rest (empty for over half a second): the trick ends, the new zero is the rest.
+  poll(0x00, 128, 128, 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(600));
+  poll(0x00, 128, 128, 0);
+  p = poll(0x10, 128, 128, 0);
+  p = poll(0x10, 128, 128, 200);
+  check(p.trig_l == 200, "replugged at rest: the trick is over");
+  // The classic way: unplug, hold L fully, plug back in.
+  poll(0x00, 128, 128, 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(600));
+  poll(0x00, 128, 128, 0);
+  p = poll(0x10, 128, 128, 230);
+  p = poll(0x10, 128, 128, 255);
+  check(p.trig_l == 25, "replugged with L held: the trick");
+  // Without the trick (released at first connection) a reconnect with L held keeps the rest zero.
+  for (auto& o : g_rest_origin) o = Origin{};
+  for (bool& s : g_port_seen) s = false;
+  for (auto& k : g_trick) k = {};
+  for (bool& e : g_port_empty) e = false;
+  poll(0x00, 128, 128);
+  p = poll(0x10, 128, 128, 0);
+  poll(0x00, 128, 128, 230);
+  p = poll(0x10, 128, 128, 230);
+  check(p.trig_l == 230, "no trick: a reconnect with L held still reads L held");
 
   // PADRecalibrate at rest still re-reads the neutral.
   gcadapter_recalibrate(0);

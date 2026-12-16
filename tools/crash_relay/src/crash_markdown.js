@@ -17,7 +17,13 @@ const TEXT_FILES = new Map([
   ["launcher.log", 64 * 1024],
   // The SHFFL mod's media window: which player it used and whether a picture was drawn.
   ["media_window.log", 64 * 1024],
+  // The game's own Send logs: what it froze when the player opened it (state, settings, the last 90 seconds).
+  ["game_session.txt", 192 * 1024],
 ]);
+// The game's own Send logs also carries a picture of the screen when it opened: kept beside the report, never
+// in the Markdown, only when it really is a PNG.
+export const PICTURE_NAME = "screenshot.png";
+const PICTURE_BYTES = 3 * 1024 * 1024;
 // A "Send logs" report may add the newest session trace (frame rows of inputs and checksums). It is
 // stored beside the report for pulling, never put in the Markdown.
 export const TRACE_NAME = "session.trace";
@@ -96,6 +102,11 @@ export function storedTextFiles(input) {
     const stop = dataAt + size;
     if (ranges.some(([start, finish]) => local < finish && start < stop)) reject("ZIP file regions overlap.");
     ranges.push([local, stop]);
+    if (name === PICTURE_NAME && size <= PICTURE_BYTES) {
+      const png = bytes.subarray(dataAt, stop);
+      if (crc32(png) !== crc) reject("A collected picture failed its ZIP checksum.");
+      if (png.length > 8 && png[0] === 0x89 && png[1] === 0x50 && png[2] === 0x4E && png[3] === 0x47) texts.set(name, png);
+    }
     if (TEXT_FILES.has(name) || name === TRACE_NAME) {
       // Only these text payloads are viewed. The original ZIP and minidump are never forwarded.
       const text = bytes.subarray(dataAt, stop);
@@ -156,7 +167,7 @@ export function logGameVersion(logText) {
   return m ? m[1] : "";
 }
 
-export function sanitizedReport(input, version = "", engine = "", where = "", note = "", kind = "crash") {
+export function sanitizedReport(input, version = "", engine = "", where = "", note = "", kind = "crash", beta = false) {
   const extracted = storedTextFiles(input), texts = new Map();
   if (!extracted.size) reject("No supported diagnostic text was collected.");
   // A user folder name seen in any file or in the header line is removed from all of them.
@@ -172,19 +183,22 @@ export function sanitizedReport(input, version = "", engine = "", where = "", no
   const logVersion = texts.has("melee_port.log") ? logGameVersion(decoder.decode(texts.get("melee_port.log"))) : "";
   const label = gameVersionLabel(safeWhere || (logVersion ? "version " + logVersion : ""), buildVersion);
   const safeNote = String(note).split(/\r?\n/).map(line => scrubLine(line, names) || "").join("\n").slice(0, 2000);
+  const picture = extracted.get(PICTURE_NAME) || null;
   const rawTrace = extracted.get(TRACE_NAME);
   const trace = rawTrace ? sanitizedText(rawTrace, TRACE_BYTES, TRACE_NAME, names) : null;
   let out = (kind === "logs" ? "# Melee Unlocked logs from a player\n\n" : "# Melee Unlocked crash report\n\n")
     + "## Build\n\n"
     + block("Version: " + label + "\nEngine: " + buildEngine
+      + (beta ? "\nLobby: Beta (new lobby system)" : "")
       + (safeWhere ? "\nReported crash: " + safeWhere : "")
-      + (trace ? "\nSession trace: attached (" + trace.length + " bytes)" : ""));
+      + (trace ? "\nSession trace: attached (" + trace.length + " bytes)" : "")
+      + (picture ? "\nScreen picture: attached (" + picture.length + " bytes)" : ""));
   if (safeNote.trim()) out += "## What the player says happened\n\n" + block(safeNote, 4096);
   for (const [name, text] of texts) out += "## " + name + "\n\n" + block(decoder.decode(text), TEXT_FILES.get(name));
   // Per-file UTF-8 caps total 1408 KiB, leaving room for fixed headers and fences.
   if (encoder.encode(out).length > MAX_MARKDOWN_BYTES) throw new Error("Readable report exceeded its text limit");
-  return { zip: makeStoredZip(texts), markdown: out, version: buildVersion, engine: buildEngine, where: safeWhere,
-           note: safeNote, trace, label };
+  return { zip: makeStoredZip(texts), markdown: out, version: buildVersion, engine: buildEngine, where: safeWhere, beta: !!beta,
+           note: safeNote, trace, picture, label };
 }
 
 export function crashMarkdown(input, version = "", engine = "", where = "") {

@@ -20,6 +20,7 @@
 #include "../abi/mu_practice_cpu_impl.inl"
 #include "practice_ghosts.h"
 #include "ghost_ai.h"
+#include "phillip_ai.h"
 
 namespace practice_cpu {
 
@@ -30,6 +31,11 @@ void set_vs_pro(int port, int pro) {
   if (port < 0 || port > 3) return;
   const int count = (int)(sizeof practice_ghosts::kGhosts / sizeof practice_ghosts::kGhosts[0]);
   g_vs_pro[port].store(pro >= 0 && pro < count && practice_ghosts::kReleased[pro] ? pro : -1);
+  // A newer pro the zip does not carry (Wizzrobe, RapMonster, Jmook): picked on the VS select, his AI downloads
+  // now, as Training's Fight a pro does, and he plays once it is in (therajah 12-11: they were not offered in VS).
+  if (pro >= 0 && pro < count && practice_ghosts::kReleased[pro] && !ghost_ai::specialist_available((unsigned)pro) &&
+      phillip_ai::start_pro_download((unsigned)pro))
+    host::log("vs pro: %s's AI is downloading; he plays once it is in", practice_ghosts::kGhosts[pro].name);
 }
 int vs_pro(int port) { return port >= 0 && port < 4 ? g_vs_pro[port].load() : -1; }
 namespace {

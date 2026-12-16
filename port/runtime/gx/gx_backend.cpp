@@ -8,6 +8,7 @@
 #include "gx_adapter.h"
 #include "host.h"
 #include "test_env.h"
+#include <cstdlib>
 #include <d3d11.h>
 #include <cstdlib>
 #include <string>
@@ -67,7 +68,15 @@ namespace {
 }
 }  // namespace
 
-Backend* create_render_backend(void* hwnd, int client_w, int client_h, const RenderOptions& options) {
+Backend* create_render_backend(void* hwnd, int client_w, int client_h, const RenderOptions& options_in) {
+  RenderOptions options = options_in;
+  // Intel integrated graphics (Iris Xe, UHD) run Direct3D 12 well under 60 fps where Vulkan holds it (Capri,
+  // 1.0.60, i5-1235U: "directx12 on my integrated graphics, vulkan is fine"): Direct3D 12 there starts on Vulkan,
+  // and on Direct3D 12 still if Vulkan can't. MELEE_KEEP_D3D12=1 keeps Direct3D 12.
+  if (intel_vulkan_switch_applies(options, options.api == RenderApi::D3D12 && intel_integrated_first(), std::getenv("MELEE_KEEP_D3D12") != nullptr)) {
+    host::log("render: Intel integrated graphics: Vulkan instead of Direct3D 12");
+    options.api = RenderApi::Vulkan;
+  }
   if (options.api == RenderApi::Vulkan) {
     VulkanWindow window;
     window.window = hwnd;

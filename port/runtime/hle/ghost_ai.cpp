@@ -53,14 +53,15 @@ std::mutex g_mutex;
 Model g_model;
 Model g_model_p1;    // tests: MELEE_GHOST_AI_FILE_P1 gives port 1 another network (old against new)
 bool g_has_p1 = false;
-constexpr unsigned kSpecialists = 5;
-const char* const kSpecialistNames[kSpecialists] = {"mang0", "zain", "slot2", "cody", "amsa"};
+constexpr unsigned kSpecialists = 8;
+const char* const kSpecialistNames[kSpecialists] = {"mang0", "zain", "slot2", "cody", "amsa", "wizzrobe", "rapmonster",
+                                                     "jmook"};
 Model g_specialists[kSpecialists];
 int g_specialist_status[kSpecialists] = {}; // tried only when selected: 0 unknown, 1 loaded, -1 absent/bad
 int g_loaded = 0;   // 0 not tried, 1 loaded, -1 missing or bad
 bool g_enabled = false;
 Slot g_slots[4];
-struct Ko { bool dead = false; float percent = 0, x = 0, y = 0; unsigned motion = 0; } g_ko[4];
+struct Ko { bool dead = false; float percent = 0, x = 0, y = 0; unsigned motion = 0; unsigned logged = 0; bool any = false; } g_ko[4];
 
 std::string model_path() {
   if (const char* v = host::test_env::getenv("MELEE_GHOST_AI_FILE")) return v;
@@ -279,7 +280,11 @@ bool act(const MuGhostObs& o, MuGhostAct& out) {
     // per port (1v1: the opponent is the other of P1 and P2). Tests read these lines to score matches.
     const auto note = [&](int port, const MuGhostFighter& f, const MuGhostFighter& other) {
       const bool dead = f.motion <= 10;
-      if (dead && !g_ko[port].dead)
+      // At most once a second per port (a 1.0.67 report logged "P2 KO" every frame: when the opponent is not the
+      // other of P1 and P2, the two reports disagree and the flag flips each frame). Real KOs are seconds apart.
+      const bool spaced = !g_ko[port].any || o.frame < g_ko[port].logged || o.frame - g_ko[port].logged >= 60;
+      if (dead && !g_ko[port].dead && spaced) { g_ko[port].any = true; g_ko[port].logged = o.frame; }
+      if (dead && !g_ko[port].dead && g_ko[port].logged == o.frame)
         host::log("ghost ai: P%d KO at %.0f%% (frame %u, opponent at %.0f%%) last at %.0f,%.0f motion %u", port + 1,
                   g_ko[port].percent, o.frame, other.num[3], g_ko[port].x, g_ko[port].y, g_ko[port].motion);
       g_ko[port].dead = dead;

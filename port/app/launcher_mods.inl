@@ -460,7 +460,7 @@ bool https_get(const std::wstring& host, const std::wstring& path, std::string* 
           if (!expected || expected > 2ull * kGiB) { WinHttpCloseHandle(req); WinHttpCloseHandle(connect); break; }
         }
         std::ofstream out;
-        if (!to_file.empty()) out.open(to_file, std::ios::binary);
+        if (!to_file.empty()) out.open(to_file.c_str(), std::ios::binary);
         uint64_t got = 0; ULONGLONG last = 0;
         std::vector<char> buf(1 << 20);
         ok = to_file.empty() || (bool)out;

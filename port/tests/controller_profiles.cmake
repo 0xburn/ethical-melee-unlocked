@@ -18,7 +18,8 @@ add_executable(port_dolphin_profile_test
   "${PROJECT_SOURCE_DIR}/port/tests/dolphin_profile_test.cpp"
   "${PROJECT_SOURCE_DIR}/port/runtime/host/dolphin_profile.cpp")
 target_include_directories(port_dolphin_profile_test PRIVATE
-  "${PROJECT_SOURCE_DIR}/port/runtime/host")
+  "${PROJECT_SOURCE_DIR}/port/runtime/host" "${PROJECT_SOURCE_DIR}/port/runtime/ppc"
+  "${PROJECT_SOURCE_DIR}/port/runtime/hle" "${PROJECT_SOURCE_DIR}/port/third_party")
 target_compile_features(port_dolphin_profile_test PRIVATE cxx_std_17)
 if(WIN32)
   target_compile_definitions(port_dolphin_profile_test PRIVATE NOMINMAX)

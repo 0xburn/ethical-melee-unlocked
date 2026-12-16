@@ -11,6 +11,11 @@ bool available(unsigned pro);                      // a policy for this pro is i
 // Without AVX: why Fight a pro is not offered yet (a speed check is running, or it was too slow); null otherwise.
 const char* unavailable_reason();
 bool act(const MuGhostObs& obs, MuGhostAct& out);  // false: no policy for this pro, character or matchup
+// A pro whose policy the zip does not carry (the newer pros): offered, his policy downloads from the content
+// release when he is first picked (SHA-256 checked) and he plays once it is installed.
+struct ProDownload { bool offered = false, downloading = false, failed = false; double mb = 0; };
+ProDownload pro_download(unsigned pro);
+bool start_pro_download(unsigned pro);   // false: nothing to download for him
 
 // "Stronger Pro AI (Requires additional download)": Phillip's newest policies, about 90 MB each, are
 // downloaded only when the player says so. Ask: the Practice menu asks when a pro with them is picked.

@@ -1,6 +1,7 @@
 #include <chrono>
 #include <string>
 #include "test_env.h"
+#include "flow_trace.h"   // MELEE_TEST_FLOW_TRACE: tools/flow_audit.py
 #include "render_observer.h"
 // GX command processor: FIFO -> register state -> captured frames.
 // SPDX-License-Identifier: GPL-2.0-or-later
@@ -231,6 +232,10 @@ bool g_native_owner_source = false;
 uint8_t g_native_owner = 0xFF;
 uint8_t g_native_stage_map = 0xFF;
 bool g_native_skinned = false;   // token 0xF2: the current native PObj is an envelope draw
+// Token 0xF9 (shim/mu_live3d.c): the next EFB copy is a live 3D fighter's (slot, flags, kind,
+// costume, sequence). Applied to that copy and cleared.
+struct PendingLiveCopy { bool set = false; uint8_t slot = 0, flags = 0, kind = 0xFF, costume = 0, seq = 0; };
+PendingLiveCopy g_pending_live_copy;
 // Render semantics (tokens 0xF3-0xF6, rtx_semantics.h): the material, light set, camera and pass the
 // draws recorded now belong to. Indices into g_frame.rtx, so it is reset whenever a frame is handed on.
 RtxDecodeState g_rtx_state;
@@ -946,6 +951,14 @@ void bp_write(uint32_t value) {
       c.clear_z = g_bp.reg[BP_CLEAR_Z] & 0xFFFFFF;
       uint32_t yscale = g_bp.reg[BP_COPYYSCALE];
       c.y_scale = bits(masked, 10, 1) ? 256.0f / (float)yscale : (float)yscale / 256.0f;
+      if (g_pending_live_copy.set && !c.to_xfb && g_pending_live_copy.slot < 4) {
+        c.live_slot = (int8_t)g_pending_live_copy.slot;
+        c.live_flags = g_pending_live_copy.flags;
+        c.live_kind = g_pending_live_copy.kind;
+        c.live_costume = g_pending_live_copy.costume;
+        c.live_seq = g_pending_live_copy.seq;
+      }
+      g_pending_live_copy.set = false;
       g_frame.copies.push_back(c);
       g_frame.commands.push_back({FrameCommand::Copy, (uint32_t)g_frame.copies.size() - 1});
       ++g_efb_copies;
@@ -1026,7 +1039,10 @@ void xf_load(uint32_t address, uint32_t count, const uint8_t* data) {
 void xf_indexed_load(uint32_t op, uint32_t value) {
   uint32_t index = value >> 16, address = value & 0xFFF, size = ((value >> 12) & 0xF) + 1;
   uint32_t array = 12 + (op - 0x20) / 8;
-  const uint8_t* src = array_ptr(array, index);
+  // The whole span is checked, not only its first byte: up to 64 bytes are read.
+  const uint32_t base = g_cp.array_base(array), stride = g_cp.array_stride(array);
+  const uint8_t* src = host::try_ptr(0x80000000u | ((base + stride * index) & 0x3FFFFFFFu), size * 4);
+  if (!src) return;
   xf_load(address, size, src);
 }
 
@@ -1034,6 +1050,10 @@ void xf_indexed_load(uint32_t op, uint32_t value) {
 size_t parse_command(const uint8_t* d, size_t len);
 
 void run_display_list(uint32_t addr, uint32_t size) {
+  // A list that calls itself (or a long chain of calls) would recurse until the stack runs out.
+  static thread_local int dl_depth = 0;
+  if (dl_depth >= 16) { static bool said = false; if (!said) { said = true; host::log("gx: display list calls nested past 16 deep; ignored"); } return; }
+  struct DlDepth { DlDepth() { ++dl_depth; } ~DlDepth() { --dl_depth; } } dl_depth_guard;
   const uint8_t* p = host::try_ptr(addr, size);
   if (!p) { host::log("gx: display list outside RAM %08X+%X (parent %08X, vcd %08X/%08X)", addr, size, g_dl_addr, g_cp.reg[0x50], g_cp.reg[0x60]); return; }
   uint32_t saved_addr = g_dl_addr, saved_draw = g_dl_draw_ordinal, saved_call = g_dl_call_ordinal;
@@ -1176,6 +1196,27 @@ static size_t parse_command_inner(const uint8_t* d, size_t len) {
     if (g_frame.under_hand_command < 0) g_frame.under_hand_command = (int32_t)g_frame.commands.size();
     return 1;
   }
+  // Private token from the native select's live 3D fighter (shim/mu_live3d.c): the next EFB copy
+  // belongs to door slot d[1] (d[2] bit 0: it only clears), showing external kind d[3], costume d[4],
+  // change sequence d[5].
+  if (op == 0xF9) {
+    if (len < 6) return incomplete(6);
+    g_pending_live_copy.set = true;
+    g_pending_live_copy.slot = d[1];
+    g_pending_live_copy.flags = d[2];
+    g_pending_live_copy.kind = d[3];
+    g_pending_live_copy.costume = d[4];
+    g_pending_live_copy.seq = d[5];
+    // Tests only (tools/console_pair.py: a console session must never draw a live fighter): the
+    // first token of the run is logged. Unset, only one cached environment read happens, here.
+    static const bool log_token = host::test_env::getenv("MELEE_TEST_CONSOLE_PAIR_LOG") != nullptr;
+    static bool logged = false;
+    if (log_token && !logged) {
+      logged = true;
+      host::log("gx: live 3D token 0xF9 seen (slot %u, kind %u)", (unsigned)d[1], (unsigned)d[3]);
+    }
+    return 6;
+  }
   // Private token from native HSD_PObjDisp while owners are tracked: the PObj is an envelope draw.
   if (op == 0xF2) {
     if (len < 2) return incomplete(2);
@@ -1266,10 +1307,10 @@ void set_hud_scales(int stocks_percent, int damage_percent, bool pal_stocks) {
 void set_low_poly_fighters(bool on) { g_low_poly_fighters.store(on, std::memory_order_relaxed); }
 // Lightweight level 1 and up includes the low poly fighters.
 bool low_poly_fighters_active() {
-  // An exact look shows its disc's fighters as that disc does: Crystal's costumes are the full models
-  // with their face and outfit textures, so the low poly swap stays off for it.
+  // An exact look shows its disc's fighters as that disc does: Diet Classic keeps the full models, Diet 64 and
+  // Crystal bring their own, so the game's low poly swap stays off for all three (measured 12-12 against each disc).
   const LookLive& look = look_live();
-  if (look.exact.load(std::memory_order_relaxed) && !look.exact_low_poly.load(std::memory_order_relaxed))
+  if (look.exact.load(std::memory_order_relaxed))
     return g_low_poly_fighters.load(std::memory_order_relaxed);
   // A look that keeps the full models (Silhouettes): the Lightweight level's low poly swap stays off.
   if (look.full_models.load(std::memory_order_relaxed))
@@ -1327,9 +1368,12 @@ void lightweight_debug(const Frame& f, const LightweightFilter& e) {
       back = std::min(back, z); front = std::max(front, z);
     }
     zmin = std::min(zmin, back); zmax = std::max(zmax, front);
-    if (detail && !lightweight_background(e, f, d))   // MELEE_TEST_LIGHTWEIGHT_LOG=2: every stage piece that stays
-      host::log("lightweight: kept draw %zu, %u vertices, z %.1f..%.1f, stage map %d%s", (size_t)(&d - f.draws.data()), d.vertex_count,
-                back, front, d.stage_map == 0xFF ? -1 : (int)(d.stage_map & 0x3F), (d.stage_map != 0xFF && (d.stage_map & 0x80)) ? " scenery" : "");
+    if (detail) {   // MELEE_TEST_LIGHTWEIGHT_LOG=2: every stage piece, kept or skipped, with its map's marks
+      const bool skip = lightweight_background(e, f, d);
+      host::log("lightweight: %s draw %zu, %u vertices, z %.1f..%.1f, stage map %d%s%s", skip ? "skipped" : "kept", (size_t)(&d - f.draws.data()),
+                d.vertex_count, back, front, d.stage_map == 0xFF ? -1 : (int)(d.stage_map & 0x3F),
+                (d.stage_map != 0xFF && (d.stage_map & 0x80)) ? " scenery" : "", (d.stage_map != 0xFF && (d.stage_map & 0x40)) ? " close-props" : "");
+    }
   }
   host::log("lightweight: draws %zu, world %u (skinned %u, owned %u), other cameras %u, fighters %s at z %.1f, stage z %.1f..%.1f",
             f.draws.size(), world, skinned, owned, other_camera, e.have_fighters ? "found" : "none", e.fighter_far, zmin, zmax);
@@ -1401,7 +1445,8 @@ uint32_t arcade_display() {
 }
 
 bool clean_replay_active() {
-  return RenderOptions::live_clean_replays().load(std::memory_order_relaxed) && replay_control::active();
+  return (RenderOptions::live_clean_replays().load(std::memory_order_relaxed) ||
+          RenderOptions::force_clean_replays().load(std::memory_order_relaxed)) && replay_control::active();
 }
 
 void set_native_hud_player(int slot, bool present, int damage, int stocks, float tag_x, float tag_y,

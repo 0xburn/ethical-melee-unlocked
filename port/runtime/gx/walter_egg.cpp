@@ -1,8 +1,12 @@
 // The character select easter egg (walter_egg.h): the state the game thread feeds and the drawing.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "walter_egg.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "walter_egg_picture.h"
 #include "host.h"
+#include "window.h"   // the window the keyboard code needs focused
 #include "test_env.h"
 #include "render_options.h"
 #include "imgui.h"
@@ -25,6 +29,7 @@ namespace {
 
 // ---- game thread
 Detector g_detectors[4];
+Detector g_key_detector;   // the keyboard: the arrow keys, then B A or A B (owner 12-05), as in the launcher
 std::atomic<uint32_t> g_css_retrace{0};    // the last retrace a character select frame ran (0 never)
 std::atomic<bool> g_on{false};              // faces are out
 std::atomic<uint32_t> g_sent[2];            // codes entered, ever: [0] Bailey (the code ended B A), [1] Walter (A B)
@@ -108,6 +113,10 @@ std::vector<Face> g_faces;
 uint32_t g_seen_sent[2] = {0, 0};
 uint32_t g_seen_visit = 0;
 bool g_a_was[4] = {false, false, false, false};
+std::atomic<int> g_announce{0};          // this player's code to send to the others (1 Bailey, 2 Walter)
+bool g_announced_visit = false;          // one a visit goes out
+std::mutex g_remote_mutex;
+std::vector<std::string> g_remote_seen;  // senders whose face came this visit
 double g_last_frame = 0;
 double g_flash_at = -10, g_sound_at = -10;   // the last corner's flash and sound (frame time)
 uint64_t g_serial = 0;
@@ -399,6 +408,7 @@ ImVec2 to_screen(const View3& v, V3 w) {
 }
 double face_depth(const View3& v, const Face& f) { return v.hands_depth * (1.0 - 0.22 * f.depth); }
 
+
 // A new face of this kind; at the limit, the oldest one nobody holds leaves to make room.
 void add_face(int which, const Frame& fr, const Hands& hands) {
   if (g_faces.size() >= kMaxFaces) {
@@ -600,6 +610,17 @@ void draw_face(ImDrawList* dl, Face& f, const Frame& fr, const Pictures& pic, co
 
 }  // namespace
 
+// Outside the file's own namespace: pc_settings.cpp calls it (the room board turns with the menu camera).
+void tilt_vertices(const Frame& fr, ImDrawList* list, int first_vertex) {
+  if (!list || first_vertex >= list->VtxBuffer.Size) return;
+  const View3 v = view3(fr);
+  if (!v.tilted) return;
+  for (int i = std::max(0, first_vertex); i < list->VtxBuffer.Size; ++i) {
+    ImDrawVert& p = list->VtxBuffer[i];
+    p.pos = to_screen(v, to_world(v, p.pos.x, p.pos.y, v.hands_depth));
+  }
+}
+
 void watch_pads(const host::PadState pads[4]) {
   if (!css_visible_now()) {
     if (g_on.exchange(false)) {
@@ -609,7 +630,11 @@ void watch_pads(const host::PadState pads[4]) {
       host::log("walter egg: off (left the character select, %u codes this visit)", g_codes_this_visit);
     }
     g_codes_this_visit = 0;
+    g_announced_visit = false;
+    g_announce.store(0);
+    { std::lock_guard<std::mutex> lk(g_remote_mutex); g_remote_seen.clear(); }
     for (Detector& d : g_detectors) d = Detector{};
+    g_key_detector = Detector{};
     for (int p = 0; p < 4; ++p) { g_hand_at[p].store(0); g_a_held[p].store(false); }
     return;
   }
@@ -622,9 +647,32 @@ void watch_pads(const host::PadState pads[4]) {
       g_sent[which].fetch_add(1);
       g_on.store(true);
       ++g_codes_this_visit;
+      if (!g_announced_visit) { g_announced_visit = true; g_announce.store(which ? 2 : 1); }
       host::log("walter egg: on (code on port %d, %s, %u codes this visit)", p + 1, which ? "Walter" : "Bailey", g_codes_this_visit);
     }
   }
+#ifdef _WIN32
+  {   // the keyboard, while the game window has it: arrow keys as the D-pad, the B and A keys as B and A
+    const HWND w = (HWND)host::window_native();
+    uint16_t keys = 0;
+    if (w && GetForegroundWindow() == w) {
+      if (GetAsyncKeyState(VK_UP) & 0x8000) keys |= kDU;
+      if (GetAsyncKeyState(VK_DOWN) & 0x8000) keys |= kDD;
+      if (GetAsyncKeyState(VK_LEFT) & 0x8000) keys |= kDL;
+      if (GetAsyncKeyState(VK_RIGHT) & 0x8000) keys |= kDR;
+      if (GetAsyncKeyState('B') & 0x8000) keys |= kB;
+      if (GetAsyncKeyState('A') & 0x8000) keys |= kA;
+    }
+    if (const int code = g_key_detector.feed(keys)) {
+      const uint8_t which = code == kWalter ? 1 : 0;
+      g_sent[which].fetch_add(1);
+      g_on.store(true);
+      ++g_codes_this_visit;
+      if (!g_announced_visit) { g_announced_visit = true; g_announce.store(which ? 2 : 1); }
+      host::log("walter egg: on (code on the keyboard, %s, %u codes this visit)", which ? "Walter" : "Bailey", g_codes_this_visit);
+    }
+  }
+#endif
 }
 
 void set_hand(int port, int16_t x10, int16_t y10) {
@@ -654,6 +702,22 @@ uint8_t css_frame() {
 }
 
 bool active() { return g_on.load() && css_visible_now(); }
+
+int take_announce() { return g_announce.exchange(0); }
+
+void remote_code(int kind, const char* sender) {
+  if ((kind != 1 && kind != 2) || !css_visible_now()) return;
+  const std::string who = sender ? sender : "";
+  {
+    std::lock_guard<std::mutex> lk(g_remote_mutex);
+    if (std::find(g_remote_seen.begin(), g_remote_seen.end(), who) != g_remote_seen.end()) return;   // one each
+    if (g_remote_seen.size() >= 8) return;
+    g_remote_seen.push_back(who);
+  }
+  g_sent[kind == 2 ? 1 : 0].fetch_add(1);
+  g_on.store(true);
+  host::log("walter egg: %s from another player (%s)", kind == 2 ? "Walter" : "Bailey", who.c_str());
+}
 
 void draw(const Frame& fr) {
   if (!active()) return;

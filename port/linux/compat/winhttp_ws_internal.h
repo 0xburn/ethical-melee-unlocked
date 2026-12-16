@@ -6,6 +6,6 @@
 
 BOOL winhttp_ws_open(const std::string& host, INTERNET_PORT port, bool secure, const std::string& path,
                     const std::vector<std::string>& headers, int connect_ms, int receive_ms, long& status, HINTERNET& socket,
-                    const std::function<bool()>& cancelled = {});
+                    const std::function<bool()>& cancelled = {}, std::string* refused_body = nullptr);
 bool winhttp_ws_close(HINTERNET socket);
 bool winhttp_ws_timeout(HINTERNET socket, DWORD timeout);

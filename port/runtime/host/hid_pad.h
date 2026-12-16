@@ -125,7 +125,9 @@ inline int8_t frame1_stick(unsigned long raw, int bits, int8_t encoding, bool fl
   int v = frame1_field(raw, bits, encoding);
   // Only the 16-bit firmware negates Y. An 8-bit build (0..255, resting at 128) sends the GameCube byte as it is,
   // up high: flipped as well, up and down were swapped on both sticks (11-29 report, a Frame1 over USB).
-  if (flip && bits > 8) v = -v;
+  // Offset binary sends Y as 255 - y, so turning it round is -v - 1; negating read a full up as 81 (the emulated
+  // Frame1 test, owner 12-11). Two's complement sends -(y - 128) and negates back exactly.
+  if (flip && bits > 8) v = encoding == kFrame1Offset ? -v - 1 : -v;
   return (int8_t)(v > 127 ? 127 : v < -128 ? -128 : v);
 }
 // The analog triggers: pico-rectangle sends ((l - 128) << 8) + 128, other builds l << 8. A trigger

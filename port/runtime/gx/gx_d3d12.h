@@ -34,6 +34,8 @@ void gpu_pass_cost(float* dlaa_ms, float* neural_ms);
 // Whether Direct3D 12 can start on this system (a DXGI factory and a hardware adapter that can make
 // a device), with faults inside DXGI or the driver caught. False: start on Direct3D 11 instead.
 bool d3d12_usable();
+// The fastest adapter is an Intel integrated GPU (Iris Xe, UHD: under 1 GB of its own memory; Arc cards are not).
+bool intel_integrated_first();
 Backend* create_d3d12_backend(void* hwnd, int client_w, int client_h, const D3D12Options& options);
 const D3D12Options& d3d12_options(Backend* backend);
 void d3d12_resize(Backend* backend, int w, int h);

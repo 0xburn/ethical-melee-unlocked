@@ -1,3 +1,4 @@
+#include "mu_movement_assists.h"
 /* Slippi replay playback, the game side: the native form of Slippi's playback codes
  * (Playback/Core and the Common codes they use). Each function is called from the decomp site the
  * matching code patches, under MU_NATIVE; run-source/slp-playback-20260925/design.md maps every
@@ -10,6 +11,12 @@
 /* Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026) */
 #include "mu_squad.h"
 void mu_replay_apply_game_info(StartMeleeData* data, const unsigned char* info);
+#endif
+#if MU_MELEEVS
+#include "../meleevs/mu_meleevs.h"
+#if !MU_SQUAD
+void mu_replay_apply_game_info(StartMeleeData* data, const unsigned char* info);
+#endif
 #endif
 #if MU_MAKER
 #include <mu_bm.h>
@@ -167,6 +174,7 @@ void mu_replay_prepare_scene(void)
         scene->game_cache.entries[i].color = p[3];
     }
 #if MU_SQUAD
+    if (mu_replay_on() && gmSquad_PrepareReplay()) mask |= gmSquad_SoundMask();
     /* Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
      * The harness skips SplashSceneInit; import the same exchanged setup before any preload. */
     if (mu_online_pending() && mu_online_harness() && gmSquad_OnlineChosen()) {
@@ -181,6 +189,22 @@ void mu_replay_prepare_scene(void)
          * scene's heaps exist. Queuing earlier asked for heap 4 while it was destroyed (Linux test PC, 11-04: lbdvd.c
          * assert "4, 762", PlPp.dat). */
         mask |= gmSquad_SoundMask();
+    }
+#endif
+#if MU_MELEEVS
+    {
+        StartMeleeData tag;
+        int ck, col;
+        mu_replay_apply_game_info(&tag, info);
+        if (mu_online_pending() && mu_meleevs_online_start(&tag)) {
+            for (i = 2; i < 4; i++) {
+                if (mu_meleevs_online_assist(i, &ck, &col)) {
+                    scene->game_cache.entries[i].char_id = (s8) ck;
+                    scene->game_cache.entries[i].color = (u8) col;
+                    mask |= lbAudioAx_80026E84((CharacterKind) ck);
+                }
+            }
+        }
     }
 #endif
     lbDvd_80018254();
@@ -297,6 +321,21 @@ static void convert_player(PlayerInitData* p, const u8* g)
     if (p->slot_type == 0 && p->nametag != 0x78) {
         p->nametag = 0x78;
     }
+    /* A fighter this game has no data for (a replay from another mod's disc, a missing Akaneia slot): its slot
+     * plays empty instead of reading past the fighter tables (1.0.69 crash in ftData_8008572C, replay on stage 32
+     * with kind -1; owner 12-07 "my replays are still crashing"). The replay may then not follow the original. */
+    if (p->slot_type != Gm_PKind_NA &&
+        (p->ckind < 0 || p->ckind == ChKind_None ||
+         (p->ckind > ChKind_None
+#ifdef MU_AKANEIA_FIGHTERS
+          && !MU_AK_CKIND(p->ckind)
+#endif
+          ))) {
+        logf_("replay: port %d plays a fighter this game does not have (id %d): that port is left empty",
+              p->slot + 1, (int) (s8) g[0]);
+        p->slot_type = Gm_PKind_NA;
+        p->ckind = ChKind_None;
+    }
 }
 
 /* A Game Start game info block (console layout) into the match about to start. Also used by
@@ -345,10 +384,14 @@ void mu_replay_start_melee(StartMeleeData* data)
         return;
     } else {
         *HSD_RandSeedPtr = seed;
+        mu_assist_set_port_info(info);
         convert_rules(&data->rules, info);
         for (i = 0; i < 6; i++) {
             convert_player(&data->players[i], info + 0x60 + 0x24 * i);
         }
+#if MU_SQUAD
+        gmSquad_ApplyLiveStart(data);
+#endif
 #if MU_MAKER
         /* Melee Maker: the builds the replay carries (maker/platform/replay_builds.c). */
         if (mu_bm_maker()) {
@@ -859,11 +902,20 @@ void mu_replay_input(Fighter* fp)
             Fighter_TakeDamage_8006CC7C(fp, f[8] - fp->dmg.x1830_percent);
         }
     }
-    /* Spawn correction on the first frame. */
+    /* Spawn correction on the first frame (Slippi's RestoreGameFrame, "Correct spawn points"). */
     if (frame_index == FIRST_FRAME) {
         CmSubject* box;
+        /* A Squad Strike recording is this game's own, made without the correction: unless the
+         * position was restored above (resync), copying it into the ECB's current position moved
+         * Popo's and Nana's Y one float step from the recording at frame -118 (WarioWare). Vanilla
+         * replays keep Slippi's correction as it is. */
+#if MU_SQUAD
+        const int keep_ecb = !resync && gmSquad_Any();
+#else
+        const int keep_ecb = 0;
+#endif
         ftPartSetRotX(fp, 0, 0.0f);
-        fp->coll_data.cur_pos = fp->cur_pos;
+        if (!keep_ecb) fp->coll_data.cur_pos = fp->cur_pos;
         fp->coll_data.last_pos = fp->cur_pos;
         fp->mv.co.entry.x4 = fp->cur_pos.y;
         fp->coll_data.x38 = mpColl_804D64AC;

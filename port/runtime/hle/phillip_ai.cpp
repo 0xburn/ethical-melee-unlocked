@@ -56,7 +56,7 @@ namespace {
 
 using json = nlohmann::json;
 bool has(const json& j, const char* key) { return j.is_object() && j.find(key) != j.end(); }
-constexpr unsigned kPros = 5;   // ghost_ai's order: mang0, zain, slot 2 (none), cody, amsa
+constexpr unsigned kPros = 8;   // ghost_ai's order: mang0, zain, slot 2 (none), cody, amsa, wizzrobe, rapmonster, jmook
 constexpr unsigned kSlots = 4;
 
 // ---- onnxruntime, loaded from beside the game only when a pro is played -------------------------
@@ -295,14 +295,20 @@ void fetch_worker() {
   }
 }
 
+// Two places only: Phillip's published models (a pinned Hugging Face commit) and this game's own
+// content release, which holds the policies trained here; and only with the file's SHA-256.
+bool fetchable(const Entry& e) {
+  const bool known_source = e.source.rfind("https://huggingface.co/vladfi/phillip-models/resolve/", 0) == 0 ||
+                            e.source.rfind(host::updater::kContentBase, 0) == 0;
+  return known_source && e.sha256.size() == 64;
+}
+
 void fetch_later(const Entry& e, bool retry = false) {
   static const bool off = std::getenv("MELEE_PRO_AI_NO_DOWNLOAD") != nullptr;
 
   // Two places only: Phillip's published models (a pinned Hugging Face commit) and this game's own
   // content release, which holds the policies trained here.
-  const bool known_source = e.source.rfind("https://huggingface.co/vladfi/phillip-models/resolve/", 0) == 0 ||
-                            e.source.rfind(host::updater::kContentBase, 0) == 0;
-  if (off || e.sha256.size() != 64 || !known_source) return;
+  if (off || !fetchable(e)) return;
   std::lock_guard<std::mutex> lk(g_fetch_mutex);
   if (g_fetch_pending.count(e.file) || (!retry && g_fetch_tried.count(e.file))) return;
   g_fetch_tried.insert(e.file);
@@ -1032,6 +1038,42 @@ const char* unavailable_reason() {
   const int light = g_light_ok.load();
   return light == 0 ? "Checking whether this processor is fast enough for Phillip's AI..." :
          light < 0 ? "This processor (no AVX) is too slow to run Phillip's AI at full speed." : nullptr;
+}
+
+// A pro whose own policy is not in the zip (owner 12-05: the zip stays the size it was): the imitation
+// policy that names him, when it can be downloaded. Under g_mutex.
+const Entry* own_download_locked(unsigned pro) {
+  static const bool off = std::getenv("MELEE_PRO_AI_NO_DOWNLOAD") != nullptr;
+  if (off || pro >= kPros || !runtime_ready()) return nullptr;
+  read_catalog();
+  for (const Entry& e : g_catalog) if (e.name[pro] >= 0 && e.kind == "imitation" && present(e)) return nullptr;
+  for (const Entry& e : g_catalog) if (e.name[pro] >= 0 && e.kind == "imitation" && fetchable(e)) return &e;
+  return nullptr;
+}
+
+ProDownload pro_download(unsigned pro) {
+  ProDownload d;
+  std::string file;
+  {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    const Entry* e = own_download_locked(pro);
+    if (!e) return d;
+    d.offered = true;
+    d.mb = e->size ? e->size / 1e6 : 21.0;
+    file = e->file;
+  }
+  std::lock_guard<std::mutex> lk(g_fetch_mutex);
+  d.downloading = g_fetch_pending.count(file) != 0;
+  d.failed = !d.downloading && g_fetch_tried.count(file) != 0;
+  return d;
+}
+
+bool start_pro_download(unsigned pro) {
+  std::lock_guard<std::mutex> lk(g_mutex);
+  const Entry* e = own_download_locked(pro);
+  if (!e) return false;
+  fetch_later(*e, true);   // a failed try is tried again when the player picks him again
+  return true;
 }
 
 bool act(const MuGhostObs& o, MuGhostAct& out) {

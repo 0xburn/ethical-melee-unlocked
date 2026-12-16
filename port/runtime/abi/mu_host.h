@@ -14,12 +14,13 @@
 #include <stdint.h>
 #include "mu_native_pose.h"
 #include "mu_lcancel_view.h"
+#include "mu_redesigned_ui.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define MU_HOST_API_VERSION 38
+#define MU_HOST_API_VERSION 44
 #define MU_GAME_API_VERSION 10
 #define MU_SLIPPI_RESPONSE_CAPACITY 4096u
 
@@ -93,8 +94,12 @@ typedef struct MuReplayStart {
     uint32_t codes;             /* MU_REPLAY_CODE_*: the gameplay codes in the replay's code list */
     uint8_t is_pal, preload_ps, frozen_ps, resync;
     uint8_t ps_frozen_toggle;   /* the data byte of the replay's IngameCheckIfFrozen code */
-    uint8_t reserved[3];
+    uint8_t flags;              /* MU_REPLAY_START_NAMES: names below are filled (older hosts leave 0) */
+    uint8_t reserved[2];
+    char names[4][32];          /* each port's name over its fighter (Shift JIS, NUL ended): the display name, else the
+                                   connect code, as Slippi's player shows them; empty with Hide player names in replays */
 } MuReplayStart;
+#define MU_REPLAY_START_NAMES 0x01u
 
 /* One character's record in a fetched frame (Dolphin's prepareCharacterFrameData). */
 typedef struct MuReplayCharacter {
@@ -464,6 +469,39 @@ typedef struct MuHostApi {
     /* Version 38. Voice chat (display only): nonzero while that player slot's voice is heard now (this player's own
      * while their microphone goes out). The name-tag pass draws a speaker above the tag (shim/mu_pro_tag_robot.c). */
     int32_t (*player_voice)(int32_t slot);
+    /* Version 39. Six-port control word for Triples (mu_controls.h). The lower 32 bits retain the
+     * version 34 layout; bytes 4 and 5 carry P5/P6. Older hosts keep using control_flags. */
+    uint64_t (*control_flags64)(void);
+    /* Version 40. A player tag Gecko code's own tag for a slot (display only): 0 none; 1 a name, printable
+     * ASCII in out (at most cap - 1 bytes and a NUL), which the game shows as its own name tag (white letters
+     * on the port's plate, in place of the P-number); 2 a teammate's heart and 3 an arrow, which the host
+     * draws where the tag is while the game hides its P-number marker. Asked each drawn frame. */
+    int32_t (*player_tag)(int32_t slot, char* out, int32_t cap);
+    /* Version 41. MeleeVS Tag Battle: the extra Tag Bind for controller port `port` 0..3, as the
+     * kTagBind* values in melee/mod/tag_assist.h (0 off, 1 A, 2 B, 3 X, 4 Y, 5 Z, 6 L, 7 R, 8 Start,
+     * 9 D-pad up, 10 D-pad left, 11 D-pad right). It changes the simulation, so the host answers
+     * with the value every machine agreed on for that port (a Friends session pins them before frame
+     * 0), or 0 in a network match that has none. */
+    int32_t (*meleevs_tag_bind)(int32_t port);
+    /* Version 41. MeleeVS Tag Battle turned on (1) or off (0) in the game, sent only when it changes. While on,
+     * D-pad Down (and the player's Tag Bind) belongs to Tag: the host leaves it out of voice chat push to talk,
+     * the session trace marks and the Music & Video plugin's pad tracks. Display and host plumbing only. */
+    void (*meleevs_battle)(int32_t on);
+    /* Version 41. Nonzero while this online match is a Friends room's MeleeVS match (its frozen setup: 2 people,
+     * 2 CPU assists, teams). Every machine answers the same for the match; the game turns Tag Battle on from it. */
+    int32_t (*meleevs_lobby)(void);
+    /* Version 42. The launcher's Create room dialog (the lobby beta): the rules it chose for the Friends room this
+     * game hosts. Asked by the host's Friends select when it opens; answers 1 once (then 0) with out[0] teams (0/1),
+     * out[1] stocks (1-99), out[2] item frequency (0-4, 0xFF off). The select makes them its own (as its Rules
+     * screens would) before it sends them to the room, so the room starts on them; LS2 changes them afterwards. */
+    int32_t (*launch_room_rules)(uint8_t out[3]);
+    /* Version 43. Offline preferences, never a network rules source. */
+    int32_t (*offline_movement_assists)(void);
+    /* Version 44. Optional Redesigned UI refresh (mu_redesigned_ui.h). Display only: flags() returns
+     * MU_RUI_FLAG_* (0 when off or in Clean Replays), and snapshot() receives a read-only snapshot
+     * of the live menu/select/HUD/pause state once per drawn frame (never during rollback resim). */
+    uint32_t (*redesigned_ui_flags)(void);
+    void (*redesigned_ui_snapshot)(const MuRedesignedUiSnapshot* snap);
 } MuHostApi;
 
 #define MU_TRIPLES_OPTION_TAGS        0x1u   /* P1-P6 markers stay up while five or six are alive */
@@ -672,6 +710,7 @@ typedef struct MuHostApi {
 #define MU_GAME_OPTION2_TE_20XX_CPUS        0x00800000u   /* CPUs play with the 20XX Hack Pack's AI */
 #define MU_GAME_OPTION2_STADIUM_FROZEN      0x01000000u   /* Pokemon Stadium never transforms (offline, a plain option) */
 #define MU_GAME_OPTION2_ARCADE_PACK         0x02000000u   /* the recognised 2D-style mod build is the profile: its codes run natively (offline) */
+#define MU_GAME_OPTION2_SQUAD_STAGE_EXP    0x04000000u   /* the confirmed Squad Strike stage layout rule */
 #define MU_GAME_OPTION2_TE_TOURNAMENT_SAFE                                                        \
     (MU_GAME_OPTION2_TE_NEUTRAL_SPAWNS | MU_GAME_OPTION2_TE_V100 | MU_GAME_OPTION2_TE_DL64_QUIET |  \
      MU_GAME_OPTION2_TE_RESET_TOURNAMENT | MU_GAME_OPTION2_TE_FROZEN_TOGGLE |                     \

@@ -20,6 +20,10 @@ struct Options {
   std::string iso;
   // Start directly on an online mode selected in the launcher.
   std::string open_mode;
+  std::string watch_room;
+  // --open-char: the character a Ranked or Unranked --open-mode searches with at once (owner 12-01: the Play
+  // buttons must start searching, not stop on the select); -1 none, the select waits for a pick as before.
+  int open_char = -1;
   std::string state_trace;        // optional per-retrace CPU/RAM/ARAM verification CSV
   std::string state_digest;       // per-retrace gameplay state shared with the source build
   std::string log_file;           // console log copy (default melee_port.log in the working directory)
@@ -46,6 +50,7 @@ struct Options {
   bool spectate = false;
   int spectate_view = 0;
   uint64_t spectate_owner = 0;
+  int live_hold = 0;             // --live-hold N: a live recording's window keeps about N frames in hand (0: within a few)
   std::string card_dir = "User/GC/CardA";    // memory card slot A as a folder of .gci files
   std::string audio_dump;        // optional WAV file receiving everything the AI DMA plays
   std::string input_log;         // --input-log: CSV of every PADRead (retrace, port, buttons, sticks, triggers)
@@ -70,6 +75,7 @@ void log(const char* fmt, ...);
 // One log line on the processor and power: name, rated and current clock, AC or battery, power plan.
 std::string cpu_power_line(const char* when);
 void log_guest_text(const char* data, size_t len);  // OSReport output
+std::string log_path();   // the session log the game writes (empty before the first line)
 void log_flush();   // writes every queued log line now (log() hands lines to a writer thread)
 // Startup timing: ms since this process was created, and the same as " (+1234 ms)" for the end of
 // a startup-phase log line (startup_clock.h).
@@ -208,6 +214,7 @@ void request_exit(int code);
 constexpr int kViewerClosedExit = 4;
 void request_user_exit();
 void set_replay_viewing(bool on);
+bool replay_viewing();
 // Local launcher mailbox for an explicitly accepted lobby Direct match.
 // Only a normal completed game with one known winner contributes to W/L history.
 // placements: the Game End record's (4, or 6 from a Triples match's record).
@@ -235,6 +242,7 @@ bool restart_after_device_loss(const char* why, bool (*switch_backend)());
 // engine-switch.request and this game closes; on seeing the game end, the launcher picks the
 // Static Recomp and starts it. Available when that launcher and the Static Recomp's program are there.
 bool engine_switch_available();
+void write_stock_icon_cache();   // the disc's costume stock icons beside the launcher, once (its replay list)
 bool request_engine_switch();
 // A Static Recomp mod disc session (--iso <mod> --mod-base-iso <game>) starts again as the standard
 // game with that disc's looks (--iso <game> --look-iso <mod>): the form Unranked and Party play.
@@ -256,7 +264,12 @@ void sim_cost_add(int slot, double seconds);
 double last_sim_frame_ms();            // wall time of the most recent simulation interval (in-frame waits included)
 void report_sim_work();                // once, at orderly quit; completed intervals only
 double last_sim_frame_work_ms();       // the same frame without its in-frame pacing waits: the thread's own work            // work time of the most recent simulation frame (sleep excluded)
+// The last completed frame's work in microseconds, from any thread: the simulation thread's own work
+// without the hand-over, the hand-over (the frame queue's push, or the whole render when the renderer
+// runs on the simulation thread), and its GX decode outside the hand-over (exclusive; inside the first).
+void last_sim_frame_parts(double* own_us, double* handover_us, double* decode_us);
 bool last_sim_frame_late();          // the most recent frame finished after its 60 Hz deadline (the pacer had nothing to wait)
+double recent_sim_frame_own_ms();    // the same without waiting on a renderer that is behind (SIM_QUEUE)
 double recent_sim_frame_work_ms();   // what 19 of 20 of the last 120 frames' work needed (menus included); any thread
 bool recent_sim_frames_steady();     // at least 60 frames seen and at most 1 in 20 of the last 120 missed its 60 Hz place
 
@@ -389,7 +402,17 @@ void input_last_pads(PadState out[4]);
 void input_test_hold(uint16_t buttons);
 // GameCube controller adapter (WUP-028 over WinUSB): fills plugged ports, returns their mask.
 uint32_t gcadapter_poll(PadState out[4]);
+uint32_t gcadapter2_poll(PadState out[4]);   // a second adapter's four sockets (Triples pads 5 and 6)
 // PhobGCC settings for an adapter port (phob.h): applied to every report while enabled.
+// PhobGCC slots (owner 12-12, a HayBox with a PhobGCC stick that shows up as an Xbox controller): 0-3 the adapter's
+// sockets, 4-7 Xbox controllers 1-4, through the same calibration, filters and scope.
+inline constexpr int kPhobSlots = 8;
+// An Xbox controller's sticks through its PhobGCC slot (4 + pad). Only while that slot is on or the PhobGCC menu shows it;
+// true when the sticks were replaced by the slot's output.
+bool gcadapter_phob_xinput(int pad, int16_t lx, int16_t ly, int16_t rx, int16_t ry, uint8_t lt, uint8_t rt,
+                           int8_t& sx, int8_t& sy, int8_t& cx, int8_t& cy);
+// The same slot's last output without a new step (the early-input sampler reads what the game read). False when off.
+bool gcadapter_phob_xinput_last(int pad, int8_t& sx, int8_t& sy, int8_t& cx, int8_t& cy);
 void gcadapter_phob_set(int port, const phob::Settings& settings);
 phob::Settings gcadapter_phob_get(int port);
 // The controller on `port` as the adapter reports it right now, for calibration. False if none.
@@ -446,6 +469,12 @@ extern std::atomic<bool> g_rumble_enabled;
 // focus, as they always have, and the keyboard is read then too. Off: every port reads neutral
 // until the game window has focus again, as in Dolphin with Background Input unticked.
 extern bool g_background_input;
+// A match found while the game is behind another window (owner 12-01): its taskbar button flashes, and with this on
+// (the default) the game comes to the front. Settings > Game, ini key match_to_front.
+extern bool g_match_to_front;
+// The arena's match viewer (slippi_arena.cpp), 0 when none: while its window is in front this game reads every
+// port neutral whatever Background input says, so presses meant for the viewer never reach it (GitHub #143).
+extern std::atomic<unsigned long> g_viewer_pid;
 // The game's language as chosen in the PC settings (Game tab): 0 leaves the game's own choice
 // (Options > Language, kept in its save), 1 Japanese, 2 English. It is answered wherever the game
 // asks for its saved language, so the save itself is never changed, and it takes effect as each
@@ -456,12 +485,22 @@ int game_language_override();
 // "20XX CPUs" (Game tab, both engines): CPUs play with the 20XX Hack Pack's AI, offline only. On the
 // Static Recomp hackpack_ai.cpp reads this at each match start (MELEE_TEST_20XX_AI=1 forces it on).
 extern std::atomic<bool> g_cpu_20xx;
+// P1's fighter on the character select (CSS id, -1 none), from the game's css-state line: Zelda (18) and Sheik (19)
+// bring the game's Zelda/Sheik switch beside the card, and the chat line steps above it (owner 11-30, Furby).
+extern std::atomic<int> g_css_p1_fighter;
+// Settings > Hide player names in replays (owner 11-30): a replay plays with no names or name tags.
+extern std::atomic<bool> g_replay_hide_names;
 // "Freeze Final Destination" (Game tab, both engines): Final Destination's background stays on its
 // first form. On the Static Recomp apply_freeze_final_destination() reads this once per frame.
 extern std::atomic<bool> g_freeze_fd;
 // "Hide KO explosions" (Video tab, both engines): the blast-zone explosion is spawned far out of
 // sight. Source Port: MU_DISPLAY_OPTION_NO_KO_EXPLOSIONS; Static Recomp: apply_ko_explosions().
 extern std::atomic<bool> g_hide_ko_explosions;
+// MeleeVS "Tag Bind" per controller port (Game tab): a kTagBind* value, 0 = D-pad down only.
+extern std::atomic<int> g_tag_bind[4];
+// MeleeVS Tag Battle is on in the game (MuHostApi.meleevs_battle): D-pad Down and the Tag Bind belong to Tag, so voice
+// chat push to talk, the session trace marks and the plugin's pad tracks leave the D-pad alone.
+extern std::atomic<bool> g_meleevs_battle;
 // "Hide emblems behind percents" (Video tab, both engines): the emblem behind each damage percent is
 // not drawn. Source Port: MU_DISPLAY_OPTION_NO_HUD_EMBLEMS; Static Recomp: apply_hud_emblems().
 extern std::atomic<bool> g_hide_hud_emblems;

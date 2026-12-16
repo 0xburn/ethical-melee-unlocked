@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "dolphin_profile.h"
+#include "host.h"
+#include "input_bindings.h"
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -80,6 +82,32 @@ bool key_code(const std::string& name, uint32_t* code) {
   return false;
 }
 
+// Owner 12-11 ("make it cover all modes"): Dolphin's SDL names (PlayStation and Switch Pro pads) for each action's
+// button on this project's PlayStation and Switch Pro layouts. Dolphin's SDL backend names a pad's buttons by place.
+struct SdlName { const char* name; uint32_t ds4, swpro; };
+constexpr SdlName kSdl[] = {
+    {"Button S", DS4_CROSS, SWPRO_B},       {"Button E", DS4_CIRCLE, SWPRO_A},     {"Button W", DS4_SQUARE, SWPRO_Y},
+    {"Button N", DS4_TRIANGLE, SWPRO_X},    {"Shoulder L", DS4_L1, SWPRO_L},       {"Shoulder R", DS4_R1, SWPRO_R},
+    {"Trigger L", DS4_L2, SWPRO_ZL},        {"Trigger R", DS4_R2, SWPRO_ZR},       {"Back", DS4_SHARE, SWPRO_MINUS},
+    {"Start", DS4_OPTIONS, SWPRO_PLUS},     {"Thumb L", DS4_L3, SWPRO_L3},         {"Thumb R", DS4_R3, SWPRO_R3},
+    {"Pad N", DS4_DPAD_UP, SWPRO_DPAD_UP},  {"Pad S", DS4_DPAD_DOWN, SWPRO_DPAD_DOWN},
+    {"Pad W", DS4_DPAD_LEFT, SWPRO_DPAD_LEFT}, {"Pad E", DS4_DPAD_RIGHT, SWPRO_DPAD_RIGHT}};
+// A DInput pad's control ("Button 3", "Hat 0 N") as this project's generic HID bit: Dolphin counts buttons from 0.
+bool dinput_control(const std::string& name, uint32_t* bit) {
+  if (name.rfind("Button ", 0) == 0) {
+    const int n = std::atoi(name.c_str() + 7);
+    if (n >= 0 && n < 28 && std::isdigit((unsigned char)name[7])) { *bit = 1u << n; return true; }
+  }
+  if (name.rfind("Hat ", 0) == 0 && name.size() >= 7) {
+    switch (name.back()) {
+      case 'N': *bit = HID_HAT_UP; return true;    case 'S': *bit = HID_HAT_DOWN; return true;
+      case 'W': *bit = HID_HAT_LEFT; return true;  case 'E': *bit = HID_HAT_RIGHT; return true;
+      default: break;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 DolphinProfile dolphin_profile_read(const std::string& text) {
@@ -98,11 +126,24 @@ DolphinProfile dolphin_profile_read(const std::string& text) {
   if (device.empty()) { out.message = "This is not a Dolphin controller profile (no Device line)."; return out; }
   const bool keyboard = device.find("Keyboard") != std::string::npos;
   const bool xinput = device.rfind("XInput/", 0) == 0;
-  if (!keyboard && !xinput) {
-    out.message = "Only Dolphin keyboard and XInput profiles can be read. This one is for " + device + ".";
+  const bool dinput = !keyboard && device.rfind("DInput/", 0) == 0;   // a box (Frame1, B0XX) or any DInput pad
+  const bool sdl = device.rfind("SDL/", 0) == 0;
+  std::string lower = device; for (char& ch : lower) ch = (char)std::tolower((unsigned char)ch);
+  const bool switch_pro = sdl && (lower.find("switch") != std::string::npos || lower.find("nintendo") != std::string::npos);
+  const bool playstation = sdl && !switch_pro && (lower.find("ps4") != std::string::npos || lower.find("ps5") != std::string::npos ||
+                                                  lower.find("dualshock") != std::string::npos || lower.find("dualsense") != std::string::npos ||
+                                                  lower.find("playstation") != std::string::npos || lower.find("wireless controller") != std::string::npos);
+  if (lower.find("gcadapter") != std::string::npos || lower.find("gc adapter") != std::string::npos) {
+    out.message = "A GameCube adapter needs no import: choose GameCube with Change at the top of its tab, and it plays as in Slippi.";
     return out;
   }
-  out.device = keyboard ? ProfileDevice::Keyboard : ProfileDevice::XInput;
+  if (!keyboard && !xinput && !dinput && !switch_pro && !playstation) {
+    out.message = "This profile is for " + device + ", which cannot be read yet. Keyboard, XInput, DInput (box controllers), "
+                  "PlayStation and Switch Pro profiles can.";
+    return out;
+  }
+  out.device = keyboard ? ProfileDevice::Keyboard : xinput ? ProfileDevice::XInput : dinput ? ProfileDevice::Hid
+             : playstation ? ProfileDevice::PlayStation : ProfileDevice::SwitchPro;
   for (int i = 0; i < kProfileActions; ++i) {
     if (values[i].empty()) continue;
     const std::string name = single_control(values[i]);
@@ -110,6 +151,13 @@ DolphinProfile dolphin_profile_read(const std::string& text) {
     bool known = false;
     if (keyboard) {
       known = !name.empty() && key_code(name, &value);
+    } else if (dinput) {
+      known = dinput_control(name, &value);
+      if (!known && name.rfind("Axis ", 0) == 0) continue;   // a stick or slider: read from the device's own axes
+    } else if (playstation || switch_pro) {
+      for (const SdlName& b : kSdl)
+        if (name == b.name) { value = playstation ? b.ds4 : b.swpro; known = true; }
+      if (!known && (name.rfind("Left ", 0) == 0 || name.rfind("Right ", 0) == 0 || name.rfind("Axis ", 0) == 0)) continue;
     } else {
       for (const Name& button : kXInput)
         if (name == button.name) { value = button.value; known = true; }

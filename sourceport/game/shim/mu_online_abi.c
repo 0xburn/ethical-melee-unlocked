@@ -37,10 +37,48 @@ void mu_hud_extras_abi(int slot, int nana_damage, int team)
     }
 }
 
+int mu_meleevs_tag_bind_abi(int port)
+{
+    return mu_host->version >= 41 && mu_host->meleevs_tag_bind != NULL ? mu_host->meleevs_tag_bind(port) : 0;
+}
+
+int mu_launch_room_rules_abi(unsigned char out[3])
+{
+    return mu_host->version >= 42 && mu_host->launch_room_rules != NULL ? (int) mu_host->launch_room_rules(out) : 0;
+}
+
+int mu_meleevs_lobby_abi(void)
+{
+    return mu_host->version >= 41 && mu_host->meleevs_lobby != NULL ? (int) mu_host->meleevs_lobby() : 0;
+}
+
+void mu_meleevs_battle_abi(int on)
+{
+    if (mu_host->version >= 41 && mu_host->meleevs_battle != NULL) {
+        mu_host->meleevs_battle(on);
+    }
+}
+
 void mu_hud_pro_tag_abi(int slot, float dx, float width)
 {
     if (mu_host->version >= 33 && mu_host->hud_pro_tag != NULL) {   /* upstream's version 26 */
         mu_host->hud_pro_tag(slot, dx, width);
+    }
+}
+
+unsigned int mu_rui_flags_abi(void)
+{
+    if (mu_host != NULL && mu_host->version >= 44 && mu_host->redesigned_ui_flags != NULL) {
+        return (unsigned int) mu_host->redesigned_ui_flags();
+    }
+    return 0;
+}
+
+void mu_rui_snapshot_abi(const void* snapshot)
+{
+    if (mu_host != NULL && mu_host->version >= 44 && mu_host->redesigned_ui_snapshot != NULL &&
+        snapshot != NULL) {
+        mu_host->redesigned_ui_snapshot((const MuRedesignedUiSnapshot*) snapshot);
     }
 }
 

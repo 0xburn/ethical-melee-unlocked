@@ -1,6 +1,7 @@
 // GX command processor: decodes the FIFO stream into register state and captured frames.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <unordered_map>
 #include <algorithm>
 #include <atomic>
 #include <functional>
@@ -188,6 +189,12 @@ struct EfbCopy {
   bool efb_alpha;     // the EFB pixel format keeps alpha (RGBA6_Z24); otherwise copies read alpha as 1, as on hardware
   uint32_t clear_color, clear_z;  // ARGB, 24-bit z
   float y_scale;
+  // The live 3D fighter's copy (private token 0xF9 before it, shim/mu_live3d.c): the door slot it
+  // belongs to (-1: an ordinary copy), whether it only clears its rectangle (bit 0 of live_flags) and
+  // what it shows. Such a copy never enters the EFB copy texture map; the backend resolves it into the
+  // slot's live view (live_view.h) or, without a live view, only clears.
+  int8_t live_slot = -1;
+  uint8_t live_flags = 0, live_kind = 0xFF, live_costume = 0, live_seq = 0;
 };
 
 struct FrameCommand {
@@ -350,6 +357,9 @@ void set_arcade_display(ArcadeSource source, uint32_t bits);
 // A player's hand-ported Gecko codes (user_gecko::hand_ports_of_codes), from the game thread: the online
 // ally indicators with the code's own tag, and the PAL stock row (kept by the HUD size slider).
 void set_code_ally_tag(bool on, const std::string& text, bool arrow);
+// That code's tag for a slot this frame (host API 40): 0 none, 1 a name (text: the code's, or YOU), 2 a teammate's
+// heart, 3 an arrow. Online matches only, as the code is.
+int code_tag_for_slot(int slot, std::string* text);
 void set_code_pal_stock(bool on);
 // Without the hitboxes and the combo counter while clean_replay_active(): the look's own picture
 // (its grid, its 2D camera) stays.
@@ -657,7 +667,26 @@ inline bool lightweight_background(const LightweightFilter& e, const Frame& f, c
   if (d.stage_map == kStageMapGrid) return false;
   // Scenery the game itself names (Whispy, Fountain of Dreams' trees, Yoshi's Story's clouds): off
   // whatever its depth, which on those stages is the fighters' own.
-  if (e.backdrop_off && e.have_fighters && d.stage_map != 0xFF && (d.stage_map & 0x80) && lightweight_world_draw(e, d)) return true;
+  if (e.backdrop_off && e.have_fighters && d.stage_map != 0xFF && (d.stage_map & 0x80) && lightweight_world_draw(e, d)) {
+    // But a platform the game files with that scenery stays (1.0.51, a player: Fountain of Dreams' side platforms
+    // vanished at level 2): a flat, wide piece that reaches the fighters' depth. Trees and pillars are tall.
+    const Vertex* pv = d.first_vertex + (size_t)d.vertex_count <= f.vertices.size() ? f.vertices.data() + d.first_vertex : nullptr;
+    if (!pv || d.owner_player != 0xFF || d.skinned || d.vertex_count == 0 || d.vertex_count > 64) return true;
+    float plo[3] = {1e30f, 1e30f, 1e30f}, phi[3] = {-1e30f, -1e30f, -1e30f};
+    for (uint32_t i = 0; i < d.vertex_count; ++i) {
+      const int row = (int)(pv[i].posmtx & 0x3F);
+      if (row + 2 >= 64) return true;
+      const float* m = &d.posMatrices[row * 4];
+      for (int r = 0; r < 3; ++r) {
+        const float c = m[r * 4] * pv[i].pos[0] + m[r * 4 + 1] * pv[i].pos[1] + m[r * 4 + 2] * pv[i].pos[2] + m[r * 4 + 3];
+        if (!std::isfinite(c)) return true;
+        plo[r] = std::min(plo[r], c); phi[r] = std::max(phi[r], c);
+      }
+    }
+    const float wide = phi[0] - plo[0], tall = phi[1] - plo[1];
+    const bool on_plane = phi[2] >= e.fighter_far - 8.0f && plo[2] <= e.fighter_far + 30.0f;
+    return !(on_plane && wide >= 12.0f && tall <= wide * 0.5f && tall <= 20.0f);
+  }
   if (!e.backdrop_off || !e.have_fighters || d.owner_player != 0xFF || d.skinned || !lightweight_world_draw(e, d)) return false;
   // The frame's own vertices: a stage piece is rigid, so the sub-frame solver never rewrites them.
   const Vertex* v = d.first_vertex + (size_t)d.vertex_count <= f.vertices.size() ? f.vertices.data() + d.first_vertex : nullptr;
@@ -715,6 +744,29 @@ inline bool lightweight_background(const LightweightFilter& e, const Frame& f, c
 // uncapped display presents each game frame many times, and the test reads every vertex of a stage piece, so
 // it is decided once (the first present) and reused. -1: not decided yet. Renderer thread only.
 int8_t& lightweight_skip_slot(const Frame& f, size_t index, int level);
+// The same stage piece (DrawCall::identity) keeps its answer across game frames (owner 12-12, Silhouettes: "flashes, stage
+// glitches popping in and out"): the test reads the camera's view, so as the camera moved a piece flipped between drawn
+// and skipped. Once drawn in a match a piece stays drawn; a skipped one waits kLightweightStickyFrames frames. `fresh`:
+// this game frame's own answer (-1 for a copy of a draw: read only). Forgotten outside a match. Renderer thread only.
+inline constexpr int kLightweightStickyFrames = 3;
+inline bool lightweight_sticky(uint64_t identity, int level, bool in_match, int fresh) {
+  // fresh: 0 or 1, this game frame's answer (counted); -1 / -2: a copy's answer no / yes (read only, its own if unknown).
+  struct Piece { bool skip; int against; };
+  static std::unordered_map<uint64_t, Piece> pieces;
+  static int at_level = -1;
+  const bool now = fresh == 1 || fresh == -2;
+  if (!in_match || level != at_level) { pieces.clear(); at_level = level; }
+  if (!identity || !in_match) return now;
+  auto it = pieces.find(identity);
+  if (fresh < 0) return it == pieces.end() ? now : it->second.skip;
+  if (it == pieces.end()) { if (pieces.size() > 20000) pieces.clear(); pieces.emplace(identity, Piece{now, 0}); return now; }
+  Piece& p = it->second;
+  // A piece drawn once this match stays drawn (a platform or floor never blinks out as the camera moves); a skipped
+  // one is drawn after kLightweightStickyFrames frames in a row of being part of the play area.
+  if (!p.skip || now) p.against = 0;
+  else if (++p.against >= kLightweightStickyFrames) { p.skip = false; p.against = 0; }
+  return p.skip;
+}
 // One call per draw in every backend: skip it or not, and count it for the settings hint.
 inline bool skip_for_lightweight(const LightweightFilter& e, const Frame& f, const DrawCall& d) {
   if (e.level <= 0 && !e.backdrop_off) return false;
@@ -728,10 +780,12 @@ inline bool skip_for_lightweight(const LightweightFilter& e, const Frame& f, con
   bool skip;
   if (index < f.draws.size()) {
     int8_t& slot = lightweight_skip_slot(f, index, e.level + (e.backdrop_off ? 16 : 0));
-    if (slot < 0) slot = lightweight_background(e, f, d) ? 1 : 0;
+    if (slot < 0) slot = lightweight_sticky(d.identity, e.level + (e.backdrop_off ? 16 : 0), e.in_match,
+                                            lightweight_background(e, f, d) ? 1 : 0) ? 1 : 0;
     skip = slot != 0;
   } else {
-    skip = lightweight_background(e, f, d);   // a copy of a draw, not the frame's own
+    const bool now = lightweight_background(e, f, d);   // a copy of a draw, not the frame's own
+    skip = d.identity ? lightweight_sticky(d.identity, e.level + (e.backdrop_off ? 16 : 0), e.in_match, -1 - (now ? 1 : 0)) : now;
   }
   lightweight_count(skip);
   return skip;

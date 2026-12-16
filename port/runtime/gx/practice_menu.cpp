@@ -1,3 +1,4 @@
+#include "host_skin.h"
 #include "test_env.h"
 // The Practice menu in Training: one menu model, controller navigation, and four looks.
 //   Main Menu bars: the game's own Main Menu bars (gold rims, the yellow lit bar and its cursor
@@ -296,7 +297,8 @@ bool neural_ghosts() {
 }
 bool ghost_offered(int i, bool neural) {
   if (i < 0 || i >= kGhostCount || !practice_ghosts::kReleased[i]) return false;
-  return neural ? ghost_ai::specialist_available((unsigned)i) : practice_ghosts::kGhosts[i].games > 0;
+  return neural ? ghost_ai::specialist_available((unsigned)i) || phillip_ai::pro_download((unsigned)i).offered
+                : practice_ghosts::kGhosts[i].games > 0;
 }
 // The pro the CPU plays as now, or "".
 // "Stronger Pro AI": the setting as a menu byte, and the pro the question is about.
@@ -325,6 +327,9 @@ int css_kind_of(const char* name) {
   static const char* const kNames[] = {"Captain Falcon", "Donkey Kong", "Fox", "Mr. Game & Watch", "Kirby", "Bowser",
       "Link", "Luigi", "Mario", "Marth", "Mewtwo", "Ness", "Peach", "Pikachu", "Ice Climbers", "Jigglypuff",
       "Samus", "Yoshi", "Zelda", "Sheik", "Falco", "Young Link", "Dr. Mario", "Roy", "Pichu", "Ganondorf"};
+  // Sheik is not on the select (Melee folds her into Zelda): training against Jmook asked for kind 19 and got another
+  // fighter (therajah 12-11). Zelda is asked for; a CPU whose pro plays Sheik starts as Sheik (mu_cpu_pro_plays_sheik).
+  if (name && std::strcmp(name, "Sheik") == 0) return 18;
   for (int i = 0; i < (int)(sizeof kNames / sizeof kNames[0]); ++i)
     if (name && std::strcmp(name, kNames[i]) == 0) return i;
   return -1;
@@ -813,6 +818,20 @@ std::vector<Row> rows_for(Page p) {
           rows.push_back(action_row(gh.name, kActGhost + i, "Locked", about, false));
           continue;
         }
+        // A newer pro the zip does not carry (owner 12-05: the zip stays its size): picked, he downloads.
+        const phillip_ai::ProDownload dl = neural && !ghost_ai::specialist_available((unsigned)i)
+                                               ? phillip_ai::pro_download((unsigned)i) : phillip_ai::ProDownload{};
+        if (dl.offered) {
+          char value[48], label[64];
+          if (dl.downloading) std::snprintf(label, sizeof label, "Downloading %s", gh.name);
+          else std::snprintf(label, sizeof label, "%s", gh.name);
+          std::snprintf(value, sizeof value, dl.downloading ? "..." : dl.failed ? "Try again" : "Download, about %.0f MB", dl.mb);
+          std::snprintf(about, sizeof about, "Phillip's AI playing %s as %s. Pick him to download him (about %.0f MB, checked); "
+                        "he is ready to pick when the download ends.%s", gh.character, gh.name, dl.mb,
+                        dl.failed ? " The last try did not finish." : "");
+          rows.push_back(action_row(label, kActGhost + i, value, about, !dl.downloading));
+          continue;
+        }
         if (neural && phillip_ai::available((unsigned)i))
           std::snprintf(about, sizeof about, "Phillip's AI playing %s as %s, from %s's games and self-play. "
                         "Training starts again with the CPU as %s.", gh.character, gh.name, gh.name, gh.character);
@@ -1066,6 +1085,8 @@ void press(Page p, Row& r, Result& out) {
   }
   if (r.action >= kActGhost && r.action < kActGhost + 100) {
     const int pro = r.action - kActGhost;
+    if (neural_ghosts() && !ghost_ai::specialist_available((unsigned)pro) && phillip_ai::start_pro_download((unsigned)pro))
+      return;   // downloading: the row says so, and he is picked from it once he is here
     // Keep Training unchanged until the player answers the download question. Restarting here
     // closes the Practice menu, so the question would disappear before it could be answered.
     if (neural_ghosts() && phillip_ai::stronger_choice() == phillip_ai::kStrongerAsk && stronger_offered(pro)) {
@@ -1145,6 +1166,19 @@ void keyboard_finish(Result& out) {
 }
 
 void keyboard_input(const Input& in, Result& out) {
+  const auto add = [](char c) { if (g_kb_text.size() < 16) g_kb_text.push_back(c); };
+  if (g_f.keyboard) {
+    for (ImWchar c : ImGui::GetIO().InputQueueCharacters) {
+      const char u = (char)std::toupper((int)c);
+      if (c < 128 && u && std::strchr(kKeys, u)) add(u);
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_Backspace, true) && !g_kb_text.empty()) g_kb_text.pop_back();
+    // Enter submits the typed code rather than selecting the highlighted grid key.
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
+      keyboard_finish(out);
+      return;
+    }
+  }
   // The grid: 3 rows of 13 characters (the last row 11), then Delete, Paste, OK.
   int& k = g_kb_cursor;
   const int row = k < kKeyCount ? k / kKeyCols : 3;
@@ -1160,7 +1194,6 @@ void keyboard_input(const Input& in, Result& out) {
     else if (row > 0) k -= kKeyCols;
     else k = kKeyCount + std::min(2, k / 5);
   }
-  const auto add = [](char c) { if (g_kb_text.size() < 16) g_kb_text.push_back(c); };
   if (in.a) {
     if (k < kKeyCount) add(kKeys[k]);
     else if (k == kKeyCount) { if (!g_kb_text.empty()) g_kb_text.pop_back(); }
@@ -1172,13 +1205,6 @@ void keyboard_input(const Input& in, Result& out) {
   if (in.y) { if (!g_kb_text.empty()) g_kb_text.pop_back(); }
   if (in.start) keyboard_finish(out);
   if (in.b) { if (!g_kb_text.empty()) g_kb_text.pop_back(); else pop(); }
-  if (g_f.keyboard) {
-    for (ImWchar c : ImGui::GetIO().InputQueueCharacters) {
-      const char u = (char)std::toupper((int)c);
-      if (c < 128 && u && std::strchr(kKeys, u)) add(u);
-    }
-    if (ImGui::IsKeyPressed(ImGuiKey_Backspace, true) && !g_kb_text.empty()) g_kb_text.pop_back();
-  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1990,7 +2016,9 @@ double g_hint_since = -1.0;
 double g_banner_drawn = -100.0;   // ImGui time the searching banner was last drawn (draw_search_banner)
 void draw_intro(ImDrawList* dl, const Frame& f) {
   if (!f.hint) { g_hint_since = -1.0; return; }
-  if (f.time - g_banner_drawn < 0.5) return;   // the searching banner holds the top of the screen
+  // The searching banner holds the top centre: the corner hint goes under it (owner 12-01: warming up with a
+  // search on, there was never a word about the controls).
+  const bool under_banner = f.time - g_banner_drawn < 0.5;
   if (f.warmup.active && f.warmup.in_small_window) return;   // Training as the room's small window
   // The search-again question comes first; the introduction starts once it is answered.
   if (g_hint_since < 0.0 || !f.search.offer.empty()) g_hint_since = f.time;
@@ -2033,7 +2061,7 @@ void draw_intro(ImDrawList* dl, const Frame& f) {
                      : neural_ghosts() ? "S:+|U:+|Z:Practice menu: Fight a pro, find a match"
                                        : "S:+|U:+|Z:Find a match, practice menu";
   const float hw = hints(dl, 0, 0, u, spec, alpha, false);
-  hints(dl, f.game_x1 - hw - 8 * u, f.game_y0 + 30 * u, u, spec, alpha);
+  hints(dl, f.game_x1 - hw - 8 * u, f.game_y0 + (under_banner ? 92 : 30) * u, u, spec, alpha);
 }
 
 // While closed, the gold look keeps the search on screen as one lit bar at the top right.
@@ -2477,6 +2505,7 @@ ReplayPanel replay_panel(int style, const Frame& f, const ReplayPanelIn& panel_i
   g_f = f;
   g_c = practice_cpu::config();
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  gx::host_skin::Recolor palette(dl);   // Redesigned UI: Main Stage tokens (6.15); no-op otherwise
   font_ready();
   static bool was_open = false;
   if (!f.open) { was_open = false; return out; }
@@ -2562,6 +2591,7 @@ Result frame(int style, const Frame& f) {
   g_c = practice_cpu::config();
   g_c_changed = false;
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  gx::host_skin::Recolor palette(dl);   // Redesigned UI: Main Stage tokens (6.15); no-op otherwise
   font_ready();
   // Tests: MELEE_TEST_PRACTICE_MENU=<page>,<cursor> opens straight on a page.
   static bool test_done = false;
@@ -2622,13 +2652,19 @@ Result frame(int style, const Frame& f) {
     {
       // A stronger Pro AI just finished downloading: it plays from the next match, so say how to get it
       // now (owner 11-24: players kept fighting the lighter AI and judged the pros by it). Six seconds.
+      // Once a session (owner 12-01: "this keeps popping up even after I backed out and go back in"): the pros
+      // download one after another, and each one finishing used to show it again.
       static int seen = 0;
+      static bool told = false;
       static double since = -1.0;
       const int now = phillip_ai::installed_this_session();
       if (now != seen) {
         seen = now;
-        since = f.time;
-        host::log("practice menu: stronger Pro AI downloaded; told the player to back out and come back in");
+        if (!told) {
+          told = true;
+          since = f.time;
+          host::log("practice menu: stronger Pro AI downloaded; told the player to back out and come back in");
+        }
       }
       if (since >= 0.0 && f.time - since < 6.0) {
         Notice n;
@@ -2995,6 +3031,7 @@ void draw_search_banner(const SearchBanner& b, float dw, float dh, float x0, flo
   if (b.stage == 0 || x1 <= x0 || y1 <= y0) return;
   if (!font_ready()) return;
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  gx::host_skin::Recolor palette(dl);   // Redesigned UI: Main Stage tokens (6.15); no-op otherwise
   const Geo g = geo_of(dw, dh, x0, y0, x1, y1);
   if (banner_in(b) <= 0.001f) return;
   g_banner_drawn = ImGui::GetTime();
@@ -3006,8 +3043,102 @@ void draw_search_banner(const SearchBanner& b, float dw, float dh, float x0, flo
   }
 }
 
+namespace {
+// A stock icon from the player's disc (the same art the HUD uses), kept for the overlay.
+ImTextureData* strip_stock(int character) {
+  struct T { ImTextureData* tex = nullptr; double tried = -1.0; ImGuiContext* context = nullptr; };
+  static std::map<int, T> cache;
+  if (character < 0 || character > 25) return nullptr;
+  T& t = cache[character];
+  // The HUD file's icons load on the first ask: an empty answer is asked again (twice a second), never kept.
+  if (!t.tex && (t.tried < 0.0 || ImGui::GetTime() - t.tried > 0.5)) {
+    t.tried = ImGui::GetTime();
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    const bool got = host::cosmetics::standard_stock_icon(character, 0, &rgba, &w, &h);
+    if (got && w > 0 && h > 0 && rgba.size() >= (size_t)w * h * 4) {
+      t.tex = IM_NEW(ImTextureData)();
+      t.tex->Create(ImTextureFormat_RGBA32, w, h);
+      std::memcpy(t.tex->GetPixels(), rgba.data(), (size_t)w * h * 4);
+      t.tex->UsedRect = ImTextureRect{0, 0, (unsigned short)w, (unsigned short)h};
+    }
+  }
+  if (t.tex) gx::keep_user_texture(t.tex, t.context);
+  return t.tex;
+}
+}  // namespace
+
+// The room's match in the searching pill's place and look (look_pill): the dot, then each side's stock icons (one per
+// stock left), name and damage, VS between the sides, and UP NEXT (or YOUR TURN and its countdown, green as OPPONENT
+// FOUND is) in the timer's slot.
+void draw_room_strip(const RoomStrip& r, float dw, float dh, float x0, float y0, float x1, float y1) {
+  if (r.stage == 0 || r.players.empty() || x1 <= x0 || y1 <= y0 || !font_ready()) return;
+  ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  gx::host_skin::Recolor palette(dl);
+  const Geo g = geo_of(dw, dh, x0, y0, x1, y1);
+  SearchBanner place;   // the pill's own height, place and slide-in
+  place.stage = 1; place.shown_ms = r.shown_ms; place.scene_major = r.scene_major; place.scene_minor = r.scene_minor;
+  const float in = banner_in(place);
+  if (in <= 0.001f) return;
+  g_banner_drawn = ImGui::GetTime();
+  const bool turn = r.stage == 2;
+  float h = g.h * 0.042f, px = h * 0.55f;
+  const size_t half = (r.players.size() + 1) / 2;
+  const std::string slot = turn ? (r.countdown_ms > 0 ? "YOUR TURN  " + std::to_string((r.countdown_ms + 999) / 1000) : std::string("YOUR TURN"))
+                                : r.up_next ? std::string("UP NEXT") : std::string();
+  // One run: [dot] side A ... VS ... side B [slot]. Each player: icons, name, damage.
+  const auto measure = [&](float hh, float pp, bool draw, float xs, float cy, float a) {
+    const float pad = hh * 0.42f, dot = hh * 0.36f, gap = hh * 0.40f, icon = hh * 0.62f, step = icon * 0.86f;
+    float x = xs + pad + dot + gap;
+    for (size_t i = 0; i < r.players.size(); ++i) {
+      if (i == half) {   // between the sides
+        const float vw = text_width(pp * 0.8f, "VS");
+        if (draw) text(dl, x, text_y_centered(cy, pp * 0.8f), pp * 0.8f, with_alpha(IM_COL32(170, 175, 205, 255), a), "VS", 0.0f, true);
+        x += vw + gap;
+      }
+      const RoomStripPlayer& p = r.players[i];
+      ImTextureData* tex = strip_stock(p.character);
+      for (int s = 0; s < std::max(0, std::min(p.stocks, 4)); ++s) {
+        if (draw && tex) dl->AddImage(tex->GetTexRef(), ImVec2(x + s * step, cy - icon * 0.5f), ImVec2(x + s * step + icon, cy + icon * 0.5f), ImVec2(0, 0), ImVec2(1, 1), with_alpha(IM_COL32_WHITE, a));
+      }
+      x += (p.stocks > 0 ? (std::min(p.stocks, 4) - 1) * step + icon : 0.0f) + gap * 0.5f;
+      if (draw) text(dl, x, text_y_centered(cy, pp), pp, with_alpha(kWhite, a), p.name.c_str(), 0.0f, true);
+      x += text_width(pp, p.name.c_str()) + gap * 0.5f;
+      const std::string pc = std::to_string(p.percent) + "%";
+      const ImU32 pc_col = p.percent < 60 ? IM_COL32(255, 255, 255, 255) : p.percent < 120 ? IM_COL32(255, 190, 90, 255) : IM_COL32(255, 110, 80, 255);
+      if (draw) text(dl, x, text_y_centered(cy, pp), pp, with_alpha(pc_col, a), pc.c_str(), 0.0f, true);
+      x += text_width(pp, pc.c_str()) + gap;
+    }
+    if (!slot.empty()) {
+      if (draw) text(dl, x, text_y_centered(cy, pp), pp, with_alpha(turn ? IM_COL32(150, 255, 170, 255) : IM_COL32(255, 206, 80, 255), a), slot.c_str(), 0.0f, true);
+      x += text_width(pp, slot.c_str());
+    } else x -= gap;
+    return x + pad - xs;
+  };
+  const float room = std::min(g.w, g.dw) - 16.0f * g.u;
+  if (measure(h, px, false, 0, 0, 0) > room) { const float k = room / measure(h, px, false, 0, 0, 0); h *= k; px *= k; }
+  const float w = measure(h, px, false, 0, 0, 0);
+  const float rest = rest_top(g, place, h);
+  const float top = std::floor(rest - (rest + h + 4.0f) * (1.0f - in));
+  const float cx = (g.x0 + g.x1) * 0.5f;
+  const float left = std::floor(std::clamp(cx - w * 0.5f, 2.0f, std::max(2.0f, g.dw - w - 2.0f))), right = left + w;
+  const float cy = top + h * 0.5f, a = clamp01(in * 1.4f);
+  dl->AddRectFilled(ImVec2(left + 1.5f * g.u, top + 2.0f * g.u), ImVec2(right + 1.5f * g.u, top + h + 2.0f * g.u), with_alpha(IM_COL32(0, 0, 0, 90), a), h * 0.5f);
+  dl->AddRectFilled(ImVec2(left, top), ImVec2(right, top + h), with_alpha(IM_COL32(16, 18, 34, 215), a), h * 0.5f);
+  dl->AddRect(ImVec2(left, top), ImVec2(right, top + h), with_alpha(turn ? IM_COL32(70, 220, 120, 255) : IM_COL32(90, 100, 150, 255), a), h * 0.5f, 0,
+              std::max(1.0f, 1.4f * g.u));
+  const float pad = h * 0.42f, dot = h * 0.36f;
+  const float pulse = 0.5f + 0.5f * std::sin((float)r.clock_ms * 0.0063f);
+  const ImU32 dot_col = turn ? IM_COL32(70, 220, 120, 255) : IM_COL32(255, 206, 30, 255);
+  const ImVec2 dc(left + pad + dot * 0.5f, cy);
+  dl->AddCircleFilled(dc, dot * (0.62f + 0.18f * (turn ? 1.0f : pulse)), with_alpha((dot_col & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 70), a), 20);
+  dl->AddCircleFilled(dc, dot * 0.42f, with_alpha(dot_col, a), 18);
+  measure(h, px, true, left, cy, a);
+}
+
 void draw_notice(const Notice& n, float dw, float dh, float x0, float y0, float x1, float y1, float top_frac) {
   if (x1 <= x0 || y1 <= y0 || !font_ready()) return;
+  gx::host_skin::Recolor palette(ImGui::GetBackgroundDrawList());   // Redesigned UI (6.15)
   notice_plate(ImGui::GetBackgroundDrawList(), geo_of(dw, dh, x0, y0, x1, y1), n, top_frac);
 }
 
@@ -3015,6 +3146,7 @@ void draw_keep_ask(const KeepAsk& k, float dw, float dh, float x0, float y0, flo
   (void)dh;
   if (x1 <= x0 || y1 <= y0 || !font_ready()) return;
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  gx::host_skin::Recolor palette(dl);   // Redesigned UI: Main Stage tokens (6.15); no-op otherwise
   const Geo g = geo_of(dw, dh, x0, y0, x1, y1);
   const float u = g.u;
   const float in = ease((float)k.shown_ms / 260.0f);

@@ -37,6 +37,9 @@ enum class TrueAspect { Wide16_9 = 0, Wide16_10 = 1, Custom = 2, FitWindow = 3 }
 constexpr float kTrueAspectMax = 64.0f / 27.0f;
 constexpr float kTrueAspectMin = 4.0f / 3.0f;
 
+// Automatic internal resolution's ceiling on Intel integrated graphics (a chosen resolution is kept as chosen).
+constexpr int kIntelAutoScaleMax = 2;
+
 struct RenderOptions {
   bool prewarm_only = false;   // device and startup caches only; never present or start the game
   // The decompiled Source Port shares the host UI and renderers with Legacy, but it does not run
@@ -44,6 +47,8 @@ struct RenderOptions {
   // in presentation defaults without changing the user's saved Legacy settings.
   bool native_source = false;
   RenderApi api = RenderApi::D3D12;   // --backend d3d11|d3d12, or "backend" in port-settings.ini
+  bool api_chosen = false;            // the player picked the backend in the settings: kept as is, never switched for them
+  int shffl_online_dpad = 0;  // Game sees all directions, only Up, or none. SHFFL always reads raw input.
   int audio_mode = 0;              // 0 Auto (adaptive, remembered per device), 1 Low latency (fixed), 2 Exclusive, 3 ASIO
   std::string audio_asio_driver;   // ASIO driver name (HKLM\SOFTWARE\ASIO); used in mode 3 only
   int audio_asio_buffer = 0;       // ASIO buffer in frames; 0 = the driver's preferred size
@@ -99,8 +104,33 @@ struct RenderOptions {
   bool settings_menu_sounds = false;
   bool settings_custom_color_enabled = false;
   std::array<float, 3> settings_custom_color{0.96f, 0.15f, 0.52f};
-  int overlay_style = 0;          // 0: Clean side, 1: Icon tiles, 2: GD Melee, 3: Radial, 4: Wide tabs, 5: Simple, 6: Classic (legacy)
-  std::array<int, 7> overlay_palettes{}; // independent palette (0 classic, 1-3 alternate) for each appearance
+  int overlay_style = 0;          // 0: Clean side, 1: Icon tiles, 2: GD Melee, 3: Radial, 4: Wide tabs, 5: Simple, 6: Classic (legacy), 7: Legacy Old, 8: Redesigned
+  std::array<int, 9> overlay_palettes{}; // independent palette (0 classic, 1-3 alternate) for each appearance
+  // Optional Redesigned UI refresh (inspired by Dave Abarra's "Melee Redesigned").
+  // Off by default so retail Melee UI stays untouched unless opted in. Display only; safe online.
+  bool redesigned_ui = false;
+  bool redesigned_ui_hud = true;
+  bool redesigned_ui_pause = true;
+  bool redesigned_ui_menus = true;
+  bool redesigned_ui_select = true;
+  // The live 3D fighter in the select's doors (docs/redesigned-ui/live-3d.md), with the select on.
+  // Off by default (owner, 2026-12-05): the still portrait reads better; the F1 toggle turns it on.
+  bool redesigned_ui_live3d = false;
+  int redesigned_ui_hud_layout = 1;   // 0: centre (1v1 plates together at the bottom centre), 1: columns (default), 2: 4:3 pillarboxed gutter
+  int redesigned_ui_hud_size = 0;     // 0: standard (default), 1: compact (two-row plates, smaller timer, one-line notifications top right)
+  int redesigned_ui_motion = 0;       // 0: full, 1: reduced, 2: off
+  // The start screen: 0 Random (a different one on each visit of the title, never twice in a row),
+  // else the screen + 1 (1 Round 2, 2 Classic, 3 Blade cut, 4 Challenger, 5 Roster wall, 6 Now on stage).
+  int redesigned_ui_title_screen = 0;
+  int redesigned_ui_title_last = -1;  // the last start screen shown (0..5; -1 none): the next pick skips it
+  bool redesigned_ui_delta_chip = true;
+  bool redesigned_ui_colorblind = false;  // Okabe-Ito high-contrast colour-blind safe port palette (DIRECTION 6.13)
+  // Turning the Redesigned UI on also picks its matching F1 theme (style 8) and True widescreen
+  // 16:9, once (apply_redesigned_ui_defaults). A later choice of 4:3 or another theme stays. These
+  // hold what was there before, so turning the Redesigned UI off again puts it back.
+  bool redesigned_ui_defaults = false;  // the defaults above were applied for this "on"
+  int redesigned_ui_prev_style = -1;    // the F1 appearance before; -1: none to put back
+  int redesigned_ui_prev_view = -1;     // the widescreen choice before (pack_redesigned_view); -1: none
   int settings_transparency = 0;  // percent of the settings layer's alpha removed, 0..65
   int stock_hud_scale = 100;       // percent of the original stock HUD root scale
   int damage_hud_scale = 100;      // percent of the original damage HUD root scale
@@ -253,6 +283,9 @@ struct RenderOptions {
   // "Freeze Final Destination" (Game tab, ini key freeze_fd, both engines): the background stays on
   // its first form, with no transformations or white flash. The player's own, online too.
   bool freeze_fd = false;
+  // MeleeVS Tag Battle "Tag Bind" per controller port (Game tab, ini keys tag_bind0..3): the extra
+  // button that tags, a kTagBind* value (0 off, 1 A ... 11 D-pad right). Offline only for now.
+  int tag_bind[4] = {0, 0, 0, 0};
   static bool& live_freeze_fd() { static bool value = false; return value; }
   // "Hide KO explosions" (Video tab, ini key hide_ko_explosions, both engines): the blast-zone
   // explosion runs out of sight, so the match is unchanged (host::g_hide_ko_explosions). The player's
@@ -302,6 +335,7 @@ struct RenderOptions {
   // host::early_input::set_enabled when the file is read and when the toggle changes. On by default
   // (owner 11-22); 1.0.2 to 1.0.5 saved it off for everyone under early_inputs2, which is not read.
   bool early_inputs = true;
+  bool skip_wii_matches = false;   // owner 12-12: Ranked / Unranked never play opponents on Melee for the Wii
   // Variable online delay (owner 11-24: an option, off by default): the online late read, one frame less
   // than the chosen delay when the ping leaves room (slippi_online.cpp late_read). Ini key late_read.
   bool online_late_read = false;
@@ -429,6 +463,9 @@ struct RenderOptions {
   std::string frame_times; // optional buffered CSV of CPU presentation timing
   SubFrameMode subframe = SubFrameMode::Authored;   // Predict ahead
   static std::atomic<bool>& live_clean_replays() { static std::atomic<bool> value{false}; return value; }
+  // A replay rendered to a file (--output-directory: slp2mp4 and Replays page > Export video): clean whatever the
+  // player's Clean replays switch says, so the viewer's buttons and our overlays are not in the video.
+  static std::atomic<bool>& force_clean_replays() { static std::atomic<bool> value{false}; return value; }
   int efb_scale = 0;          // internal resolution multiplier; 0 = auto (integer scale covering the window, like Dolphin "Auto (Window Size)")
   int window_w = 1280, window_h = 960;  // initial client size
   // The player picked a fixed window size ("window WxH" in the ini, or --window): the panel keeps
@@ -523,6 +560,12 @@ struct RenderOptions {
 // header existed. It is the same object type, not a second settings layout.
 using D3D12Options = RenderOptions;
 
+// Intel integrated graphics start the default Direct3D 12 on Vulkan (Capri, bug 40), never a backend the player
+// picked in the settings (api_chosen, bug 50) and never with MELEE_KEEP_D3D12 set.
+inline bool intel_vulkan_switch_applies(const RenderOptions& o, bool intel_integrated_first, bool keep_d3d12) {
+  return o.api == RenderApi::D3D12 && !o.prewarm_only && !o.api_chosen && !keep_d3d12 && intel_integrated_first;
+}
+
 // Sub-frame animation only means anything when the display shows more frames than the simulation
 // produces. At a cap of 60 or below there is one presented frame per 60 Hz tick either way, so
 // re-posing buys no smoothness at all and costs three things: the solver's time, a frame of display
@@ -575,6 +618,49 @@ inline float presented_aspect(const RenderOptions& options, int client_w, int cl
       if (options.widescreen) return 16.0f / 9.0f;
       return options.true_widescreen ? true_widescreen_aspect(options, client_w, client_h) : 73.0f / 60.0f;
   }
+}
+
+// The Redesigned UI's defaults (owner, 2026-12-05): when a player turns the Redesigned UI on, F1 wears
+// the matching Redesigned theme and the game runs in True widescreen, the renderer's own wider camera
+// (display only, so it is safe online and in replays; no Gecko code and no guest memory written).
+// Applied once per "on": a player who then picks 4:3 or another theme keeps that choice. Turning the
+// Redesigned UI off puts back what was there before, if the player did not change it since.
+// The widescreen choice in one number: bit 0 True widescreen, bits 1-2 its shape, bits 3-5 Aspect.
+inline int pack_redesigned_view(bool true_widescreen, TrueAspect shape, AspectMode aspect) {
+  return (true_widescreen ? 1 : 0) | ((int)shape & 3) << 1 | ((int)aspect & 7) << 3;
+}
+inline int redesigned_widened_view(int before) {
+  const bool on = (before & 1) != 0;
+  const TrueAspect shape = on ? (TrueAspect)((before >> 1) & 3) : TrueAspect::Wide16_9;   // a wide shape already chosen stays
+  AspectMode aspect = (AspectMode)((before >> 3) & 7);
+  // Native 73:60 and Force 4:3 would show the wider world squeezed into a 4:3 picture.
+  if (aspect == AspectMode::Native || aspect == AspectMode::Force4_3) aspect = AspectMode::Auto;
+  return pack_redesigned_view(true, shape, aspect);
+}
+inline void apply_redesigned_ui_defaults(RenderOptions& o, bool on) {
+  constexpr int kRedesignedStyle = 8;
+  const int view = pack_redesigned_view(o.true_widescreen && !o.widescreen, o.true_aspect, o.aspect);
+  const auto set_view = [&o](int v) {
+    o.widescreen = false;   // the Slippi Gecko code and True widescreen would widen twice
+    o.true_widescreen = (v & 1) != 0;
+    o.true_aspect = (TrueAspect)((v >> 1) & 3);
+    o.aspect = (AspectMode)((v >> 3) & 7);
+  };
+  if (on) {
+    if (o.redesigned_ui_defaults) return;
+    o.redesigned_ui_defaults = true;
+    o.redesigned_ui_prev_style = o.overlay_style == kRedesignedStyle ? -1 : o.overlay_style;
+    o.overlay_style = kRedesignedStyle;
+    const int widened = redesigned_widened_view(view);
+    o.redesigned_ui_prev_view = widened == view ? -1 : view;
+    set_view(widened);
+    return;
+  }
+  if (!o.redesigned_ui_defaults) return;
+  o.redesigned_ui_defaults = false;
+  if (o.redesigned_ui_prev_style >= 0 && o.overlay_style == kRedesignedStyle) o.overlay_style = o.redesigned_ui_prev_style;
+  if (o.redesigned_ui_prev_view >= 0 && view == redesigned_widened_view(o.redesigned_ui_prev_view)) set_view(o.redesigned_ui_prev_view);
+  o.redesigned_ui_prev_style = o.redesigned_ui_prev_view = -1;
 }
 
 // Ask the renderer to write the next `frames` presented frames to capture/blink_<n>.ppm. Bound to

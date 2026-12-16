@@ -3,6 +3,7 @@
 #define NOMINMAX
 #include "test_env.h"
 #include "cosmetic_mods.h"
+#include "stock_icon_cache.h"
 #include "disc_costume_metadata.h"
 #include "gameplay_policy.h"
 #include "stage_dat_safety.h"
@@ -116,7 +117,9 @@ constexpr const char* kDiscChanged = "disc file missing or changed";
 struct Profile {
   bool enabled = true;
   bool random_stage_skins = false;
-  std::map<std::string, bool> stage_packs_off;   // packs whose stage skins stay out of the random pick
+  // Packs whose stage skins are in the random pick (owner 12-01: "they shouldn't be checked in the first place"):
+  // a pack is out until the player ticks it. Saved as stage_packs_on; an older profile's stage_packs_off is dropped.
+  std::map<std::string, bool> stage_packs_on;
   uint64_t generation = 1;
   std::map<std::string, std::string> selections;
 };
@@ -553,11 +556,11 @@ json catalog_json_locked() {
   return root;
 }
 
-// Optional in the file: a profile written before the switch existed has every pack in the pick.
+// Optional in the file: no list means no pack in the pick.
 void load_stage_packs_off(const json& profile, Profile* out) {
-  const auto off = profile.find("stage_packs_off");
-  if (off == profile.end() || !off->is_array()) return;
-  for (const auto& pack : *off) if (pack.is_string()) out->stage_packs_off[pack.get<std::string>()] = true;
+  const auto on = profile.find("stage_packs_on");
+  if (on == profile.end() || !on->is_array()) return;
+  for (const auto& pack : *on) if (pack.is_string()) out->stage_packs_on[pack.get<std::string>()] = true;
 }
 
 json profile_json_locked() {
@@ -566,9 +569,9 @@ json profile_json_locked() {
   root["name"] = "Default";
   root["enabled"] = g_profile.enabled;
   root["random_stage_skins"] = g_profile.random_stage_skins;
-  if (!g_profile.stage_packs_off.empty()) {
-    root["stage_packs_off"] = json::array();
-    for (const auto& pack : g_profile.stage_packs_off) root["stage_packs_off"].push_back(pack.first);
+  if (!g_profile.stage_packs_on.empty()) {
+    root["stage_packs_on"] = json::array();
+    for (const auto& pack : g_profile.stage_packs_on) root["stage_packs_on"].push_back(pack.first);
   }
   root["generation"] = g_profile.generation;
   root["selections"] = json::object();
@@ -5785,7 +5788,7 @@ static size_t stage_extent_locked(const std::string& target, const std::vector<F
   for (const auto& original : originals) extent = std::max(extent, original.size());
   for (const auto& asset : g_assets) {
     if (!asset.info.available || asset.info.kind != "stage_visual" || selection_key(asset) != target) continue;
-    if (asset.source_kind == kDiscSource && g_profile.stage_packs_off.count(asset.source_id)) continue;
+    if (asset.source_kind == kDiscSource && !g_profile.stage_packs_on.count(asset.source_id)) continue;
     std::string error;
     const auto bytes = load_runtime_asset_locked(asset, &error);
     if (bytes.empty()) continue;
@@ -6255,7 +6258,7 @@ static void publish_locked(uint8_t* fst, uint32_t fst_size, const std::string* o
     std::map<std::string, bool> stages;
     for (const auto& asset : g_assets)
       if (asset.info.available && asset.info.kind == "stage_visual" &&
-          (g_profile.random_stage_skins ? !(asset.source_kind == kDiscSource && g_profile.stage_packs_off.count(asset.source_id))
+          (g_profile.random_stage_skins ? !(asset.source_kind == kDiscSource && !g_profile.stage_packs_on.count(asset.source_id))
                                         : session_stage_record(asset)))
         stages[selection_key(asset)] = true;
     for (const auto& stage : stages) {
@@ -7270,16 +7273,20 @@ std::vector<StagePackInfo> stage_packs() {
   std::map<std::string, std::map<std::string, bool>> stages;   // pack key -> stages it has a skin for
   for (const auto& asset : g_assets) {
     if (asset.info.kind != "stage_visual" || asset.source_kind != kDiscSource) continue;
-    auto at = index.find(asset.source_id);
+    // One row per pack name: the same disc imported twice (two source ids) is one pack (owner 12-01: each was listed
+    // twice). The row's key is the first id; its switch sets every id of that name (set_stage_pack_random).
+    const std::string by_name = lower(asset.source_name);
+    auto at = index.find(by_name);
     if (at == index.end()) {
       StagePackInfo pack;
       pack.key = asset.source_id; pack.name = asset.source_name;
-      pack.random = !g_profile.stage_packs_off.count(pack.key);
+      pack.random = g_profile.stage_packs_on.count(pack.key) != 0;
       out.push_back(std::move(pack));
-      at = index.emplace(asset.source_id, out.size() - 1).first;
+      at = index.emplace(by_name, out.size() - 1).first;
     }
+    if (g_profile.stage_packs_on.count(asset.source_id)) out[at->second].random = true;
     ++out[at->second].skins;
-    stages[asset.source_id][asset.info.target_path] = true;
+    stages[out[at->second].key][asset.info.target_path] = true;
   }
   for (auto& pack : out) pack.stages = (uint32_t)stages[pack.key].size();
   std::stable_sort(out.begin(), out.end(), [](const StagePackInfo& a, const StagePackInfo& b) {
@@ -7293,11 +7300,18 @@ bool set_stage_pack_random(const std::string& pack_key, bool enabled, std::strin
   if (!error) error = &local;
   std::lock_guard<std::mutex> lock(g_mutex);
   if (!mutable_profile_locked(error)) return false;
-  if (enabled == !g_profile.stage_packs_off.count(pack_key)) return true;
-  const auto previous = g_profile.stage_packs_off;
-  if (enabled) g_profile.stage_packs_off.erase(pack_key);
-  else g_profile.stage_packs_off[pack_key] = true;
-  if (!save_profile_locked(error)) { g_profile.stage_packs_off = previous; return false; }
+  // Every source of the same name (stage_packs shows them as one row).
+  std::string name;
+  for (const auto& asset : g_assets) if (asset.source_id == pack_key) { name = lower(asset.source_name); break; }
+  std::vector<std::string> keys{pack_key};
+  if (!name.empty())
+    for (const auto& asset : g_assets)
+      if (asset.source_kind == kDiscSource && lower(asset.source_name) == name &&
+          std::find(keys.begin(), keys.end(), asset.source_id) == keys.end()) keys.push_back(asset.source_id);
+  const auto previous = g_profile.stage_packs_on;
+  for (const auto& key : keys) { if (enabled) g_profile.stage_packs_on[key] = true; else g_profile.stage_packs_on.erase(key); }
+  if (g_profile.stage_packs_on == previous) return true;
+  if (!save_profile_locked(error)) { g_profile.stage_packs_on = previous; return false; }
   g_message = enabled ? "That pack's stage skins are in the random pick from the next match." :
                         "That pack's stage skins stay out of the random pick from the next match.";
   return true;
@@ -7354,7 +7368,7 @@ RepublishResult plan_stage_skin(uint8_t* fst, uint32_t fst_size, const std::stri
     for (const auto& asset : g_assets) {
       if (!asset.info.available || asset.info.kind != "stage_visual" || selection_key(asset) != target) continue;
       if (session ? !session_stage_record(asset)
-                  : asset.source_kind == kDiscSource && g_profile.stage_packs_off.count(asset.source_id) != 0) continue;
+                  : asset.source_kind == kDiscSource && g_profile.stage_packs_on.count(asset.source_id) == 0) continue;
       std::string error;
       const auto bytes = load_runtime_asset_locked(asset, &error);
       if (bytes.empty()) continue;
@@ -7593,6 +7607,21 @@ bool online_active() {
   if (test_forms) return true;
   const OnlineProbe probe = g_online_probe.load();
   return probe && probe();
+}
+bool costume_drawable_online(const std::vector<uint8_t>& clean, const std::vector<uint8_t>& candidate, std::string* detail) {
+  std::string why;
+  if (!costume_online_matches(clean, candidate, &why)) { if (detail) *detail = why; return false; }
+  uint32_t standard = 0, bones = 0;
+  if (costume_parts_fit(clean, candidate, &standard, &bones) == CostumeParts::Differ) {
+    if (detail) *detail = "the skin's bones do not line up with the fighter's";
+    return false;
+  }
+  if (costume_missing_texture_anim(clean, candidate) >= 0) {
+    if (detail) *detail = "it lacks a texture animation the disc's costume has";
+    return false;
+  }
+  if (detail) *detail = why;
+  return true;
 }
 std::shared_ptr<const std::vector<uint8_t>> costume_visual(const std::string& file_name) {
   // Offline the skin is the costume itself, except one whose bones do not fill the fighter's parts
@@ -8270,13 +8299,13 @@ bool merge_fighter_sounds(const std::vector<uint8_t>& clean, const std::vector<u
 // frame the game picks (gm_80168B34): the fighter's column, then 30 frames a costume row. Columns are
 // the character select numbers, Sheik after Ganondorf (25), everyone after her one to the left.
 bool standard_stock_icon(int css_character, int costume, std::vector<uint8_t>* rgba, int* width, int* height) {
+  if (css_character < 0 || css_character > 25 || costume < 0 || costume > 5 || !rgba || !width || !height) return false;
   static std::mutex lock;
-  static bool tried = false;
+  static host::stock_icon_cache::Retry retry;
   static std::vector<uint8_t> file;
   static std::map<int, SelectPortrait> frames;
   std::lock_guard<std::mutex> lk(lock);
-  if (!tried) {
-    tried = true;
+  if (frames.empty() && retry.try_now()) {
     uint32_t offset = 0, size = 0;
     if ((host::disc_find_file("IfAll.usd", &offset, &size) || host::disc_find_file("IfAll.dat", &offset, &size)) && size &&
         size <= kMaxAssetBytes) {
@@ -8286,9 +8315,9 @@ bool standard_stock_icon(int css_character, int costume, std::vector<uint8_t>* r
         frames.clear();
       }
     }
-    host::log("cosmetics: %zu stock icon frames in the HUD file", frames.size());
+    if (!frames.empty()) host::log("cosmetics: %zu stock icon frames in the HUD file", frames.size());
   }
-  if (frames.empty() || css_character < 0 || css_character > 25 || costume < 0 || costume > 5) return false;
+  if (frames.empty()) return false;
   const int column = css_character == 19 ? 25 : css_character > 19 ? css_character - 1 : css_character;
   const auto it = frames.find(column + costume * 30);
   if (it == frames.end()) return false;

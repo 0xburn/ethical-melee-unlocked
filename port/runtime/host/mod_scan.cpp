@@ -414,6 +414,9 @@ const KnownDisc kMexSha256[] = {
   // it was listed as "Akaneia 1.0.0". It is named by its own bytes.
   {"0d7ba36bef3505cdf6c0209d9ae34977e23cf6cae4d24366e8d405810f798993", "ACE", "2.0.0", "ace"},
   {"34e3c3db4eceb4a4adbdfb904b88ec4a0b5717b5b732de465b9faf48d6a74f4e", "ACE", "2.0.1", "ace"},
+  // Super Smash Bros. Terminal is built on ACE 2.0.1 and keeps the same "Akaneia 1.0.0" header.
+  // Its added fighters run on its own code, so it plays on the Static Recomp (see Mex below).
+  {"1d533e456f69814e8384b92840e0158a983c28e5784312fd78323441a940f7e", "Super Smash Bros. Terminal", "4 Early Access", "terminal"},
 };
 const KnownDisc kMexFingerprint[] = {
   {"9a1a48b999a2f8f4deaee2554e5f177cb265666b95676a508406db80b181246b", "Akaneia", "1.0.1", "akaneia"},
@@ -843,24 +846,48 @@ Detected identify_disc(const fs::path& file, Detected d, const ScanOptions& opti
   const DiscInfo info = parse_disc(in, size);
   d.name = file.filename().u8string();
   if (!info.ok) { d.message = "Could not read this disc image."; return d; }
-  // The whole file once: MD5 for the known builds, SHA-256 for its identity.
+  // The whole file once: MD5 for the known builds, SHA-256 for its identity. --vanilla-only does this
+  // on every launch with the game window up, so the two hashes run side by side and the next chunk is
+  // read while they work: the check costs about the slower hash alone, not read + MD5 + SHA-256.
   {
     Hasher md5(BCRYPT_MD5_ALGORITHM), sha(BCRYPT_SHA256_ALGORITHM);
-    std::vector<uint8_t> chunk(4u << 20);
+    std::vector<uint8_t> chunks[2] = {std::vector<uint8_t>(4u << 20), std::vector<uint8_t>(4u << 20)};
     in.clear(); in.seekg(0);
     uint64_t done = 0;
-    while (in) {
+    const auto started = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration reading{};
+    const auto read_chunk = [&](std::vector<uint8_t>& chunk) -> size_t {
+      if (!in) return 0;
+      const auto t = std::chrono::steady_clock::now();
       in.read((char*)chunk.data(), (std::streamsize)chunk.size());
+      reading += std::chrono::steady_clock::now() - t;
       const std::streamsize n = in.gcount();
-      if (n <= 0) break;
-      md5.update(chunk.data(), (size_t)n);
-      sha.update(chunk.data(), (size_t)n);
+      return n > 0 ? (size_t)n : 0;
+    };
+    int current = 0;
+    for (size_t n = read_chunk(chunks[0]); n; current ^= 1) {
+      const uint8_t* data = chunks[current].data();
+      std::thread md5_worker;
+      try { md5_worker = std::thread([&md5, data, n] { md5.update(data, n); }); } catch (...) {}
+      if (!md5_worker.joinable()) md5.update(data, n);   // no thread to spare: one after the other
+      sha.update(data, n);
       done += (uint64_t)n;
+      // The other buffer is free: read into it while MD5 finishes this one.
+      const size_t next = read_chunk(chunks[current ^ 1]);
+      if (md5_worker.joinable()) md5_worker.join();
+      n = next;
     }
     if (done != size) { d.message = "Could not read this disc image."; return d; }
     const std::string md5_hex = md5.hex();
     d.hash = sha.hex();
     in.clear();
+    if (log) {
+      const auto ms = [](std::chrono::steady_clock::duration t) {
+        return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(t).count());
+      };
+      *log = "whole disc checked in " + ms(std::chrono::steady_clock::now() - started) + " ms (reading " +
+             ms(reading) + " ms, " + std::to_string(done >> 20) + " MB)";
+    }
     if (md5_hex == kVanillaMd5) {
       d.kind = Kind::Vanilla; d.name = "Melee NTSC 1.02"; d.key = content_key(d.hash);
       set_support(d, Engine::Either, Support::Supported, false);
@@ -979,8 +1006,11 @@ Detected identify_disc(const fs::path& file, Detected d, const ScanOptions& opti
     // It plays on the Static Recomp, which runs that code. Matched by the disc's own title.
     std::string lower_title = info.title;
     for (auto& ch : lower_title) ch = (char)std::tolower((unsigned char)ch);
-    if (!native && lower_title.find("chaos eternal") != std::string::npos) {
-      set_support(d, Engine::Recomp, Support::Untested, true);
+    const bool terminal = known && std::string(known->id) == "terminal";
+    if (!native && (terminal || lower_title.find("chaos eternal") != std::string::npos)) {
+      // Terminal v4 is proven on the Static Recomp (offline, Slippi Direct and YouGame Friends, 0 mismatches, 12-05):
+      // a supported mod (owner 12-05), so it no longer says "not verified yet".
+      set_support(d, Engine::Recomp, terminal ? Support::Supported : Support::Untested, true);
 #ifdef MELEE_NO_SLIPPI
       d.message = "Detected: " + d.name + ". Its fighters need its own code, which this build cannot run.";
 #else
@@ -1069,8 +1099,10 @@ Detected identify_disc(const fs::path& file, Detected d, const ScanOptions& opti
     d.copy = true;
     const std::string changed = !base ? std::string("changed files")
                                       : std::to_string(diff.changed) + (diff.changed == 1 ? " changed file" : " changed files");
-    d.message = "A copy of Melee with " + changed + ", not a mod. It stays off unless you switch it on: while it is on, "
-                "online your game is a mod build and plays only with people on the same disc.";
+    // 1.0.57: a disc whose every change is a look (costumes, stage looks, textures) plays anyone online; only
+    // other changes make a mod build (source_host.cpp, after the look checks).
+    d.message = "A copy of Melee with " + changed + ", not a mod. It stays off unless you switch it on. Online, its "
+                "skins show for you and you play anyone; a change that is not a look needs players on the same disc.";
   }
   return d;
 }
@@ -1109,7 +1141,7 @@ Detected identify(const fs::path& file, const ScanOptions& options, std::string*
 // The scan cache: Mods/.cache/scan.txt, one line per file keyed by path, size and time (and, for
 // discs, the retail disc they were compared with), so a boot never reads an unchanged disc again.
 namespace {
-constexpr const char kCacheHeader[] = "mu-scan 19";   // 19: ACE 2.0.1 known; 18: copies of Melee (Detected::copy); 17: Chaos Eternal plays on the Static Recomp; 16: unknown m-ex builds and code mods play on either engine; 15: Training Mode CE v1.4 d2 and v1.4.1 discs play natively; 14: retail content identity independent of disc padding
+constexpr const char kCacheHeader[] = "mu-scan 21";   // 21: Terminal v4 supported; 20: Super Smash Bros. Terminal v4 known (Static Recomp); 19: ACE 2.0.1 known; 18: copies of Melee (Detected::copy); 17: Chaos Eternal plays on the Static Recomp; 16: unknown m-ex builds and code mods play on either engine; 15: Training Mode CE v1.4 d2 and v1.4.1 discs play natively; 14: retail content identity independent of disc padding
 struct CacheEntry { std::string key, base; Detected d; };
 
 std::string cache_key(const fs::path& file) {

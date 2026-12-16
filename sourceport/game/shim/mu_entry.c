@@ -11,6 +11,7 @@ _Static_assert(MU_OPTION_WIDESCREEN == MU_GAME_OPTION_WIDESCREEN, "option bits")
 _Static_assert(MU_OPTION_TRUE_WIDESCREEN == MU_GAME_OPTION_TRUE_WIDESCREEN, "option bits");
 _Static_assert(MU_OPTION_LANGUAGE_MASK == MU_GAME_OPTION_LANGUAGE_MASK &&
                MU_OPTION_LANGUAGE_SHIFT == MU_GAME_OPTION_LANGUAGE_SHIFT, "option bits");
+_Static_assert(MU_TE2_SQUAD_STAGE_EXP == MU_GAME_OPTION2_SQUAD_STAGE_EXP, "Squad Strike option bits");
 _Static_assert(MU_OPTION_TE == MU_GAME_OPTION_TE && MU_OPTION_TE_TOURNAMENT == MU_GAME_OPTION_TE_TOURNAMENT &&
                MU_TE_HOLD_START_PAUSE == MU_GAME_OPTION_TE_HOLD_START_PAUSE &&
                MU_TE_FROZEN_STAGES == MU_GAME_OPTION_TE_FROZEN_STAGES &&
@@ -62,6 +63,20 @@ unsigned int mu_control_flags(void)
     return mu_host && mu_host->version >= 34 && mu_host->control_flags ? mu_host->control_flags() : 0;
 }
 
+/* Version 39: one byte per port for P1-P6; older hosts preserve the original P1-P4 word. */
+int mu_assist_offline_options(void)
+{
+    return mu_host && mu_host->version >= 43 && mu_host->offline_movement_assists
+        ? mu_host->offline_movement_assists() : 0;
+}
+
+unsigned long long mu_control_flags64(void)
+{
+    if (mu_host && mu_host->version >= 39 && mu_host->control_flags64)
+        return (unsigned long long)mu_host->control_flags64();
+    return (unsigned long long)mu_control_flags();
+}
+
 /* Version 35: the 5-6 player (Triples) options, MU_TRIPLES_*; without a host, the defaults. */
 unsigned int mu_triples_flags(void)
 {
@@ -100,6 +115,13 @@ unsigned int mu_costume_visual(const char* dat_name, unsigned int* size)
 void mu_costume_visual_reset(void)
 {
     if (mu_host && mu_host->version >= 36 && mu_host->costume_visual_reset) mu_host->costume_visual_reset();
+}
+
+/* Version 40: a player tag code's own tag for a slot (MuHostApi.player_tag), 0 from an older host. */
+int mu_player_tag(int slot, char* out, int cap)
+{
+    if (out != NULL && cap > 0) out[0] = 0;
+    return mu_host && mu_host->version >= 40 && mu_host->player_tag ? (int) mu_host->player_tag(slot, out, cap) : 0;
 }
 
 /* Version 37: the badge on a slot's name tag (MuHostApi.player_badge), 0 from an older host. Display only. */

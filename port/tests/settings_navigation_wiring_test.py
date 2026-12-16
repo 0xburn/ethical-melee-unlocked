@@ -62,6 +62,10 @@ int main() {
         ui = (ROOT / 'port/runtime/gx/pc_settings.cpp').read_text()
         start = ui.index('  file.close();', ui.index('static bool write_settings_file('))
         tail = ui[start:ui.index('\n}', start)]
+        # The Redesigned UI's side file is written after a good save (best effort, outside this check).
+        side = tail.find("  if (saved) {   // the Redesigned UI's side file")
+        if side >= 0:
+            tail = tail[:side] + tail[tail.index('  return saved;', side):]
         menu.OnlineMenuTest().compile_fixture('settings-write-result', r'''
 #include <filesystem>
 #include <fstream>
@@ -124,7 +128,7 @@ int main(int, char** argv) {
 using gx::UnsupportedPrewarmBackend;
 struct Backend {} d11,d12,vk;
 enum class RenderApi { D3D11,D3D12,Vulkan };
-struct RenderOptions { RenderApi api; int dlss_mode=0,frame_generation_mode=0; bool prewarm_only=false; };
+struct RenderOptions { RenderApi api; int dlss_mode=0,frame_generation_mode=0; bool prewarm_only=false; bool api_chosen=false; };
 struct VulkanWindow { void* window; std::function<void(int*,int*)> drawable_size; };
 using HWND=void*; struct RECT { int left,top,right,bottom; };
 void GetClientRect(HWND, RECT*) {}
@@ -134,10 +138,16 @@ Backend* create_vulkan_backend(VulkanWindow,int,int,RenderOptions) { return vk_o
 Backend* create_d3d11_backend(void*,int,int,RenderOptions) { return d11_ok?&d11:nullptr; }
 Backend* create_d3d12_backend(void*,int,int,RenderOptions) { return &d12; }
 bool d3d12_usable() { return usable; }
+bool intel=false;   // 1.0.61: Intel integrated graphics start Direct3D 12 on Vulkan (Capri)
+bool intel_integrated_first() { return intel; }
+// render_options.h (bug 50): a backend the player picked is kept
+inline bool intel_vulkan_switch_applies(const RenderOptions& o, bool intel_integrated_first, bool keep_d3d12) {
+  return o.api == RenderApi::D3D12 && !o.prewarm_only && !o.api_chosen && !keep_d3d12 && intel_integrated_first;
+}
 namespace fsr { bool is_fsr_mode(int mode) { return mode >= 11 && mode <= 15; } }   // gx_fsr.h (v0.9.104)
 bool d3d11_available() { return true; }   // a DirectX 11 GPU is present; its backend may still fail
 [[noreturn]] void no_directx11_gpu(void*) { std::abort(); }
-''' + tracker + '\nBackend* create_render_backend(void* hwnd,int client_w,int client_h,const RenderOptions& options) {' + body(win, 'create_render_backend') + r'''
+''' + tracker + '\nBackend* create_render_backend(void* hwnd,int client_w,int client_h,const RenderOptions& options_in) {' + body(win, 'create_render_backend') + r'''
 }
 int main() {
   int checks=0;
@@ -150,6 +160,14 @@ int main() {
       const char* name=expected==&vk?"Vulkan":expected==&d11?"D3D11":"D3D12";
       if (std::string(started_render_backend())!=name) std::abort(); ++checks;
     }
+  // Intel integrated: Direct3D 12 starts on Vulkan, on Direct3D 12 still when Vulkan can't; other APIs untouched.
+  intel=true;
+  for (bool v : {false,true}) for (auto api : {RenderApi::D3D11,RenderApi::D3D12,RenderApi::Vulkan}) {
+    vk_ok=v; d11_ok=true; usable=true;
+    Backend* expected=api==RenderApi::D3D11 ? &d11 : v ? &vk : &d12;
+    if (create_render_backend(nullptr,640,480,{api})!=expected) std::abort(); ++checks;
+  }
+  intel=false;
   // Graphics-only mode must not fall back into an unlocked backend cache.
   vk_ok=false; usable=true;
   if (create_render_backend(nullptr,640,480,{RenderApi::Vulkan,0,0,true})!=nullptr) std::abort();
@@ -158,7 +176,7 @@ int main() {
     try { create_render_backend(nullptr,640,480,{api,0,0,true}); std::abort(); }
     catch (const UnsupportedPrewarmBackend&) {}
   }
-  printf("backend startup: %d checks across 24 actual/fallback combinations; 3 prewarm refusal paths\n",checks);
+  printf("backend startup: %d checks across 24 actual/fallback combinations, 6 Intel integrated; 3 prewarm refusal paths\n",checks);
 }
 ''')
         linux = (ROOT / 'port/linux/full/gx_backend_linux.cpp').read_text()
@@ -197,7 +215,7 @@ struct IO { int BackendFlags=0, events=0; bool keys[12]{};
 namespace ImGui { IO& GetIO() { return io; } }
 static bool phob;
 static bool phob_native_open() { return phob; }
-struct State { bool open=false, menu_open=false, fill_window=false, practice_pad_armed=false; };
+struct State { bool open=false, menu_open=false, fill_window=false, practice_pad_armed=false; int rebind_action=-1; };
 struct Pad { unsigned button; int stick_x,stick_y; unsigned trig_l=0, trig_r=0; };
 static int checks;
 #define CHECK(x) do { ++checks; if (!(x)) std::abort(); } while(0)
@@ -234,7 +252,7 @@ int main() {
         self.assertIn('if (practice_nav && !state.practice_nav_was) state.settings_controller_port = std::clamp(practice.controller_port, 0, 3);', frame)
         self.assertIn('int nav_port = followed;', frame)
         self.assertIn('else if (have_pad && nav_active && state.practice_pad_armed)', frame)
-        self.assertIn('if (have_pad && nav_active && state.practice_pad_armed && phob_native_open())', frame)
+        self.assertIn('if (have_pad && nav_active && state.practice_pad_armed && (phob_native_open() || state.rebind_action >= 0 || hold_after_rebind))', frame)
         self.assertIn('settings_input::gamepad(io, navigation_pads[nav_port]);', frame)
         # Final state applies after even the small menu's resume action.
         final = frame.rindex('settings_input::navigation(')
@@ -260,6 +278,13 @@ static bool g_ui_gamecube, g_ui_has_pad, gamecube;
 static constexpr bool console = false; // offline publisher still suppresses all gameplay ports
 static std::atomic<bool> g_ui_capture;
 static std::atomic<unsigned short> g_ui_withheld{0};
+// The SHFFL online D-pad rule (window.cpp): off here, so it leaves the pads alone.
+#include <cstdint>
+static std::atomic<int> g_shffl_online_dpad{0};
+static unsigned scene_major = 0, scene_minor = 0, scene_frame = 0;
+namespace mu_plugin { static bool media_loaded() { return false; } static uint32_t withheld_buttons() { return 0; } }
+static bool replay_viewing() { return false; }
+namespace host { static std::atomic<bool> g_meleevs_battle{false}; }
 static int checks;
 #define CHECK(x) do { ++checks; if (!(x)) std::abort(); } while(0)
 static void poll() {

@@ -1,3 +1,5 @@
+#include "input_binding_types.h"
+#include <algorithm>
 #include "test_env.h"
 // Official / Mayflash / Hand Held Legend "GameCube Controller Adapter for Wii U", through libusb as
 // Dolphin uses it. Same protocol as Dolphin's GCAdapter: one 0x13 byte starts the 37-byte report
@@ -125,21 +127,22 @@ bool take_origin(int port, const uint8_t* c) {
 // PhobGCC settings per adapter port (phob.h). The firmware's loop runs on the reader thread, once
 // per millisecond of adapter reports, so its filters see every report the adapter sends; the poll
 // then hands the game the latest result. All of it under g_mutex.
-phob::Prepared g_phob[4];
-phob::PortState g_phob_state[4];
-phob::Output g_phob_out[4];
-bool g_phob_live[4] = {};
+phob::Prepared g_phob[kPhobSlots];
+phob::PortState g_phob_state[kPhobSlots];
+phob::Output g_phob_out[kPhobSlots];
+bool g_phob_live[kPhobSlots] = {};
 std::chrono::steady_clock::time_point g_phob_last;
 bool g_phob_have_last = false;
 // Every report as read and as the Phob settings shaped it, for the Phob scope menus.
 constexpr int kScopeLen = 4096;
-GCScopeSample g_scope[4][kScopeLen];
-uint32_t g_scope_head[4] = {};
+GCScopeSample g_scope[kPhobSlots][kScopeLen];
+uint32_t g_scope_head[kPhobSlots] = {};
 
 phob::HardwareInput phob_input(const uint8_t* c, const Origin& o) {
   return phob::adapter_input(c, o);
 }
 
+void phob_slot(int port, const phob::HardwareInput& in, uint32_t t, int steps);
 // Called with g_mutex held, for each new report.
 void phob_process(const uint8_t* report, std::chrono::steady_clock::time_point now) {
   int steps = 1;
@@ -154,32 +157,35 @@ void phob_process(const uint8_t* report, std::chrono::steady_clock::time_point n
   for (int port = 0; port < 4; ++port) {
     const uint8_t* c = report + 1 + port * 9;
     if (!(c[0] & 0x30) || !g_origin[port].set) { g_phob_live[port] = false; g_phob_state[port].primed = false; continue; }
-    const phob::HardwareInput in = phob_input(c, g_origin[port]);
-    GCScopeSample& s = g_scope[port][g_scope_head[port] % kScopeLen];
-    s.time_us = t;
-    s.raw_ax = (int8_t)((int)in.ax - in.ax0); s.raw_ay = (int8_t)((int)in.ay - in.ay0);
-    s.raw_cx = (int8_t)((int)in.cx - in.cx0); s.raw_cy = (int8_t)((int)in.cy - in.cy0);
-    s.raw_l = in.la; s.raw_r = in.ra;
-    s.raw_buttons = in.buttons; s.hw_ax = in.ax; s.hw_ay = in.ay; s.hw_cx = in.cx; s.hw_cy = in.cy;
-    if (g_phob[port].s.enabled) {
-      g_phob_out[port] = phob::step(g_phob[port], g_phob_state[port], in, steps);
-      g_phob_live[port] = true;
-      // The firmware's "unfiltered" stick: through the calibration, before the filters.
-      auto unf = [](float v) { const long r = std::lround(v); return (int8_t)(r > 127 ? 127 : r < -128 ? -128 : r); };
-      s.raw_ax = unf(g_phob_state[port].ax_unfilt); s.raw_ay = unf(g_phob_state[port].ay_unfilt);
-      s.raw_cx = unf(g_phob_state[port].cx_unfilt); s.raw_cy = unf(g_phob_state[port].cy_unfilt);
-      s.ax = g_phob_out[port].stick_x; s.ay = g_phob_out[port].stick_y;
-      s.cx = g_phob_out[port].sub_x; s.cy = g_phob_out[port].sub_y;
-      s.l = g_phob_out[port].trig_l; s.r = g_phob_out[port].trig_r;
-      s.buttons = g_phob_out[port].buttons;
-    } else {
-      g_phob_live[port] = false;
-      g_phob_state[port].primed = false;
-      s.ax = s.raw_ax; s.ay = s.raw_ay; s.cx = s.raw_cx; s.cy = s.raw_cy;
-      s.l = s.raw_l; s.r = s.raw_r; s.buttons = s.raw_buttons;
-    }
-    ++g_scope_head[port];
+    phob_slot(port, phob_input(c, g_origin[port]), t, steps);
   }
+}
+// One PhobGCC slot's reading: the scope's sample and, with the slot on, the firmware's output. g_mutex held.
+void phob_slot(int port, const phob::HardwareInput& in, uint32_t t, int steps) {
+  GCScopeSample& s = g_scope[port][g_scope_head[port] % kScopeLen];
+  s.time_us = t;
+  s.raw_ax = (int8_t)((int)in.ax - in.ax0); s.raw_ay = (int8_t)((int)in.ay - in.ay0);
+  s.raw_cx = (int8_t)((int)in.cx - in.cx0); s.raw_cy = (int8_t)((int)in.cy - in.cy0);
+  s.raw_l = in.la; s.raw_r = in.ra;
+  s.raw_buttons = in.buttons; s.hw_ax = in.ax; s.hw_ay = in.ay; s.hw_cx = in.cx; s.hw_cy = in.cy;
+  if (g_phob[port].s.enabled) {
+    g_phob_out[port] = phob::step(g_phob[port], g_phob_state[port], in, steps);
+    g_phob_live[port] = true;
+    // The firmware's "unfiltered" stick: through the calibration, before the filters.
+    auto unf = [](float v) { const long r = std::lround(v); return (int8_t)(r > 127 ? 127 : r < -128 ? -128 : r); };
+    s.raw_ax = unf(g_phob_state[port].ax_unfilt); s.raw_ay = unf(g_phob_state[port].ay_unfilt);
+    s.raw_cx = unf(g_phob_state[port].cx_unfilt); s.raw_cy = unf(g_phob_state[port].cy_unfilt);
+    s.ax = g_phob_out[port].stick_x; s.ay = g_phob_out[port].stick_y;
+    s.cx = g_phob_out[port].sub_x; s.cy = g_phob_out[port].sub_y;
+    s.l = g_phob_out[port].trig_l; s.r = g_phob_out[port].trig_r;
+    s.buttons = g_phob_out[port].buttons;
+  } else {
+    g_phob_live[port] = false;
+    g_phob_state[port].primed = false;
+    s.ax = s.raw_ax; s.ay = s.raw_ay; s.cx = s.raw_cx; s.cy = s.raw_cy;
+    s.l = s.raw_l; s.r = s.raw_r; s.buttons = s.raw_buttons;
+  }
+  ++g_scope_head[port];
 }
 std::atomic<uint8_t> g_rumble[4]{};
 std::atomic<bool> g_rumble_dirty{false};
@@ -271,6 +277,145 @@ int adapter_read(uint8_t* data, int length, int* got, unsigned timeout_ms) {
 
 bool g_detached_kernel = false;   // Linux: the kernel driver this game let go of, given back on close
 
+// The libusb route's queued reads (see reader_thread). Callbacks run inside libusb's event handling, on whichever
+// thread holds it: this reader, or the rumble writer during its own transfer. libusb lets one thread at a time
+// handle events, so callbacks never overlap; a report finished on the writer is handed to the reader.
+struct ReadQueue;
+struct QueuedRead {
+  ReadQueue* queue = nullptr;
+  libusb_transfer* transfer = nullptr;
+  std::atomic<bool> busy{false};
+  uint8_t buffer[64] = {};
+};
+struct ReadQueue {
+  static constexpr int kDepth = 4;
+  QueuedRead reads[kDepth];
+  std::atomic<bool> stopping{false}, lost{false}, stalled{false};
+  std::atomic<int> failures{0};
+  std::mutex done_mutex;
+  std::vector<std::vector<uint8_t>> done;
+  std::thread::id reader;
+  void (*deliver)(void* ctx, const uint8_t* data, int size) = nullptr;
+  void* ctx = nullptr;
+};
+
+bool submit_read(QueuedRead& r) {
+  if (r.queue->stopping.load()) return false;
+  r.busy.store(true);
+  const int rc = libusb_submit_transfer(r.transfer);
+  if (rc != 0) {
+    r.busy.store(false);
+    if (rc == LIBUSB_ERROR_NO_DEVICE) r.queue->lost.store(true);
+    return false;
+  }
+  return true;
+}
+
+void LIBUSB_CALL read_finished(libusb_transfer* t) {
+  QueuedRead& r = *static_cast<QueuedRead*>(t->user_data);
+  ReadQueue& q = *r.queue;
+  r.busy.store(false);
+  if (t->status == LIBUSB_TRANSFER_COMPLETED) {
+    q.failures.store(0);
+    uint8_t report[64];
+    const int got = t->actual_length < (int)sizeof report ? t->actual_length : (int)sizeof report;
+    std::memcpy(report, t->buffer, (size_t)got);
+    submit_read(r);   // queued again first: the controller keeps a read waiting for its next poll
+    if (std::this_thread::get_id() == q.reader) q.deliver(q.ctx, report, got);
+    else {
+      std::lock_guard<std::mutex> lock(q.done_mutex);
+      if (q.done.size() < 64) q.done.emplace_back(report, report + got);
+    }
+    return;
+  }
+  if (t->status == LIBUSB_TRANSFER_CANCELLED || q.stopping.load()) return;
+  if (t->status == LIBUSB_TRANSFER_NO_DEVICE) { q.lost.store(true); return; }
+  if (t->status == LIBUSB_TRANSFER_STALL) { q.stalled.store(true); return; }   // queued again once the halt is cleared
+  if (q.failures.fetch_add(1) + 1 > 20) { q.lost.store(true); return; }
+  submit_read(r);
+}
+
+template <class SendStart, class TakeReport, class StaleCheck, class TimePoint>
+bool queued_reads(SendStart& send_start, TakeReport& take_report, StaleCheck& stale_check, const TimePoint& last_report) {
+  // On the heap: a read the controller never gives back still points at it, so then it is never freed.
+  ReadQueue* queue = new ReadQueue;
+  ReadQueue& q = *queue;
+  q.reader = std::this_thread::get_id();
+  q.ctx = &take_report;
+  q.deliver = [](void* ctx, const uint8_t* data, int size) { (*static_cast<TakeReport*>(ctx))(data, size); };
+  for (auto& r : q.reads) {
+    r.queue = &q;
+    r.transfer = libusb_alloc_transfer(0);
+    if (!r.transfer) {
+      for (auto& f : q.reads) if (f.transfer) libusb_free_transfer(f.transfer);
+      delete queue;
+      log("gc adapter: queued reads unavailable (no transfer); reading one at a time");
+      return false;
+    }
+    libusb_fill_interrupt_transfer(r.transfer, g_dev, g_ep_in, r.buffer, 37, read_finished, &r, 0);
+  }
+  auto pending = [&] { int n = 0; for (auto& r : q.reads) n += r.busy.load() ? 1 : 0; return n; };
+  auto pump = [&](int ms) {
+    timeval tv{0, ms * 1000};
+    libusb_handle_events_timeout_completed(g_ctx, &tv, nullptr);
+    std::vector<std::vector<uint8_t>> done;
+    { std::lock_guard<std::mutex> lock(q.done_mutex); done.swap(q.done); }
+    for (const auto& d : done) take_report(d.data(), (int)d.size());
+  };
+  // Every read back from the controller, so the halt can be cleared or the transfers freed.
+  auto drain = [&] {
+    q.stopping.store(true);
+    for (auto& r : q.reads) if (r.busy.load()) libusb_cancel_transfer(r.transfer);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    while (pending() > 0 && std::chrono::steady_clock::now() < until) pump(20);
+    q.stopping.store(false);
+    return pending() == 0;
+  };
+  auto fill = [&] { for (auto& r : q.reads) if (!r.busy.load()) submit_read(r); };
+  fill();
+  if (pending() == 0) {
+    for (auto& r : q.reads) libusb_free_transfer(r.transfer);
+    delete queue;
+    log("gc adapter: queued reads unavailable (submit refused); reading one at a time");
+    return false;
+  }
+  log("gc adapter: %d reads queued at a time", pending());
+  auto quiet_since = std::chrono::steady_clock::now();
+  bool drained = true;
+  while (g_running.load() && direct_adapter_allowed()) {
+    stale_check();
+    pump(100);
+    if (q.lost.load()) { log("gc adapter: read failed, adapter disconnected"); break; }
+    if (q.stalled.exchange(false)) {
+      if (!drain()) { drained = false; break; }
+      libusb_clear_halt(g_dev, g_ep_in);
+      fill();
+      continue;
+    }
+    if (pending() < ReadQueue::kDepth) fill();
+    const auto now = std::chrono::steady_clock::now();
+    if (last_report > quiet_since) quiet_since = last_report;
+    // Connected but not streaming (an adapter left mid-stream by a crash): clear the pipe and ask it to start
+    // again about once a second, as the one-read loop does.
+    if (now - quiet_since >= std::chrono::seconds(1)) {
+      quiet_since = now;
+      if (!drain()) { drained = false; break; }
+      libusb_clear_halt(g_dev, g_ep_in);
+      send_start();
+      fill();
+      if (!g_logged_restart) { log("gc adapter: no reports yet, clearing the pipe and re-sending start"); g_logged_restart = true; }
+    }
+  }
+  if (drained) drained = drain();
+  q.stopping.store(true);
+  // A read the controller never gave back cannot be freed safely; it and its queue are left allocated instead.
+  if (drained) {
+    for (auto& r : q.reads) libusb_free_transfer(r.transfer);
+    delete queue;
+  } else log("gc adapter: queued reads did not all return; left allocated");
+  return true;
+}
+
 void reader_thread() {
   if (!direct_adapter_allowed()) return;
   // The adapter is polled as fast as this thread asks again. The simulation and render threads run
@@ -299,11 +444,48 @@ void reader_thread() {
   const int rumble_rc = adapter_write(rumble_off, sizeof rumble_off, &rumble_wrote, 100);
   if (rumble_rc != 0 || rumble_wrote != sizeof rumble_off)
     log("gc adapter: initial rumble reset failed (%s, wrote %d)", libusb_error_name(rumble_rc), rumble_wrote);
-  int failures = 0, silent = 0;
   auto poll_window_start = std::chrono::steady_clock::now();
   auto last_report = poll_window_start;
   unsigned reports_in_window = 0;
-  while (g_running.load() && direct_adapter_allowed()) {
+  auto take_report = [&](const uint8_t* buf, int got) {
+    if (got != 37 || buf[0] != 0x21) return;
+    const auto received = std::chrono::steady_clock::now();
+    last_report = received;
+    if (lagtest_flash_mode() == 1) {
+      // Any socket: X white, A black (the lag test holds one, then the other).
+      uint8_t held = 0;
+      for (int port = 0; port < 4; ++port) if (buf[1 + port * 9] & 0x30) held |= buf[2 + port * 9];
+      if (held & 0x04) lagtest_flash_report(1); else if (held & 0x01) lagtest_flash_report(0);
+    }
+    if (++reports_in_window == 50) {
+      const double seconds = std::chrono::duration<double>(received - poll_window_start).count();
+      g_poll_rate_hz.store(seconds > 0.0 ? 50.0 / seconds : 0.0, std::memory_order_relaxed);
+      poll_window_start = received;
+      // The adapter's own rate, in the log when it settles and whenever it moves to another band, with the sockets
+      // that have a controller (Firebolt 12-06: a Lossless adapter at 125 Hz with one controller, 500 with three).
+      {
+        static int logged_band = -1;
+        static auto last_log = received - std::chrono::hours(1);
+        const double hz = seconds > 0.0 ? 50.0 / seconds : 0.0;
+        const int band = hz >= 900 ? 1000 : hz >= 450 ? 500 : hz >= 220 ? 250 : hz >= 110 ? 125 : 60;
+        if (band != logged_band && received - last_log >= std::chrono::seconds(2)) {
+          int plugged = 0;
+          for (int port = 0; port < 4; ++port) if (buf[1 + port * 9] & 0x30) plugged |= 1 << port;
+          log("gc adapter: %.0f reports a second (about %d Hz), controllers in sockets %s%s%s%s", hz, band,
+              (plugged & 1) ? "1" : "", (plugged & 2) ? "2" : "", (plugged & 4) ? "3" : "", (plugged & 8) ? "4" : "");
+          logged_band = band;
+          last_log = received;
+        }
+      }
+      reports_in_window = 0;
+    }
+    std::lock_guard<std::mutex> lk(g_mutex);
+    std::memcpy(g_report, buf, 37);
+    g_report_time = received;
+    g_have_report = true;
+    phob_process(buf, received);
+  };
+  auto stale_check = [&] {
     const auto now = std::chrono::steady_clock::now();
     if (now - last_report >= std::chrono::milliseconds(500)) {
       g_poll_rate_hz.store(0.0, std::memory_order_relaxed);
@@ -312,32 +494,27 @@ void reader_thread() {
       std::lock_guard<std::mutex> lk(g_mutex);
       g_have_report = false;
     }
+  };
+  // libusb: several reads queued with the USB controller at once (Alan 12-03: the Lossless adapter showed 500 Hz,
+  // and Reset Adapter did not bring 1000 back). With one read at a time, the next was queued only after the last
+  // one came back; when that was late for the controller's next 1 ms poll, the poll was skipped, and a run of
+  // skips is the halved rate. Windows' own HID driver keeps reads queued the same way. Each finished read is
+  // queued again before its report is handed on. Falls back to one read at a time if transfers cannot be set up.
+  if (g_dev && g_ctx && queued_reads(send_start, take_report, stale_check, last_report)) {
+    g_poll_rate_hz.store(0.0, std::memory_order_relaxed);
+    g_running.store(false);
+    g_rumble_wake.notify_all();
+    return;
+  }
+  int failures = 0, silent = 0;
+  while (g_running.load() && direct_adapter_allowed()) {
+    stale_check();
     uint8_t buf[37];
     int got = 0;
     const int rc = adapter_read(buf, (int)sizeof buf, &got, 100);
     if (rc == 0) {
       failures = 0; silent = 0;
-      if (got == 37 && buf[0] == 0x21) {
-        const auto received = std::chrono::steady_clock::now();
-        last_report = received;
-        if (lagtest_flash_mode() == 1) {
-          // Any socket: X white, A black (the lag test holds one, then the other).
-          uint8_t held = 0;
-          for (int port = 0; port < 4; ++port) if (buf[1 + port * 9] & 0x30) held |= buf[2 + port * 9];
-          if (held & 0x04) lagtest_flash_report(1); else if (held & 0x01) lagtest_flash_report(0);
-        }
-        if (++reports_in_window == 50) {
-          const double seconds = std::chrono::duration<double>(received - poll_window_start).count();
-          g_poll_rate_hz.store(seconds > 0.0 ? 50.0 / seconds : 0.0, std::memory_order_relaxed);
-          poll_window_start = received;
-          reports_in_window = 0;
-        }
-        std::lock_guard<std::mutex> lk(g_mutex);
-        std::memcpy(g_report, buf, 37);
-        g_report_time = received;
-        g_have_report = true;
-        phob_process(buf, received);
-      }
+      take_report(buf, got);
     } else {
       if (rc == LIBUSB_ERROR_TIMEOUT) {
         // A timeout used to loop forever without counting, so an adapter that was connected but not
@@ -781,6 +958,22 @@ static void lag_test_trace(int port, const uint8_t* c, uint16_t buttons) {
 }
 
 // Fills ports that have a controller plugged into the adapter; returns the mask of those ports.
+// One socket of a 37-byte adapter report (9 bytes: status, buttons x2, sticks x4, triggers x2) against its origin.
+static void decode_socket(const uint8_t* c, const Origin& o, PadState& p) {
+  std::memset(&p, 0, sizeof p);
+  p.err = 0;
+  uint16_t b = 0;
+  if (c[1] & 0x01) b |= PAD_A; if (c[1] & 0x02) b |= PAD_B; if (c[1] & 0x04) b |= PAD_X; if (c[1] & 0x08) b |= PAD_Y;
+  if (c[1] & 0x10) b |= PAD_LEFT; if (c[1] & 0x20) b |= PAD_RIGHT; if (c[1] & 0x40) b |= PAD_DOWN; if (c[1] & 0x80) b |= PAD_UP;
+  if (c[2] & 0x01) b |= PAD_START; if (c[2] & 0x02) b |= PAD_Z; if (c[2] & 0x04) b |= PAD_R; if (c[2] & 0x08) b |= PAD_L;
+  p.button = b;
+  auto axis = [](uint8_t v, uint8_t origin) { int a = (int)v - (int)origin; return (int8_t)(a > 127 ? 127 : a < -128 ? -128 : a); };
+  p.stick_x = axis(c[3], o.sx); p.stick_y = axis(c[4], o.sy);
+  p.sub_x = axis(c[5], o.cx); p.sub_y = axis(c[6], o.cy);
+  p.trig_l = (uint8_t)(c[7] > o.tl ? c[7] - o.tl : 0);
+  p.trig_r = (uint8_t)(c[8] > o.tr ? c[8] - o.tr : 0);
+}
+
 uint32_t gcadapter_poll(PadState out[4]) {
   if (options.no_gc_adapter || g_resetting.load()) return 0;
   uint8_t rep[37];
@@ -803,24 +996,23 @@ uint32_t gcadapter_poll(PadState out[4]) {
     if (!(c[0] & 0x30)) { o.set = false; continue; }
     if (!o.set && !take_origin(port, c)) continue;
     PadState& p = out[port];
-    std::memset(&p, 0, sizeof p);
-    p.err = 0;
-    uint16_t b = 0;
-    if (c[1] & 0x01) b |= PAD_A; if (c[1] & 0x02) b |= PAD_B; if (c[1] & 0x04) b |= PAD_X; if (c[1] & 0x08) b |= PAD_Y;
-    if (c[1] & 0x10) b |= PAD_LEFT; if (c[1] & 0x20) b |= PAD_RIGHT; if (c[1] & 0x40) b |= PAD_DOWN; if (c[1] & 0x80) b |= PAD_UP;
-    if (c[2] & 0x01) b |= PAD_START; if (c[2] & 0x02) b |= PAD_Z; if (c[2] & 0x04) b |= PAD_R; if (c[2] & 0x08) b |= PAD_L;
-    p.button = b;
-    auto axis = [](uint8_t v, uint8_t origin) { int a = (int)v - (int)origin; return (int8_t)(a > 127 ? 127 : a < -128 ? -128 : a); };
-    p.stick_x = axis(c[3], o.sx); p.stick_y = axis(c[4], o.sy);
-    p.sub_x = axis(c[5], o.cx); p.sub_y = axis(c[6], o.cy);
-    p.trig_l = (uint8_t)(c[7] > o.tl ? c[7] - o.tl : 0);
-    p.trig_r = (uint8_t)(c[8] > o.tr ? c[8] - o.tr : 0);
+    decode_socket(c, o, p);
+    const uint16_t b = p.button;
     lag_test_trace(port, c, b);
     if (g_phob_live[port] && g_phob[port].s.enabled) {
       const phob::Output& q = g_phob_out[port];
       p.button = q.buttons;
       p.stick_x = q.stick_x; p.stick_y = q.stick_y; p.sub_x = q.sub_x; p.sub_y = q.sub_y;
       p.trig_l = q.trig_l; p.trig_r = q.trig_r;
+    }
+    // Controls' invert switches for this socket: a box (a Frame1 plugged in normally counts as an adapter) that sends a
+    // direction reversed is turned round here, in the game as on the settings page (owner 12-11).
+    if (const uint8_t inv = g_gc_stick_invert[port & 3]) {
+      auto flip = [](int8_t v) { return (int8_t)std::clamp(-(int)v, -128, 127); };
+      if (inv & HID_INVERT_STICK_X) p.stick_x = flip(p.stick_x);
+      if (inv & HID_INVERT_STICK_Y) p.stick_y = flip(p.stick_y);
+      if (inv & HID_INVERT_CSTICK_X) p.sub_x = flip(p.sub_x);
+      if (inv & HID_INVERT_CSTICK_Y) p.sub_y = flip(p.sub_y);
     }
     mask |= 1u << port;
   }
@@ -835,6 +1027,97 @@ void gcadapter_recalibrate(int port) {
   std::lock_guard<std::mutex> lk(g_mutex);
   if (port < 0 || port > 3) { for (auto& o : g_origin) o.set = false; return; }
   g_origin[port].set = false;
+}
+
+// A second adapter (owner 12-12, ice: local Triples with two adapters). Its four sockets are offered to pads 5 and 6
+// (window.cpp, after the first adapter's). Opened only while the first adapter is held, and never that one, so it can
+// never take the first adapter's place. Read on its own thread, one report at a time; no rumble, no PhobGCC.
+namespace {
+std::mutex g2_mutex;
+uint8_t g2_report[37] = {};
+bool g2_have = false;
+Origin g2_origin[4];
+std::atomic<bool> g2_started{false}, g2_stop{false};
+// Waited for at shutdown (1.0.79 crash report: the game closing ended the USB library while this thread was listing
+// devices with it, in ntdll under libusb_get_device_list). Its pauses end at once when the game stops.
+std::thread g2_thread;
+std::mutex g2_wait_mutex;
+std::condition_variable g2_wake;
+void g2_pause() {
+  std::unique_lock<std::mutex> lk(g2_wait_mutex);
+  g2_wake.wait_for(lk, std::chrono::seconds(2), [] { return g2_stop.load(); });
+}
+void gcadapter2_stop() {
+  { std::lock_guard<std::mutex> lk(g2_wait_mutex); g2_stop.store(true); }
+  g2_wake.notify_all();
+  if (g2_thread.joinable() && g2_thread.get_id() != std::this_thread::get_id()) g2_thread.join();
+}
+void second_adapter_thread() {
+  while (!g2_stop.load()) {
+    libusb_device* first = nullptr;
+    { std::lock_guard<std::mutex> lk(g_mutex); if (g_dev) first = libusb_get_device(g_dev); }
+    libusb_device_handle* h = nullptr;
+    if (first && g_ctx) {
+      libusb_device** list = nullptr;
+      const ssize_t n = libusb_get_device_list(g_ctx, &list);
+      for (ssize_t i = 0; i < n && !h; ++i) {
+        libusb_device_descriptor d{};
+        if (list[i] == first || libusb_get_device_descriptor(list[i], &d) != 0 || d.idVendor != 0x057E || d.idProduct != 0x0337) continue;
+        if (libusb_open(list[i], &h) != 0) h = nullptr;
+      }
+      if (list) libusb_free_device_list(list, 1);
+    }
+    if (!h) { g2_pause(); continue; }
+#ifndef _WIN32
+    libusb_set_auto_detach_kernel_driver(h, 1);
+#endif
+    uint8_t start = 0x13;
+    int wrote = 0;
+    if (libusb_claim_interface(h, 0) != 0 || libusb_interrupt_transfer(h, 0x02, &start, 1, &wrote, 1000) != 0) {
+      libusb_close(h);
+      g2_pause();
+      continue;
+    }
+    log("gc adapter: a second adapter is connected: its sockets are offered to players 5 and 6");
+    uint8_t buf[37];
+    while (!g2_stop.load()) {
+      int got = 0;
+      const int rc = libusb_interrupt_transfer(h, 0x81, buf, sizeof buf, &got, 100);
+      if (rc == LIBUSB_ERROR_TIMEOUT) continue;
+      if (rc != 0) break;
+      if (got != 37 || buf[0] != 0x21) continue;
+      std::lock_guard<std::mutex> lk(g2_mutex);
+      std::memcpy(g2_report, buf, sizeof buf);
+      g2_have = true;
+    }
+    { std::lock_guard<std::mutex> lk(g2_mutex); g2_have = false; for (auto& o : g2_origin) o.set = false; }
+    libusb_release_interface(h, 0);
+    libusb_close(h);
+    if (!g2_stop.load()) log("gc adapter: the second adapter was unplugged");
+  }
+}
+}  // namespace
+
+void adapter2_test_start();   // MELEE_TEST_ADAPTER2_SCRIPT, below with the first adapter's script
+uint32_t gcadapter2_poll(PadState out[4]) {
+  if (options.no_gc_adapter) adapter2_test_start();
+  else if (!g_running.load()) return 0;
+  else if (!g2_started.exchange(true)) {
+    g2_thread = std::thread(second_adapter_thread);
+    std::atexit(gcadapter2_stop);   // an exit that skips gcadapter_shutdown still ends the thread before its object goes
+  }
+  std::lock_guard<std::mutex> lk(g2_mutex);
+  if (!g2_have) return 0;
+  uint32_t mask = 0;
+  for (int port = 0; port < 4; ++port) {
+    const uint8_t* c = g2_report + 1 + port * 9;
+    if (!(c[0] & 0x30)) { g2_origin[port].set = false; continue; }
+    Origin& o = g2_origin[port];
+    if (!o.set) { o.sx = c[3]; o.sy = c[4]; o.cx = c[5]; o.cy = c[6]; o.tl = c[7]; o.tr = c[8]; o.set = true; }
+    decode_socket(c, o, out[port]);
+    mask |= 1u << port;
+  }
+  return mask;
 }
 
 void gcadapter_rumble(int port, bool on) {
@@ -911,9 +1194,7 @@ void test_script_thread(std::vector<ScriptStep> steps) {
   }
 }
 
-void gcadapter_test_script_start() {
-  const char* path = host::test_env::getenv("MELEE_TEST_ADAPTER_SCRIPT");
-  if (!path || !options.no_gc_adapter || g_test_thread.joinable()) return;
+std::vector<ScriptStep> read_script(const char* path) {
   std::ifstream in(path);
   std::vector<ScriptStep> steps;
   std::string line;
@@ -931,12 +1212,46 @@ void gcadapter_test_script_start() {
     }
     steps.push_back(s);
   }
+  return steps;
+}
+
+// MELEE_TEST_ADAPTER2_SCRIPT=<file>: a second adapter's socket 1, in the same format, through gcadapter2_poll's own
+// report (decode_socket and its origin), so the routing to Triples pads 5 and 6 can be checked without the hardware.
+void adapter2_test_start() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    const char* path = host::test_env::getenv("MELEE_TEST_ADAPTER2_SCRIPT");
+    if (!path) return;
+    std::vector<ScriptStep> steps = read_script(path);
+    log("gc adapter: second adapter test script %s, %zu steps", path, steps.size());
+    std::thread([steps] {
+      for (size_t i = 0; !steps.empty(); i = (i + 1) % steps.size()) {
+        const ScriptStep& s = steps[i];
+        uint8_t rep[37] = {0x21};
+        uint8_t* c = rep + 1;
+        c[0] = s.unplugged ? 0x00 : 0x10;
+        const uint16_t b = s.buttons;
+        c[1] = (uint8_t)((b & PAD_A ? 0x01 : 0) | (b & PAD_B ? 0x02 : 0) | (b & PAD_X ? 0x04 : 0) | (b & PAD_Y ? 0x08 : 0));
+        c[2] = (uint8_t)((b & PAD_START ? 0x01 : 0) | (b & PAD_Z ? 0x02 : 0) | (b & PAD_R ? 0x04 : 0) | (b & PAD_L ? 0x08 : 0));
+        c[3] = s.ax; c[4] = s.ay; c[5] = s.cx; c[6] = s.cy; c[7] = s.la; c[8] = s.ra;
+        { std::lock_guard<std::mutex> lk(g2_mutex); std::memcpy(g2_report, rep, sizeof rep); g2_have = true; }
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::max(1, s.ms)));
+      }
+    }).detach();
+  });
+}
+
+void gcadapter_test_script_start() {
+  const char* path = host::test_env::getenv("MELEE_TEST_ADAPTER_SCRIPT");
+  if (!path || !options.no_gc_adapter || g_test_thread.joinable()) return;
+  std::vector<ScriptStep> steps = read_script(path);
   log("gc adapter: test script %s, %zu steps", path, steps.size());
   g_test_run.store(true);
   g_test_thread = std::thread(test_script_thread, std::move(steps));
 }
 
 void gcadapter_shutdown() {
+  gcadapter2_stop();   // the second adapter's thread first: it uses g_ctx, which ends below
   if (g_test_thread.joinable()) { g_test_run.store(false); g_test_thread.join();
 #ifdef _WIN32
     timeEndPeriod(1);
@@ -955,22 +1270,78 @@ void gcadapter_shutdown() {
 
 bool steam_running() { return steam_is_running(); }
 
+// Xbox controllers in PhobGCC slots 4-7: the pad's last sticks and triggers as one adapter socket's 9 bytes (centre 128),
+// whether the slot is on, and when the PhobGCC menu last looked at it (the slot is read only then, or while on).
+namespace {
+uint8_t g_xin_sock[4][9] = {};
+std::chrono::steady_clock::time_point g_xin_at[4];
+std::atomic<bool> g_xin_on[4] = {};
+std::atomic<int64_t> g_xin_viewed_ms[4] = {};
+int64_t steady_ms() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+const Origin kXinOrigin = [] { Origin o; o.set = true; return o; }();   // 128 centres, triggers from 0
+}  // namespace
+
+bool gcadapter_phob_xinput(int pad, int16_t lx, int16_t ly, int16_t rx, int16_t ry, uint8_t lt, uint8_t rt,
+                           int8_t& sx, int8_t& sy, int8_t& cx, int8_t& cy) {
+  if (pad < 0 || pad > 3) return false;
+  if (!g_xin_on[pad].load(std::memory_order_relaxed) && steady_ms() - g_xin_viewed_ms[pad].load(std::memory_order_relaxed) > 1000)
+    return false;   // the slot is off and the menu is not showing it: nothing to do
+  auto to8 = [](int16_t v) { const int x = v / 256 + 128; return (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x); };
+  const uint8_t c[9] = {0x10, 0, 0, to8(lx), to8(ly), to8(rx), to8(ry), lt, rt};
+  const auto now = std::chrono::steady_clock::now();
+  const int slot = 4 + pad;
+  std::lock_guard<std::mutex> lk(g_mutex);
+  int steps = 1;
+  if (g_xin_at[pad].time_since_epoch().count()) {
+    const double ms = std::chrono::duration<double, std::milli>(now - g_xin_at[pad]).count();
+    steps = std::clamp((int)(ms + 0.5), 1, 50);
+  }
+  g_xin_at[pad] = now;
+  std::memcpy(g_xin_sock[pad], c, sizeof c);
+  phob_slot(slot, phob_input(c, kXinOrigin),
+            (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(now.time_since_epoch()).count(), steps);
+  if (!g_phob_live[slot]) return false;
+  sx = g_phob_out[slot].stick_x; sy = g_phob_out[slot].stick_y;
+  cx = g_phob_out[slot].sub_x; cy = g_phob_out[slot].sub_y;
+  return true;
+}
+
+bool gcadapter_phob_xinput_last(int pad, int8_t& sx, int8_t& sy, int8_t& cx, int8_t& cy) {
+  if (pad < 0 || pad > 3 || !g_xin_on[pad].load(std::memory_order_relaxed)) return false;
+  std::lock_guard<std::mutex> lk(g_mutex);
+  const int slot = 4 + pad;
+  if (!g_phob_live[slot]) return false;
+  sx = g_phob_out[slot].stick_x; sy = g_phob_out[slot].stick_y;
+  cx = g_phob_out[slot].sub_x; cy = g_phob_out[slot].sub_y;
+  return true;
+}
+
 void gcadapter_phob_set(int port, const phob::Settings& settings) {
-  if (port < 0 || port > 3) return;
+  if (port < 0 || port >= kPhobSlots) return;
   phob::Prepared prepared;
   phob::prepare(settings, prepared);   // the calibration fit runs outside the lock
   std::lock_guard<std::mutex> lk(g_mutex);
   g_phob[port] = prepared;
   g_phob_state[port].primed = false;
+  if (port >= 4) g_xin_on[port - 4].store(settings.enabled, std::memory_order_relaxed);
 }
 
 phob::Settings gcadapter_phob_get(int port) {
-  if (port < 0 || port > 3) return {};
+  if (port < 0 || port >= kPhobSlots) return {};
   std::lock_guard<std::mutex> lk(g_mutex);
   return g_phob[port].s;
 }
 
 bool gcadapter_phob_raw(int port, phob::HardwareInput& in) {
+  if (port >= 4 && port < kPhobSlots) {   // an Xbox controller's slot: its last reading, if it is recent
+    g_xin_viewed_ms[port - 4].store(steady_ms(), std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (std::chrono::steady_clock::now() - g_xin_at[port - 4] > std::chrono::milliseconds(500)) return false;
+    in = phob_input(g_xin_sock[port - 4], kXinOrigin);
+    return true;
+  }
   if (port < 0 || port > 3 || options.no_gc_adapter) return false;
   std::lock_guard<std::mutex> lk(g_mutex);
 
@@ -982,8 +1353,8 @@ bool gcadapter_phob_raw(int port, phob::HardwareInput& in) {
 }
 
 int gcadapter_scope(int port, GCScopeSample* out, int max) {
-  if (port < 0 || port > 3 || max <= 0) return 0;
-
+  if (port < 0 || port >= kPhobSlots || max <= 0) return 0;
+  if (port >= 4) g_xin_viewed_ms[port - 4].store(steady_ms(), std::memory_order_relaxed);
   std::lock_guard<std::mutex> lk(g_mutex);
   const uint32_t head = g_scope_head[port];
   const int n = (int)std::min<uint32_t>((uint32_t)std::min(max, kScopeLen), head);

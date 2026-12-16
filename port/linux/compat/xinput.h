@@ -32,4 +32,6 @@ DWORD XInputGetState(DWORD index, XINPUT_STATE* state);
 DWORD XInputSetState(DWORD index, XINPUT_VIBRATION* vibration);
 DWORD XInputGetCapabilities(DWORD index, DWORD flags, XINPUT_CAPABILITIES* caps);
 // The name SDL gives the pad in an XInput slot ("" when empty), for the controller list in settings.
-namespace linux_compat { const char* xinput_name(DWORD index); bool xinput_is_gamecube_family(DWORD index); }
+namespace linux_compat { const char* xinput_name(DWORD index); bool xinput_is_gamecube_family(DWORD index);
+// The Switch wired layout given to a third-party Switch pad that SDL only guessed a mapping for (xinput_sdl.cpp).
+extern const char* kSwitchWiredLayout; bool switch_guess_mapping(const char* mapping); }

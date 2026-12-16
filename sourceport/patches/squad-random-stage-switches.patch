@@ -1,0 +1,343 @@
+diff --git a/src/melee/mn/mnstagesw.c b/src/melee/mn/mnstagesw.c
+index 0db347f..84d4ad7 100644
+--- a/src/melee/mn/mnstagesw.c
++++ b/src/melee/mn/mnstagesw.c
+@@ -20,7 +20,32 @@
+ #include <sysdolphin/baselib/memory.h>
+ #include <sysdolphin/baselib/sislib.h>
+ 
+-#define NUM_STAGES 29
++#define RETAIL_STAGE_COUNT 29
++#if MU_SQUAD
++#include <mu_squad.h>
++#define NUM_STAGES 31
++static unsigned squad_switches;
++static int active_stage_count(void)
++{
++    return squad_switches & 2 ? 31 : squad_switches & 1 ? 30 : RETAIL_STAGE_COUNT;
++}
++#else
++#define NUM_STAGES RETAIL_STAGE_COUNT
++#define active_stage_count() NUM_STAGES
++#endif
++
++static bool stage_switch_available(u8 bit)
++{
++#if MU_SQUAD
++    if (bit >= RETAIL_STAGE_COUNT) return (squad_switches >> (bit - RETAIL_STAGE_COUNT)) & 1;
++#endif
++    return gm_80164430(gm_801641CC(bit)) != 0;
++}
++
++static f32 switch_row_spacing(f32 step)
++{
++    return active_stage_count() == 31 ? step * (14.0F / 15.0F) : step;
++}
+ 
+ typedef struct MnStageSwData {
+     u8 x0;
+@@ -47,6 +72,9 @@ static u8 mnStageSw_803ED4C4[NUM_STAGES] = {
+     0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09,
+     0x0B, 0x0A, 0x18, 0x1A, 0x1C, 0x0C, 0x0D, 0x0E, 0x0F, 0x10,
+     0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x19, 0x1B,
++#if MU_SQUAD
++    29, 30,
++#endif
+ };
+ 
+ /// Stage switch icon indices
+@@ -130,7 +158,7 @@ static void mnStageSw_8023593C(HSD_GObj* gobj)
+ #ifdef MU_NATIVE
+     if (mnStageSw_OsdMenu()) {   /* TM-CE Save Toggles When Loaded With L (80235994) */
+         unsigned bits = mu_tmce_osd_enabled();
+-        for (i = 0; i < NUM_STAGES; i++) {
++        for (i = 0; i < active_stage_count(); i++) {
+             const unsigned bit = 1u << mnStageSw_803ED4C4[i];
+             bits = user_data[i + 2] ? (bits | bit) : (bits & ~bit);
+         }
+@@ -138,9 +166,9 @@ static void mnStageSw_8023593C(HSD_GObj* gobj)
+         return;
+     }
+ #endif
+-    for (i = 0; i < NUM_STAGES; i++) {
++    for (i = 0; i < active_stage_count(); i++) {
+         p = mnStageSw_803ED4C4 + (u8) i;
+-        if (gm_80164430(gm_801641CC(*p)) != 0) {
++        if (stage_switch_available(*p)) {
+             gm_801641E4(mnStageSw_803ED4C4[i], user_data[i + 2]);
+         }
+     }
+@@ -158,7 +186,7 @@ static void mnStageSw_802359C8(MnStageSwData* data)
+     step_y = HSD_JObjGetTranslationY(data->x2C);
+     delta_y = HSD_JObjGetTranslationY(data->x30);
+     (void) delta_y;
+-    delta_y -= step_y;
++    delta_y = switch_row_spacing(delta_y - step_y);
+ 
+ #ifdef MU_NATIVE
+     /* TM-CE Load Alt Text When Loaded With L (80236B40): the OSD names on the rows, a title above
+@@ -166,7 +194,7 @@ static void mnStageSw_802359C8(MnStageSwData* data)
+     if (mnStageSw_OsdMenu()) {
+         static GXColor title_color = { 0xFF, 0x75, 0x75, 0xFF };
+         static GXColor position_color = { 0x8D, 0xFF, 0x6E, 0xFF };
+-        for (i = 0; i < NUM_STAGES; i++) {
++        for (i = 0; i < active_stage_count(); i++) {
+             HSD_JObj* column = i < 15 ? data->x2C : data->x34;
+             const s32 row = i < 15 ? i : i - 15;
+             text = mnStageSw_OsdLine(1.0f + HSD_JObjGetTranslationX(column),
+@@ -206,7 +234,7 @@ static void mnStageSw_802359C8(MnStageSwData* data)
+         text->font_size.y = 0.0521f;
+         text->default_alignment = 2;
+         text->default_fitting = 1;
+-        if (gm_80164430(gm_801641CC(mnStageSw_803ED4C4[(u8) i])) != 0) {
++        if (stage_switch_available(mnStageSw_803ED4C4[(u8) i])) {
+             HSD_SisLib_803A6368(text,
+                                 mnStageSw_stageIcons[mnStageSw_803ED4C4[i]]);
+         } else {
+@@ -214,7 +242,19 @@ static void mnStageSw_802359C8(MnStageSwData* data)
+         }
+     }
+ 
+-    for (i = 15; i < NUM_STAGES; i++) {
++    for (i = 15; i < active_stage_count(); i++) {
++#if MU_SQUAD
++        if (i >= RETAIL_STAGE_COUNT && stage_switch_available(mnStageSw_803ED4C4[i])) {
++            text = mnStageSw_OsdLine(1.0f + HSD_JObjGetTranslationX(data->x34),
++                                     -((delta_y * (f32) (i - 15)) + start_y), 160.0f);
++            data->x40[i] = text;
++            text->font_size.x = text->font_size.y = 0.0521f * 0.65f;
++            text->default_alignment = 2;
++            text->default_fitting = text->default_kerning = 1;
++            HSD_SisLib_803A6B98(text, 160.0f / 0.65f, 0.0f, i == 29 ? "Metal Cavern" : "WarioWare");
++            continue;
++        }
++#endif
+         text = HSD_SisLib_803A5ACC(
+             0, mn_804D6BB5, 1.0f + HSD_JObjGetTranslationX(data->x34),
+             -((delta_y * (f32) (i - 15)) + start_y), 17.5f, 160.0f, 300.0f);
+@@ -223,7 +263,7 @@ static void mnStageSw_802359C8(MnStageSwData* data)
+         text->font_size.y = 0.0521f;
+         text->default_alignment = 2;
+         text->default_fitting = 1;
+-        if (gm_80164430(gm_801641CC(mnStageSw_803ED4C4[(u8) i])) != 0) {
++        if (stage_switch_available(mnStageSw_803ED4C4[(u8) i])) {
+             HSD_SisLib_803A6368(text,
+                                 mnStageSw_stageIcons[mnStageSw_803ED4C4[i]]);
+         } else {
+@@ -253,20 +293,20 @@ static s32 mnStageSw_80235C58(u8 arg0)
+         high = 14;
+     } else {
+         low = 15;
+-        high = 28;
++        high = active_stage_count() - 1;
+     }
+     if (arg0 < 15) {
+         start = 0;
+         end = 14;
+     } else {
+         start = 15;
+-        end = 28;
++        end = active_stage_count() - 1;
+     }
+ 
+     curr = start;
+     next = end;
+     while (curr <= next) {
+-        if (gm_80164430(gm_801641CC(mnStageSw_803ED4C4[(u8) curr])) != 0) {
++        if (stage_switch_available(mnStageSw_803ED4C4[(u8) curr])) {
+             found = 0;
+             goto loop_done;
+         }
+@@ -278,8 +318,8 @@ loop_done:
+         return -1;
+     }
+ 
+-    if (arg0 < NUM_STAGES &&
+-        gm_80164430(gm_801641CC(mnStageSw_803ED4C4[arg0])) != 0)
++    if (arg0 < active_stage_count() &&
++        stage_switch_available(mnStageSw_803ED4C4[arg0]))
+     {
+         return arg0;
+     }
+@@ -293,12 +333,12 @@ loop_done:
+         temp = idx - i;
+         prev = temp;
+         if (low_bound <= prev &&
+-            gm_80164430(gm_801641CC(mnStageSw_803ED4C4[(u8) prev])) != 0)
++            stage_switch_available(mnStageSw_803ED4C4[(u8) prev]))
+         {
+             return prev;
+         }
+         if (next <= high_bound &&
+-            gm_80164430(gm_801641CC(mnStageSw_803ED4C4[(u8) curr])) != 0)
++            stage_switch_available(mnStageSw_803ED4C4[(u8) curr]))
+         {
+             return idx + i;
+         }
+@@ -320,14 +360,14 @@ static void mnStageSw_80235DC8(const u8* user_data, s32 buttons)
+                 mn_804A04F0.hovered_selection = 14;
+                 break;
+             case 15:
+-                mn_804A04F0.hovered_selection = 28;
++                mn_804A04F0.hovered_selection = active_stage_count() - 1;
+                 break;
+             default:
+                 mn_804A04F0.hovered_selection = idx - 1;
+                 break;
+             }
+             idx = mn_804A04F0.hovered_selection;
+-        } while (gm_80164430(gm_801641CC(mnStageSw_803ED4C4[idx])) == 0);
++        } while (!stage_switch_available(mnStageSw_803ED4C4[idx]));
+         mn_804A04F0.confirmed_selection = user_data[idx + 2];
+         return;
+     }
+@@ -338,22 +378,19 @@ static void mnStageSw_80235DC8(const u8* user_data, s32 buttons)
+             case 14:
+                 mn_804A04F0.hovered_selection = 0;
+                 break;
+-            case 28:
+-                mn_804A04F0.hovered_selection = 15;
+-                break;
+             default:
+-                mn_804A04F0.hovered_selection = idx + 1;
++                mn_804A04F0.hovered_selection = idx == active_stage_count() - 1 ? 15 : idx + 1;
+                 break;
+             }
+             idx = mn_804A04F0.hovered_selection;
+-        } while (gm_80164430(gm_801641CC(mnStageSw_803ED4C4[idx])) == 0);
++        } while (!stage_switch_available(mnStageSw_803ED4C4[idx]));
+         mn_804A04F0.confirmed_selection = user_data[idx + 2];
+         return;
+     }
+ 
+     if (buttons & 4) {
+-        if (idx >= 15 && idx < NUM_STAGES) {
+-            selection = mnStageSw_80235C58(idx - 15);
++        if (idx >= 15 && idx < active_stage_count()) {
++            selection = mnStageSw_80235C58(idx >= 30 ? 14 : idx - 15);
+             if (selection != -1) {
+                 mn_804A04F0.hovered_selection = (u8) selection;
+                 mn_804A04F0.confirmed_selection =
+@@ -374,7 +411,7 @@ static inline s32 mnStageSw_CountEnabled(const u8* user_data)
+     s32 i;
+     s32 count = 0;
+ 
+-    for (i = 0; i < NUM_STAGES; i++) {
++    for (i = 0; i < RETAIL_STAGE_COUNT; i++) {
+         if (user_data[i + 2] != 0) {
+             count += 1;
+         }
+@@ -438,11 +475,11 @@ static void fn_80235F80(HSD_GObj* gobj)
+     }
+     if ((u8) mnStageSw_804D6BF4 == 0) {
+         if (buttons & 0x200) {
+-            if (mn_804A04F0.hovered_selection < NUM_STAGES) {
++            if (mn_804A04F0.hovered_selection < active_stage_count()) {
+                 if (*(confirmed = &mn_804A04F0.confirmed_selection) != 0) {
+                     user_data = mnStageSw_804D6BF0->user_data;
+                     count = mnStageSw_CountEnabled(user_data);
+-                    if (count > 1) {
++                    if (count > 1 || mn_804A04F0.hovered_selection >= RETAIL_STAGE_COUNT) {
+                         enabled = 0;
+                     } else {
+                         enabled = 1;
+@@ -501,8 +538,8 @@ static void mnStageSw_80236178(MnStageSwData* data, u8 idx)
+     jobj = data->x28;
+     HSD_JObjClearFlagsAll(jobj, JOBJ_HIDDEN);
+ 
+-    delta = HSD_JObjGetTranslationY(data->x30) -
+-            HSD_JObjGetTranslationY(data->x2C);
++    delta = switch_row_spacing(HSD_JObjGetTranslationY(data->x30) -
++            HSD_JObjGetTranslationY(data->x2C));
+ 
+     if (idx < 15) {
+         ref_jobj = data->x2C;
+@@ -570,8 +607,8 @@ static void mnStageSw_80236548(HSD_GObj* gobj, u8 arg1, u8 arg2)
+         HSD_JObjAnimAll(hover_anim_jobj);
+         cursor_jobj = data->x28;
+         HSD_JObjClearFlagsAll(cursor_jobj, JOBJ_HIDDEN);
+-        delta_y = HSD_JObjGetTranslationY(data->x30) -
+-                  HSD_JObjGetTranslationY(data->x2C);
++        delta_y = switch_row_spacing(HSD_JObjGetTranslationY(data->x30) -
++                  HSD_JObjGetTranslationY(data->x2C));
+         (void) delta_y;
+         if (sel < 15) {
+             x = HSD_JObjGetTranslationX(data->x2C);
+@@ -621,7 +658,7 @@ static inline void mnStageSw_FinishEnter(HSD_GObj* menu_gobj,
+     menu_gobj = menu_gobj->user_data;
+     HSD_JObjClearFlagsAll(((MnStageSwData*) menu_gobj)->x2C, JOBJ_HIDDEN);
+     HSD_JObjClearFlagsAll(((MnStageSwData*) menu_gobj)->x34, JOBJ_HIDDEN);
+-    for (; i < NUM_STAGES; i++) {
++    for (; i < active_stage_count(); i++) {
+         jobj = mnStageSw_802364A0((MnStageSwData*) menu_gobj, i);
+         if (i != ((MnStageSwData*) menu_gobj)->x1) {
+             lb_80011E24(jobj, child, 3, -1);
+@@ -637,7 +674,7 @@ static inline void mnStageSw_FreeTexts(MnStageSwData* data)
+ {
+     s32 i;
+ 
+-    for (i = 0; i < NUM_STAGES; i++) {
++    for (i = 0; i < active_stage_count(); i++) {
+         HSD_SisLib_803A5CC4(data->x40[i]);
+     }
+ #ifdef MU_NATIVE
+@@ -772,8 +809,8 @@ static inline void mnStageSw_SetCursorPosition(MnStageSwData* user_data)
+     cursor = user_data->x28;
+     hovered = user_data->x1;
+     HSD_JObjClearFlagsAll(cursor, JOBJ_HIDDEN);
+-    y_spacing = HSD_JObjGetTranslationY(user_data->x30) -
+-                HSD_JObjGetTranslationY(user_data->x2C);
++    y_spacing = switch_row_spacing(HSD_JObjGetTranslationY(user_data->x30) -
++                HSD_JObjGetTranslationY(user_data->x2C));
+     if (hovered < 15) {
+         HSD_JObjSetTranslateX(cursor, HSD_JObjGetTranslationX(user_data->x2C));
+         HSD_JObjSetTranslateY(cursor,
+@@ -795,14 +832,14 @@ static inline void mnStageSw_InitUserData(MnStageSwData* user_data, s8 state)
+     user_data->x0 = mn_804A04F0.cur_menu;
+     user_data->x1 = (u8) mn_804A04F0.hovered_selection;
+     user_data->x1F = state;
+-    for (i = 0; (u8) i < NUM_STAGES; i++) {
++    for (i = 0; (u8) i < active_stage_count(); i++) {
+ #ifdef MU_NATIVE
+         if (mnStageSw_OsdMenu()) {   /* TM-CE Load Toggles When Loaded With L (80236E00) */
+             user_data->x2[(u8) i] = (mu_tmce_osd_enabled() >> mnStageSw_803ED4C4[i]) & 1;
+             continue;
+         }
+ #endif
+-        if (gm_80164430(gm_801641CC(mnStageSw_803ED4C4[(u8) i])) != 0) {
++        if (stage_switch_available(mnStageSw_803ED4C4[(u8) i])) {
+             user_data->x2[(u8) i] = gm_IsStageUnlocked(mnStageSw_803ED4C4[i]);
+         } else {
+             user_data->x2[(u8) i] = 0;
+@@ -848,7 +885,7 @@ static inline HSD_JObj* mnStageSw_CreateCursor(MnStageSwData* user_data,
+     } else {
+         HSD_JObjSetFlagsAll(hover_anim_jobj, JOBJ_HIDDEN);
+     }
+-    if (gm_80164430(gm_801641CC(mnStageSw_803ED4C4[idx])) == 0) {
++    if (!stage_switch_available(mnStageSw_803ED4C4[idx])) {
+         HSD_JObjSetFlagsAll(cursor_jobj, JOBJ_HIDDEN);
+     }
+     return cursor_jobj;
+@@ -888,9 +925,9 @@ static HSD_GObj* mnStageSw_80236CBC(s8 arg0)
+     }
+ 
+     mn_804A04F0.confirmed_selection = user_data->x2[user_data->x1];
+-    y_spacing = HSD_JObjGetTranslationY(user_data->x30) -
+-                HSD_JObjGetTranslationY(user_data->x2C);
+-    for (i = 0; i < NUM_STAGES; i++) {
++    y_spacing = switch_row_spacing(HSD_JObjGetTranslationY(user_data->x30) -
++                HSD_JObjGetTranslationY(user_data->x2C));
++    for (i = 0; i < active_stage_count(); i++) {
+         HSD_JObj* cursor_jobj;
+ 
+         cursor_jobj = mnStageSw_CreateCursor(user_data, i, anims);
+@@ -918,6 +955,9 @@ MU_NO_CONTRACT void mnStageSw_80237410(void)
+ 
+     mn_804A04F0.prev_menu = mn_804A04F0.cur_menu;
+     mn_804A04F0.cur_menu = 0x11;
++#if MU_SQUAD
++    squad_switches = mnStageSw_OsdMenu() ? 0 : gmSquad_AceRandomSwitches();
++#endif
+     mn_804A04F0.hovered_selection = mnStageSw_80235C58(0);
+     mnStageSw_804D6BF4 = 1;
+     gobj = mnStageSw_80236CBC(1);

@@ -171,7 +171,9 @@ void handle_message(const uint8_t* buffer, size_t length, uint16_t peer_id) {
   if (!message["type"].is_string()) return;
   if (message["type"] != "connect_request") return;
   if (message.find("cursor") == message.end() || !message["cursor"].is_number_integer()) return;
-  Socket& socket = *g_sockets[peer_id];
+  const auto found = g_sockets.find(peer_id);
+  if (found == g_sockets.end() || !found->second) return;
+  Socket& socket = *found->second;
   const uint32_t requested = message["cursor"];
   if (requested >= g_cursor_offset) {
     // Past the events this server has: start over. Otherwise inside the live match.

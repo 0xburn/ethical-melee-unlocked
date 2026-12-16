@@ -164,6 +164,20 @@ struct SearchBanner {
   int scene_major = -1, scene_minor = -1;   // where it is drawn: the height that keeps it clear of the screen's own parts
 };
 constexpr int kSearchBannerLooks = 4;
+// The YouGame Friends room's match while this player is away from it, warming up (owner 12-11: the searching pill's
+// place and look, stock icons, the Melee font; never the whole screen): each player's stocks, name and damage, and
+// whether this player is up next. Stage 2: their turn, a countdown, then back to the room.
+struct RoomStripPlayer { std::string name; int character = -1; int stocks = 0; int percent = 0; };
+struct RoomStrip {
+  int stage = 0;                          // 0 nothing, 1 a match in the room, 2 this player's turn (counting down)
+  std::vector<RoomStripPlayer> players;   // in seat order; two sides (a 2v2 lists four, two a side)
+  bool up_next = false;
+  int countdown_ms = -1;
+  uint32_t shown_ms = 0, clock_ms = 0;
+  int scene_major = -1, scene_minor = -1;
+};
+void draw_room_strip(const RoomStrip& r, float display_w, float display_h, float game_x0, float game_y0, float game_x1,
+                     float game_y1);
 const char* search_banner_name(int look);
 // The picture (game_x0..game_y1) inside the window (display_w x display_h).
 void draw_search_banner(const SearchBanner& b, float display_w, float display_h, float game_x0, float game_y0,

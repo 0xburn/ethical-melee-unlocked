@@ -38,6 +38,7 @@
 #include "chat.h"   // chat: the keys and controllers it takes while a line is open
 #include "input_bindings.h"
 #include "gc_adapter_report.h"
+#include "replay_takeover_input.h"
 #include "keyboard_ui_navigation.h"
 #include "sim_work.h"
 #ifdef _WIN32
@@ -77,6 +78,8 @@ std::atomic<bool> g_legacy_settings_toggle{false};
 std::atomic<int> g_trace_mark{0};   // 0 none, else the kind of the last mark key pressed (window.h)
 std::atomic<int> g_settings_controller_port{-1};
 std::atomic<bool> g_practice_toggle{false};
+std::atomic<uint64_t> g_partner_tab_at{0};   // GetTickCount64 of a Tab press Practice did not take
+std::atomic<int> g_shffl_online_dpad{0};
 std::atomic<bool> g_escape_press{false};
 MessageCallback g_on_message;
 std::atomic<bool> g_ui_capture{false};
@@ -465,6 +468,14 @@ void window_remember_place(const std::string& settings_path) {
   log("window: its place is kept in %s", g_place_file.c_str());
 }
 
+void window_offer_partner_tab() { g_partner_tab_at.store(GetTickCount64(), std::memory_order_release); }
+bool window_take_partner_tab() {
+  const uint64_t at = g_partner_tab_at.exchange(0, std::memory_order_acq_rel);
+  if (!at) return false;
+  const uint64_t now = GetTickCount64();
+  return now >= at && now - at < 500;
+}
+
 #ifdef _WIN32
 void window_prefer_background(bool) {}
 void window_prefer_vulkan(bool) {}   // a Win32 window takes any renderer
@@ -562,6 +573,27 @@ void place_save() {
 }
 }
 
+#ifdef _WIN32
+void window_match_alert() {
+  // In the YouGame app's player box the app is the window: a game there never flashes or takes the front.
+  if (!g_hwnd || false || window_focused(g_hwnd)) return;
+  // A hidden window (--hidden test runs) never flashes, presses Alt or takes the front: that took the desktop's
+  // focus and keyboard from whoever was using the PC while tests found matches (12-11).
+  if (!IsWindowVisible(g_hwnd)) return;
+  FLASHWINFO fi{sizeof fi, g_hwnd, FLASHW_ALL | FLASHW_TIMERNOFG, 0, 0};
+  FlashWindowEx(&fi);   // until the window comes to the front
+  if (!g_match_to_front) { host::log("window: a match was found: the taskbar button flashes"); return; }
+  if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
+  // Windows lets a background program take the front only in some cases; an Alt press first is the usual way in.
+  INPUT alt[2]{};
+  alt[0].type = alt[1].type = INPUT_KEYBOARD;
+  alt[0].ki.wVk = alt[1].ki.wVk = VK_MENU;
+  alt[1].ki.dwFlags = KEYEVENTF_KEYUP;
+  SendInput(2, alt, sizeof(INPUT));
+  const bool ok = SetForegroundWindow(g_hwnd) != 0;
+  host::log("window: a match was found: brought to the front %s", ok ? "ok" : "refused by Windows (the taskbar button flashes)");
+}
+#endif
 void window_set_fullscreen(bool enabled) {
   static WINDOWPLACEMENT saved{sizeof(WINDOWPLACEMENT)};
   bool& fullscreen = g_fullscreen;
@@ -658,6 +690,8 @@ std::atomic<uint64_t> g_pending_client_size{0};   // (w << 32) | h, 0 = nothing 
 // is applied from window_pump instead: PeekMessage only ever succeeds on the owning thread.
 void apply_client_size(int w, int h) {
   if (!g_hwnd || g_fullscreen || w < 320 || h < 240) return;
+  // A picked size on a maximized window: Windows keeps it maximized and ignores the new frame.
+  if (IsZoomed(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
   MONITORINFO info{sizeof(info)};
   if (GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &info)) {
     // A client area larger than the monitor's work area leaves the title bar off screen with no way
@@ -962,6 +996,9 @@ namespace {
 std::atomic<bool> g_capturing{false};
 bool g_capture_key_baseline[256]{};
 unsigned short g_capture_pad_baseline[4]{};
+// The sticks at the start of a capture (owner 12-12: a Frame1 in XInput sends C-up as the right stick, which the
+// binding screen never heard). A stick pushed from rest is reported as 0x10000 | axis << 1 | (pushed negative).
+short g_capture_axis_baseline[4][4]{};
 PadState g_capture_gc_baseline[4]{};
 uint16_t g_capture_ds4_baseline[4]{};
 uint16_t g_capture_swpro_baseline[4]{};
@@ -1105,7 +1142,10 @@ void input_begin_capture() {
     XINPUT_STATE xs{};
     g_capture_pad_baseline[idx] = xinput_state(idx, &xs) ?
         xinput_binding_buttons(xs.Gamepad.wButtons, xs.Gamepad.bLeftTrigger,
-                               xs.Gamepad.bRightTrigger, 140, 140) : 0;
+                               xs.Gamepad.bRightTrigger, 40, 40) : 0;   // the same 40 a press counts from below
+    // (ZETETIK 12-15: a PDP pad's LT rests between 40 and 140, so a click on a binding bound LT at once)
+    const short axes[4] = {xs.Gamepad.sThumbLX, xs.Gamepad.sThumbLY, xs.Gamepad.sThumbRX, xs.Gamepad.sThumbRY};
+    for (int a = 0; a < 4; ++a) g_capture_axis_baseline[idx][a] = axes[a];
     g_capture_gc_baseline[idx] = gc[idx];
   }
   { std::lock_guard<std::mutex> lock(g_ds4_mutex); for (int idx = 0; idx < 4; ++idx) { g_capture_ds4_baseline[idx] = g_ds4_buttons[idx]; } }
@@ -1153,12 +1193,20 @@ bool input_poll_capture(CaptureDevice& device, int& value, int& device_index) {
     if (!wanted(CaptureDevice::XInputPad, idx)) continue;
     XINPUT_STATE xs{};
     if (!xinput_state(idx, &xs)) continue;
+    // A trigger counts for a binding from 40 (owner 12-11: a Frame1's light shield, sent as a partial trigger, was
+    // never seen at 140).
     const uint16_t buttons = xinput_binding_buttons(xs.Gamepad.wButtons, xs.Gamepad.bLeftTrigger,
-                                                    xs.Gamepad.bRightTrigger, 140, 140);
+                                                    xs.Gamepad.bRightTrigger, 40, 40);
     unsigned short newly = buttons & ~g_capture_pad_baseline[idx];
     if (newly) {
       unsigned short lowest = newly & (~(newly - 1));
       g_capturing.store(false); device = CaptureDevice::XInputPad; value = lowest; device_index = idx; return true;
+    }
+    const short axes[4] = {xs.Gamepad.sThumbLX, xs.Gamepad.sThumbLY, xs.Gamepad.sThumbRX, xs.Gamepad.sThumbRY};
+    for (int a = 0; a < 4; ++a) {
+      if (std::abs((int)axes[a]) < 20000 || std::abs((int)g_capture_axis_baseline[idx][a]) > 10000) continue;
+      g_capturing.store(false); device = CaptureDevice::XInputPad; value = 0x10000 | (a << 1) | (axes[a] < 0 ? 1 : 0);
+      device_index = idx; return true;
     }
   }
   PadState gc[4];
@@ -1248,6 +1296,10 @@ static bool g_script_scene_match_relative = false;
 static uint32_t g_scene_wait_major = 0, g_scene_wait_minor = 0;
 static bool g_scene_wait_has_minor = false;
 static std::atomic<uint32_t> g_scene_start_retrace{0};   // 0 = not observed yet
+// `@scene-each <major>[:<minor>]`: as `@scene`, but the section starts each time the scene comes back after a match
+// (the online character select after every match, for scripts that play several in a row); the first visit plays the
+// script's opening entries.
+static bool g_scene_wait_each = false;
 // `@matchrt` (after `@scene`): later entries count retraces from the start of each match instead
 // of match frames, so they keep advancing while the game is paused (the match frame stops there).
 // A match frame lower than the last one seen marks a new match and restarts the count.
@@ -1392,6 +1444,7 @@ bool input_load_script(const char* path) {
   g_scene_wait_major = g_scene_wait_minor = 0;
   g_scene_wait_has_minor = false;
   g_scene_start_retrace.store(0);
+  g_scene_wait_each = false;
   g_match_rt_start = g_match_rt_last = 0;
   g_script_release_after = 0; g_script_release_at = 0;
   char line[256];
@@ -1417,6 +1470,7 @@ bool input_load_script(const char* path) {
     if (!strncmp(p, "@loop", 5)) { g_script_loop = (uint32_t)strtoul(p + 5, nullptr, 10); continue; }
     if (!strncmp(p, "@scene", 6)) {
       char* q = p + 6;
+      if (!strncmp(q, "-each", 5)) { g_scene_wait_each = true; q += 5; }
       while (*q == ' ' || *q == '\t') ++q;
       g_scene_wait_major = (uint32_t)strtoul(q, &q, 0);
       g_scene_wait_has_minor = (*q == ':');
@@ -1588,10 +1642,19 @@ static void script_pads(uint32_t frame, bool update_state, PadState out[], int f
   if (g_script_has_scene_wait) {
     uint32_t major, minor;
     current_scene(&major, &minor, &match_frame);
-    if (!g_scene_start_retrace.load() &&
-        major == g_scene_wait_major &&
-        (!g_scene_wait_has_minor || minor == g_scene_wait_minor))
-      if (update_state) g_scene_start_retrace.store(frame);
+    const bool in_scene = major == g_scene_wait_major && (!g_scene_wait_has_minor || minor == g_scene_wait_minor);
+    // Left the scene, or a match began since the section started: the section starts over when the scene is up.
+    if (g_scene_wait_each && update_state && g_scene_start_retrace.load() &&
+        (!in_scene || g_match_start_retrace.load() > g_scene_start_retrace.load())) {
+      g_scene_start_retrace.store(0);
+      log("script: scene %02X:%02X section over (now %02X:%02X); it starts again after the match", g_scene_wait_major,
+          g_scene_wait_minor, major, minor);
+    }
+    if (!g_scene_start_retrace.load() && in_scene && (!g_scene_wait_each || g_match_start_retrace.load()))
+      if (update_state) {
+        g_scene_start_retrace.store(frame);
+        if (g_scene_wait_each) log("script: scene %02X:%02X section starts at retrace %u", major, minor, frame);
+      }
   }
   uint32_t start = g_script_has_scene_wait ? g_scene_start_retrace.load() : g_match_start_retrace.load();
   bool use_match_frame = g_script_has_scene_wait && start && match_frame != 0;
@@ -1661,6 +1724,9 @@ static void read_lag_test_ports(const PadState gc[4], InputDebugSnapshot& snapsh
 static std::mutex g_devices_mutex;
 // Triples (MuHostApi.pad_read_extra): pads 5 and 6 as the game's last poll left them, game thread only.
 static PadState g_extra_pads[2] = {{0, 0, 0, 0, 0, 0, 0, 0, 0, -1}, {0, 0, 0, 0, 0, 0, 0, 0, 0, -1}};
+// The retrace when the game last read pads 5 and 6 (input_poll_extra: only a Triples game does). The second GameCube
+// adapter is read only while that is recent, so no other game pays for it.
+static std::atomic<uint32_t> g_extra_asked{0};
 static PortSource g_extra_feeding[2] = {{DeviceKind::None, -1}, {DeviceKind::None, -1}};   // what feeds pads 5 and 6 (rumble)
 // extra: when given, pads 5 and 6 (Triples): the next connected controllers that no port 1-4 is set to.
 static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_effects,
@@ -1729,6 +1795,7 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
     // A Frame1 in XInput mode sends GameCube units on its own grid (box_xinput_observe).
     const int16_t raw_axes[4] = {g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY};
     const int8_t was_box = g_box_xinput[idx].state;
+    if (g_frame1_xinput_named.load() && g_box_xinput[idx].state == 0) g_box_xinput[idx].state = 1;   // named a Frame1
     box_xinput_observe(g_box_xinput[idx], raw_axes);
     const BoxXInputDetect det = g_box_xinput[idx];
     g_box_xinput_state[idx].store((int)(uint8_t)det.state | ((int)(uint8_t)det.first << 8), std::memory_order_relaxed);
@@ -1740,7 +1807,18 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
     // deadzone, which zeroed both axes whenever both sat inside about 30 of Melee's 80 units: larger
     // than the game's own deadzone, and exactly where a box controller in XInput mode puts some of its
     // modifier coordinates, which then did nothing. The game already ignores a resting stick.
-    const int sx = axis(g.sThumbLX), sy = axis(g.sThumbLY), cx = axis(g.sThumbRX), cy = axis(g.sThumbRY);
+    int sx = axis(g.sThumbLX), sy = axis(g.sThumbLY), cx = axis(g.sThumbRX), cy = axis(g.sThumbRY);
+    // A PhobGCC stick in an Xbox-mode pad (a HayBox, owner 12-12): its PhobGCC slot's calibration and filters, when on.
+    { int8_t px, py, pcx, pcy;
+      if (gcadapter_phob_xinput(idx, g.sThumbLX, g.sThumbLY, g.sThumbRX, g.sThumbRY, g.bLeftTrigger, g.bRightTrigger, px, py, pcx, pcy)) {
+        sx = px; sy = py; cx = pcx; cy = pcy; } }
+    if (const uint8_t inv = g_xinput_stick_invert[idx & 3]) {   // Controls: a direction the pad reports reversed
+      auto flip = [](int v) { return std::clamp(-v, -128, 127); };
+      if (inv & HID_INVERT_STICK_X) sx = flip(sx);
+      if (inv & HID_INVERT_STICK_Y) sy = flip(sy);
+      if (inv & HID_INVERT_CSTICK_X) cx = flip(cx);
+      if (inv & HID_INVERT_CSTICK_Y) cy = flip(cy);
+    }
     x.stick_x = (int8_t)sx; x.stick_y = (int8_t)sy; x.sub_x = (int8_t)cx; x.sub_y = (int8_t)cy;
     const Deadzone& dz = g_deadzones[(size_t)PadFamily::Xbox];
     // The triggers reach the game only through bindings: their travel through L analog / R analog,
@@ -1863,14 +1941,40 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
       extra[n++] = pad;
     };
     for (int i = 0; i < 4; ++i) take(DeviceKind::GCAdapter, i, (gc_mask & (1u << i)) != 0, gc[i]);
+    // A second GameCube adapter (owner 12-12): its sockets come right after the first's, as sockets 5 to 8.
+    PadState gc2[4];
+    const uint32_t asked = g_extra_asked.load(std::memory_order_relaxed);
+    static const bool gc2_test = host::test_env::getenv("MELEE_TEST_ADAPTER2_SCRIPT") != nullptr;
+    const uint32_t gc2_mask = gc2_test || (asked && retrace_count() - asked < 120) ? gcadapter2_poll(gc2) : 0u;
+    for (int i = 0; i < 4; ++i) take(DeviceKind::GCAdapter, 4 + i, (gc2_mask & (1u << i)) != 0, gc2[i]);
     for (int i = 0; i < 4; ++i) take(DeviceKind::XInputPad, i, xin_connected[i], xin[i]);
     for (int i = 0; i < 4; ++i) take(DeviceKind::DS4Pad, i, ds4_connected[i], ds4[i]);
     for (int i = 0; i < 4; ++i) take(DeviceKind::SwitchPro, i, swpro_connected[i], swpro[i]);
     for (int i = 0; i < 4; ++i) take(DeviceKind::HidPad, i, hid_connected[i], hid[i]);
-    if (side_effects) { g_extra_feeding[0] = feeding[0]; g_extra_feeding[1] = feeding[1]; }
+    if (side_effects) {
+      for (int k = 0; k < 2; ++k)
+        if (feeding[k].kind != g_extra_feeding[k].kind || feeding[k].index != g_extra_feeding[k].index)
+          log("input: player %d now reads %s %d", 5 + k, feeding[k].kind == DeviceKind::GCAdapter ? "GameCube adapter socket" :
+              feeding[k].kind == DeviceKind::None ? "nothing, socket" : "controller", feeding[k].index + 1);
+      g_extra_feeding[0] = feeding[0]; g_extra_feeding[1] = feeding[1];
+      static uint16_t last5 = 0xFFFF;
+      if (gc2_test && extra[0].button != last5) {
+        last5 = extra[0].button;
+        log("input: player 5 buttons %04x, stick %d,%d", last5, extra[0].stick_x, extra[0].stick_y);
+      }
+    }
   }
   // Background input off and another window in front: every port stays plugged in but neutral.
-  if (!focused && !g_background_input) {
+  // The arena's viewer in front: its presses are its own (GitHub #143: B on the viewer backed this game out of the
+  // lobby's select and on to the title screen, and the room kept waiting for the player).
+  bool viewer_front = false;
+  if (!focused) {
+    const unsigned long viewer = g_viewer_pid.load(std::memory_order_relaxed);
+    DWORD front_pid = 0;
+    if (viewer) { if (HWND front = GetForegroundWindow()) GetWindowThreadProcessId(front, &front_pid); }
+    viewer_front = viewer && front_pid == viewer;
+  }
+  if (!focused && (!g_background_input || viewer_front)) {
     for (int port = 0; port < 4; ++port)
       if (out[port].err == 0) { const auto err = out[port].err; out[port] = {}; out[port].err = err; debug.ports[port] = out[port]; }
     if (extra)
@@ -1880,16 +1984,21 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
   debug.keyboard_actions = keyboard_actions;
 }
 
-// Replay takeover: the port the player took over gets their controller when it has none of its own
-// (a replay of P2 played from a controller in port 1).
-static std::pair<int, int> route_takeover(PadState out[4]) {
+// Replay takeover routes the physical controller to the fighter the player chose.
+static std::pair<int, int> route_takeover(PadState out[4], const PortSource* feeding = nullptr) {
   const int port = replay_control::takeover_port();
   if (port < 0 || port > 3) return {-1, -1};
-  int source = port;
-  if (out[port].err != 0) {
-    for (int i = 0; i < 4; ++i)
-      if (i != port && out[i].err == 0) { out[port] = out[i]; source = i; break; }
+  unsigned connected = 0, keyboard = 0;
+  for (int i = 0; i < 4; ++i) {
+    if (out[i].err == 0) connected |= 1u << i;
+    if (feeding && feeding[i].kind == DeviceKind::Keyboard) keyboard |= 1u << i;
   }
+  const int source = replay_takeover_source(port, connected, keyboard);
+  if (source < 0) {
+    replay_control::set_live_start(false);
+    return {-1, -1};
+  }
+  if (source != port) out[port] = out[source];
   // Start retries the attempt (gx/replay_hud.h): it is the viewer's, not the match's pause.
   replay_control::set_live_start((out[port].button & 0x1000) != 0);
   out[port].button &= (uint16_t)~0x1000u;
@@ -1940,21 +2049,37 @@ struct UiSnapshot {
         const bool in_match = (scene_major == 0x02 || scene_major == 0x08) && scene_minor == 0x02;
         static const bool pad_source = (mu_plugin::set_pad_source([](int port) -> uint32_t { return g_media_pad_prev[port]; }), true);
         (void)pad_source;
-        if (mu_plugin::media_loaded() && in_match && !replay_control::active() && pads[i].err == 0) {
+        // Not in a MeleeVS Tag Battle: its D-pad Down and Tag Bind tag, so the pad tracks stay off there.
+        if (mu_plugin::media_loaded() && in_match && !replay_control::active() && pads[i].err == 0 &&
+            !host::g_meleevs_battle.load(std::memory_order_relaxed)) {
           const uint16_t pressed = (uint16_t)(raw_buttons & ~was);
           // Each track button: one button or a combo SHFFL picked (owner 11-29: "rebindable ... any hotkey and combo"),
           // all of it held with its last button pressed now. Start and Z held but not part of it keep it off (the
           // game's own Start + D-pad + Z shortcuts).
           // The longest combo held wins (a combo that contains another binding's button beats that binding).
           static const unsigned kVk[MU_PAD_ACTIONS] = {VK_MEDIA_PREV_TRACK, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_VOLUME_UP, VK_VOLUME_DOWN};
+          // Held for 20 frames, not just pressed (owner 12-01: "i keep accidentally starting a song with taunt"): a tap
+          // in a fight changes nothing; the binding fires once per hold.
+          (void)pressed;
+          static int hold_action[4] = {-1, -1, -1, -1}, hold_frames[4] = {};
           int best = -1, best_n = 0;
           for (int k = 0; k < MU_PAD_ACTIONS; ++k) {
             const uint16_t want = (uint16_t)mu_plugin::pad_action(k);
-            if (!want || (raw_buttons & want) != want || !(pressed & want) || (raw_buttons & (0x1000u | 0x0010u) & ~want)) continue;
+            if (!want || (raw_buttons & want) != want || (raw_buttons & (0x1000u | 0x0010u) & ~want)) continue;
             int n = 0; for (uint16_t b = want; b; b &= (uint16_t)(b - 1)) ++n;
             if (n > best_n) { best = k; best_n = n; }
           }
-          if (best >= 0) g_media_pad_key.store(kVk[best] | MU_MEDIA_KEY_PAD, std::memory_order_release);
+          // A quick tap fires when it is let go (MicrowavedFurby, tyler631 12-10: a tap did nothing, so the controls
+          // seemed broken or very slow), except a binding with D-pad Up: that is the taunt, which started songs by
+          // accident (owner 12-01), so it still needs the hold.
+          if (best != hold_action[i]) {
+            const int was_action = hold_action[i];
+            if (was_action >= 0 && best < 0 && hold_frames[i] > 0 && hold_frames[i] < 20 &&
+                !(mu_plugin::pad_action(was_action) & 0x0008u))
+              g_media_pad_key.store(kVk[was_action] | MU_MEDIA_KEY_PAD, std::memory_order_release);
+            hold_action[i] = best; hold_frames[i] = 0;
+          }
+          if (best >= 0 && ++hold_frames[i] == 20) g_media_pad_key.store(kVk[best] | MU_MEDIA_KEY_PAD, std::memory_order_release);
         }
       }
       const bool start_taken = g_ui_settings_chord_held[i] || g_ui_practice_chord_held[i] || g_ui_media_chord_held[i];
@@ -1970,8 +2095,19 @@ struct UiSnapshot {
       g_ui_pads[i] = pads[i];
       if (pads[i].err == 0) g_ui_has_pad = true;
     }
+    // Apply only to outgoing gameplay inputs, after the UI and SHFFL have read the original pad.
+    const int dpad = g_shffl_online_dpad.load(std::memory_order_relaxed);
+    if (dpad != 0 && scene_major == 0x08 && scene_minor == 0x02 && mu_plugin::media_loaded() &&
+        !replay_viewing() && !host::g_meleevs_battle.load(std::memory_order_relaxed)) {
+      const uint16_t remove = dpad == 1 ? 0x0007u : 0x000Fu;  // Up is 0x0008.
+      for (int i = 0; i < 4; ++i) pads[i].button &= static_cast<uint16_t>(~remove);
+    }
     // Buttons the overlay holds from the game (window_withhold_buttons), after the overlay's copy.
-    if (const uint16_t withheld = g_ui_withheld.load(std::memory_order_relaxed))
+    // A plugin's withheld buttons (plugin API 2 withhold_buttons) go the same way, but only outside a match (owner 12-12:
+    // game inputs come first): while fighters simulate (scene_frame, gm_GetFrameCount, counts from 1) a plugin never
+    // takes a button, so one that forgets to let go cannot eat a press mid-game.
+    if (const uint16_t withheld = (uint16_t)(g_ui_withheld.load(std::memory_order_relaxed) |
+                                             (scene_frame == 0 ? mu_plugin::withheld_buttons() : 0u)))
       for (int i = 0; i < 4; ++i) pads[i].button &= static_cast<uint16_t>(~withheld);
     if (g_ui_capture.load()) {
       // UI capture is global, not player-one-only. Keeping ports 2-4 live made menu navigation
@@ -2157,6 +2293,7 @@ bool input_changed_since_poll(double tick_start) {
 }
 
 void input_poll_extra(PadState out[2]) {
+  g_extra_asked.store(retrace_count(), std::memory_order_relaxed);
   out[0] = g_extra_pads[0];
   out[1] = g_extra_pads[1];
 }
@@ -2178,8 +2315,20 @@ void input_script_peek(uint32_t retrace, PadState out[4]) {
   if (!g_script.empty()) script_pads(retrace, false, out);
 }
 
+bool input_script_seat_pad(PadState& out) {
+  if (!input_script_active()) return false;
+  PadState scripted[4];
+  for (auto& p : scripted) { std::memset(&p, 0, sizeof p); p.err = -1; }
+  script_pads(retrace_count(), true, scripted);
+  if (scripted[0].err != 0) return false;
+  out = scripted[0];
+  return true;
+}
+
 std::atomic<bool> g_rumble_enabled{true};
 bool g_background_input = true;
+bool g_match_to_front = true;
+std::atomic<unsigned long> g_viewer_pid{0};
 
 namespace {
 // Serialize motor commands with the all-off action. A motor-on request that began before
@@ -2344,7 +2493,16 @@ void input_debug_snapshot(InputDebugSnapshot& snapshot) {
     if (det.state > 0) { g.bLeftTrigger = box_xinput_trigger(g.bLeftTrigger); g.bRightTrigger = box_xinput_trigger(g.bRightTrigger); }
     auto axis = [&det](SHORT v) { return (int)box_xinput_axis(det, v); };
     // Same reading as input_poll: no deadzone, no trigger floor.
-    const int sx = axis(g.sThumbLX), sy = axis(g.sThumbLY), cx = axis(g.sThumbRX), cy = axis(g.sThumbRY);
+    int sx = axis(g.sThumbLX), sy = axis(g.sThumbLY), cx = axis(g.sThumbRX), cy = axis(g.sThumbRY);
+    { int8_t px, py, pcx, pcy;   // the PhobGCC slot's output the game read (no second step)
+      if (gcadapter_phob_xinput_last(idx, px, py, pcx, pcy)) { sx = px; sy = py; cx = pcx; cy = pcy; } }
+    if (const uint8_t inv = g_xinput_stick_invert[idx & 3]) {   // Controls: a direction the pad reports reversed
+      auto flip = [](int v) { return std::clamp(-v, -128, 127); };
+      if (inv & HID_INVERT_STICK_X) sx = flip(sx);
+      if (inv & HID_INVERT_STICK_Y) sy = flip(sy);
+      if (inv & HID_INVERT_CSTICK_X) cx = flip(cx);
+      if (inv & HID_INVERT_CSTICK_Y) cy = flip(cy);
+    }
     xin[idx].stick_x = (int8_t)sx; xin[idx].stick_y = (int8_t)sy; xin[idx].sub_x = (int8_t)cx; xin[idx].sub_y = (int8_t)cy;
     const Deadzone& dz = g_deadzones[(size_t)PadFamily::Xbox];
     snapshot.xinput_actions[idx] = xinput_apply_bindings(g_pad_bindings[idx], g.wButtons, g.bLeftTrigger, g.bRightTrigger, dz.click_l, dz.click_r, xin[idx]);
@@ -2447,3 +2605,4 @@ void input_debug_snapshot(InputDebugSnapshot& snapshot) {
 }
 
 }  // namespace host
+

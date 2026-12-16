@@ -60,8 +60,29 @@ static std::string settings_lower(const char* s) {
 // parts of words, typos, abbreviations, other words for the same thing).
 static bool settings_search_matches(const char* label) {
   if (!label || label[0] == '#') return false;
-  const std::string name = std::string(label) + " " + (g_search_page >= 0 && g_search_page < 8 ? kSearchPages[g_search_page] : "");
-  return settings_search::matches(g_search_text, name);
+  // Both wordings: a translated row is found by its English name too, and the other way round.
+  const char* page_name = g_search_page >= 0 && g_search_page < 8 ? kSearchPages[g_search_page] : "";
+  std::string name = std::string(label) + " " + page_name;
+  if (const char* shown = settings_lang::text(label); shown != label) name += std::string(" ") + shown + " " + settings_lang::text(page_name);
+  // Every page draws while a search is typed, and the forgiving match runs for each of hundreds of rows every frame:
+  // the game lagged with words in the box (MicrowavedFurby 12-10). A row's answer is kept until the words change.
+  static std::string cached_query;
+  static std::unordered_map<std::string, bool> cache;
+  if (cached_query != g_search_text) { cached_query = g_search_text; cache.clear(); }
+  auto it = cache.find(name);
+  if (it != cache.end()) return it->second;
+  const bool hit = settings_search::matches(g_search_text, name);
+  cache.emplace(name, hit);
+  return hit;
+}
+// A row a search left out draws nothing, so the "last item" stayed the one before it, often the search box
+// itself: a row's tooltip check (IsItemHovered) then answered for the box, and hovering it showed True
+// widescreen's tooltip (MicrowavedFurby 12-10). A left-out row leaves no last item.
+static void settings_forget_last_item() {
+  ImGuiContext& g = *GImGui;
+  g.LastItemData.ID = 0;
+  g.LastItemData.StatusFlags = ImGuiItemStatusFlags_None;
+  g.LastItemData.ItemFlags = ImGuiItemFlags_None;
 }
 
 // A setting row is about to draw. Returns whether it shows: always outside a search and a closed
@@ -76,6 +97,7 @@ static SettingsRow settings_row_begin(const char* label) {
   r.label = label ? label : "";
   if (g_search) {
     r.shown = settings_search_matches(label);
+    if (!r.shown) settings_forget_last_item();
     if (r.shown && g_hidden > 0) {
       // Show it: stop hiding for this row, at the shown list's end.
       ImGui::EndDisabled();
@@ -87,9 +109,9 @@ static SettingsRow settings_row_begin(const char* label) {
       ImGui::PushID(label);
       ImGui::PushID(g_search_page);
       const char* page = g_search_page >= 0 && g_search_page < 8 ? kSearchPages[g_search_page] : "";
-      ImGui::TextDisabled("%s", page);
+      ImGui::TextDisabled("%s", settings_lang::text(page));
       ImGui::SameLine();
-      if (ImGui::SmallButton("Go to")) {
+      if (ImGui::SmallButton(settings_lang::widget_label("Go to"))) {
         g_goto_label = r.label;
         g_goto_page = g_search_page;
         g_goto_flash = ImGui::GetTime();   // the request's time until the row is found
@@ -131,7 +153,7 @@ static std::vector<SettingsRow> g_open_combos;
 static bool settings_begin_combo(const char* label, const char* preview, ImGuiComboFlags flags = 0) {
   SettingsRow row = settings_row_begin(label);
   if (!row.shown) return false;
-  if (!settings_widgets::BeginCombo(label, preview, flags)) { settings_row_end(row); return false; }
+  if (!settings_widgets::BeginCombo(label, settings_lang::text(preview), flags)) { settings_row_end(row); return false; }
   g_open_combos.push_back(std::move(row));
   return true;
 }
@@ -149,12 +171,12 @@ template <class Draw> static bool settings_searchable(const char* label, Draw dr
   settings_row_end(row);
   return changed;
 }
-static bool settings_checkbox(const char* label, bool* v) { return settings_searchable(label, [&] { return settings_widgets::Checkbox(label, v); }); }
+static bool settings_checkbox(const char* label, bool* v) { return settings_searchable(label, [&] { return settings_widgets::Checkbox(settings_lang::widget_label(label), v); }); }
 static bool settings_slider_int(const char* label, int* v, int lo, int hi, const char* format = "%d", ImGuiSliderFlags flags = 0) {
-  return settings_searchable(label, [&] { return settings_widgets::SliderInt(label, v, lo, hi, format, flags); });
+  return settings_searchable(label, [&] { return settings_widgets::SliderInt(settings_lang::widget_label(label), v, lo, hi, settings_lang::text(format), flags); });
 }
 static bool settings_color_edit3(const char* label, float col[3], ImGuiColorEditFlags flags = 0) {
-  return settings_searchable(label, [&] { return settings_widgets::ColorEdit3(label, col, flags); });
+  return settings_searchable(label, [&] { return settings_widgets::ColorEdit3(settings_lang::widget_label(label), col, flags); });
 }
 
 // A page starts (pc_settings.cpp: `if (settings_page_shown(state.active_tab, N))`). During a search every
@@ -168,6 +190,13 @@ static bool settings_page_shown(int active_tab, int page) {
   g_section_open = true;
   return true;
 }
+
+static int g_settings_form_style = 0;
+static ImFont* g_settings_rui_heading_font = nullptr;
+static ImFont* g_settings_rui_body_font = nullptr;
+static ImFont* g_settings_rui_mono_font = nullptr;
+static ImFont* settings_heading_font();
+static ImU32 settings_accent(int appearance);
 
 // A section header: a line that folds the settings under it, up to the next header. Every section
 // starts open (owner, 0.9.210: settings should not hide); each one's state is remembered. During a search
@@ -192,14 +221,20 @@ static void settings_section(const char* title) {
   storage->SetBool(key, open);
   ImDrawList* draw = ImGui::GetWindowDrawList();
   const bool hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
-  draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height), hot ? IM_COL32(255, 255, 255, 22) : IM_COL32(255, 255, 255, 10), 5.0f);
-  const float mid = at.y + height * 0.5f, s = ImGui::GetFontSize() * 0.32f;
-  const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
-  if (open)
-    draw->AddTriangleFilled(ImVec2(at.x + 8, mid - s * 0.6f), ImVec2(at.x + 8 + 2 * s, mid - s * 0.6f), ImVec2(at.x + 8 + s, mid + s * 0.8f), ink);
-  else
-    draw->AddTriangleFilled(ImVec2(at.x + 9, mid - s), ImVec2(at.x + 9, mid + s), ImVec2(at.x + 9 + 1.6f * s, mid), ink);
-  draw->AddText(ImVec2(at.x + 16 + 2 * s, mid - ImGui::GetFontSize() * 0.5f), ink, title);
+  if (g_settings_form_style == 8) {
+    gx::redesigned::settings_theme::draw_section_header(
+        draw, g_settings_rui_heading_font ? g_settings_rui_heading_font : settings_heading_font(),
+        at, width, height, settings_lang::text(title), open, hot, settings_accent(8));
+  } else {
+    draw->AddRectFilled(at, ImVec2(at.x + width, at.y + height), hot ? IM_COL32(255, 255, 255, 22) : IM_COL32(255, 255, 255, 10), 5.0f);
+    const float mid = at.y + height * 0.5f, s = ImGui::GetFontSize() * 0.32f;
+    const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
+    if (open)
+      draw->AddTriangleFilled(ImVec2(at.x + 8, mid - s * 0.6f), ImVec2(at.x + 8 + 2 * s, mid - s * 0.6f), ImVec2(at.x + 8 + s, mid + s * 0.8f), ink);
+    else
+      draw->AddTriangleFilled(ImVec2(at.x + 9, mid - s), ImVec2(at.x + 9, mid + s), ImVec2(at.x + 9 + 1.6f * s, mid), ink);
+    draw->AddText(ImVec2(at.x + 16 + 2 * s, mid - ImGui::GetFontSize() * 0.5f), ink, settings_lang::text(title));
+  }
   ImGui::PopID();
   ImGui::PopID();
   ImGui::PopID();
@@ -212,7 +247,7 @@ static void settings_pages_end() {
   while (g_hidden > 0) settings_hide_end();
   if (g_search) {
     ImGui::SetCursorPosY(g_shown_y);
-    if (g_search_hits == 0) ImGui::TextDisabled("No setting matches \"%s\".", g_search_text);
+    if (g_search_hits == 0) ImGui::TextDisabled(settings_lang::text("No setting matches \"%s\"."), settings_lang::text(g_search_text));
     ImGuiWindow* w = ImGui::GetCurrentWindow();
     w->DC.CursorMaxPos.y = ImGui::GetCursorScreenPos().y;
     ImGui::Dummy(ImVec2(0, 0));
@@ -233,7 +268,22 @@ static void settings_search_box() {
       ((io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false)) || ImGui::IsKeyPressed(ImGuiKey_Slash, false)))
     ImGui::SetKeyboardFocusHere();
   ImGui::SetNextItemWidth(-1.0f);
-  ImGui::InputTextWithHint("##settings_search", "Search all settings (Ctrl+F)", g_search_text, sizeof g_search_text);
+  if (g_settings_form_style == 8) {
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.063f, 0.075f, 0.169f, 0.98f));        // ink-800
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0.094f, 0.110f, 0.239f, 1.0f));  // ink-700
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0.094f, 0.110f, 0.239f, 1.0f));   // ink-700
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(28.0f, 7.0f));
+    ImGui::InputTextWithHint("##settings_search", settings_lang::text("Search all settings (Ctrl+F)"), g_search_text, sizeof g_search_text);
+    const ImVec2 sa = ImGui::GetItemRectMin(), sb = ImGui::GetItemRectMax();
+    const bool s_hot = ImGui::IsItemActive() || ImGui::IsItemFocused();
+    gx::redesigned::settings_theme::draw_search_chrome(
+        ImGui::GetWindowDrawList(), sa, sb, s_hot, g_search_text[0] != 0, settings_accent(8));
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(3);
+  } else {
+    ImGui::InputTextWithHint("##settings_search", settings_lang::text("Search all settings (Ctrl+F)"), g_search_text, sizeof g_search_text);
+  }
   g_search = g_search_text[0] != 0;
   g_search_hits = 0;
   // A "Go to" whose row never drew (it sits in a closed list of its own) gives up after a second.
@@ -241,7 +291,7 @@ static void settings_search_box() {
   g_hidden = 0;
   g_search_page = -1;
   ImGui::Spacing();
-  if (g_search) settings_hide_begin();
+  if (g_search) { settings_hide_begin(); settings_forget_last_item(); }
 }
 
 // Close (X) buttons are mouse-only. Keyboard/controller focus landing on one meant pressing A
@@ -313,7 +363,6 @@ static ImFont* settings_old_font() {
   return g_frame_ui_scale.load(std::memory_order_relaxed) > 1.0f && g_settings_old_vector_font ?
       g_settings_old_vector_font : g_settings_old_font;
 }
-static int g_settings_form_style = 0;
 static int g_settings_palette = 0;
 static bool g_settings_custom_color_enabled = false;
 static ImVec4 g_settings_custom_color = ImVec4(0.96f,0.15f,0.52f,1.0f);
@@ -330,15 +379,17 @@ static float g_settings_gd_focus_top = 0.0f;   // top of the row holding the con
 static bool g_settings_gd_focus_seen = false;
 
 static ImU32 settings_accent_for(int appearance, int variant) {
-  static constexpr ImU32 palette[7][4] = {
+  static constexpr ImU32 palette[9][4] = {
     {IM_COL32(247,38,133,255),IM_COL32(27,204,218,255),IM_COL32(255,157,47,255),IM_COL32(160,89,241,255)},
     {IM_COL32(255,203,68,255),IM_COL32(253,83,110,255),IM_COL32(164,190,252,255),IM_COL32(110,93,215,255)},
     {IM_COL32(240,180,41,255),IM_COL32(55,143,242,255),IM_COL32(48,185,131,255),IM_COL32(232,74,83,255)},
     {IM_COL32(34,151,255,255),IM_COL32(171,101,251,255),IM_COL32(46,197,142,255),IM_COL32(250,179,63,255)},
     {IM_COL32(34,151,255,255),IM_COL32(239,79,166,255),IM_COL32(50,207,178,255),IM_COL32(250,179,63,255)},
     {IM_COL32(100,154,220,255),IM_COL32(173,183,195,255),IM_COL32(80,168,133,255),IM_COL32(220,157,73,255)},
-    {IM_COL32(49,92,168,255),IM_COL32(92,111,137,255),IM_COL32(49,122,86,255),IM_COL32(154,97,49,255)}};
-  return palette[std::clamp(appearance,0,6)][std::clamp(variant,0,3)];
+    {IM_COL32(49,92,168,255),IM_COL32(92,111,137,255),IM_COL32(49,122,86,255),IM_COL32(154,97,49,255)},
+    {IM_COL32(49,92,168,255),IM_COL32(92,111,137,255),IM_COL32(49,122,86,255),IM_COL32(154,97,49,255)},
+    {IM_COL32(255,214,10,255),IM_COL32(91,108,255,255),IM_COL32(46,230,166,255),IM_COL32(244,246,255,255)}};
+  return palette[std::clamp(appearance,0,8)][std::clamp(variant,0,3)];
 }
 static ImU32 settings_accent(int appearance) {
   if (g_settings_custom_color_enabled)
@@ -370,9 +421,12 @@ static ImU32 settings_palette_tint(int appearance, ImU32 source) {
 // Each appearance supplies its own interaction colors, including popups and focus.
 struct SettingsAppearanceScope {
   bool old = false;
+  bool rui = false;
+  bool rui_font = false;
   ImGuiStyle saved;
   explicit SettingsAppearanceScope(int appearance) {
     old = appearance == 7;
+    rui = appearance == 8;
     if (old) {
       saved = ImGui::GetStyle();
       ImGui::GetStyle() = ImGuiStyle();
@@ -381,32 +435,74 @@ struct SettingsAppearanceScope {
       ImGui::PushFont(settings_old_font());
       return;
     }
+    if (rui && g_settings_rui_body_font) {
+      ImGui::PushFont(g_settings_rui_body_font);
+      rui_font = true;
+    }
     const ImVec4 accent = ImGui::ColorConvertU32ToFloat4(settings_accent(appearance));
     const ImVec4 muted = appearance == 0 ? ImVec4(0.17f,0.06f,0.14f,1) :
-        appearance == 2 ? ImVec4(0.18f,0.21f,0.25f,1) : ImVec4(0.10f,0.15f,0.22f,1);
-    ImGui::PushStyleColor(ImGuiCol_Button,muted);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered,accent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,accent);
-    ImGui::PushStyleColor(ImGuiCol_FrameBg,muted);
-    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,ImVec4(accent.x*.4f,accent.y*.4f,accent.z*.4f,1));
-    ImGui::PushStyleColor(ImGuiCol_FrameBgActive,muted);
-    ImGui::PushStyleColor(ImGuiCol_SliderGrab,accent);
-    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive,ImVec4(0.95f,0.96f,1,1));
-    ImGui::PushStyleColor(ImGuiCol_CheckMark,accent);
-    ImGui::PushStyleColor(ImGuiCol_Header,ImVec4(accent.x*.55f,accent.y*.55f,accent.z*.55f,1));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered,accent);
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive,accent);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg,ImVec4(0.04f,0.055f,0.085f,0.99f));
-    ImGui::PushStyleColor(ImGuiCol_NavCursor,accent);
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding,appearance==1?10.0f:appearance==2?0.0f:4.0f);
+        appearance == 2 ? ImVec4(0.18f,0.21f,0.25f,1) :
+        appearance == 8 ? ImVec4(0.094f,0.110f,0.239f,1.0f) : ImVec4(0.10f,0.15f,0.22f,1);  // ink-700 for Main Stage
+    // Keep text razor-legible on bright Main Stage accents (Signal Yellow, Emerald, Paper).
+    const float accent_luma = 0.299f * accent.x + 0.587f * accent.y + 0.114f * accent.z;
+    const ImVec4 rui_hot = (rui && accent_luma > 0.54f)
+                               ? ImVec4(0.141f, 0.165f, 0.341f, 1.0f)  // ink-600
+                               : ImVec4(accent.x * 0.78f, accent.y * 0.78f, accent.z * 0.78f, 1.0f);
+    const ImVec4 rui_act = (rui && accent_luma > 0.54f)
+                               ? ImVec4(0.224f, 0.251f, 0.478f, 1.0f)  // ink-500
+                               : accent;
+    ImGui::PushStyleColor(ImGuiCol_Button, rui ? ImVec4(0.063f, 0.075f, 0.169f, 1.0f) : muted);  // ink-800
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, rui ? rui_hot : accent);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, rui ? rui_act : accent);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, muted);
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,
+                          rui ? ImVec4(0.141f, 0.165f, 0.341f, 1.0f)  // ink-600
+                              : ImVec4(accent.x*.4f,accent.y*.4f,accent.z*.4f,1));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, rui ? ImVec4(0.141f, 0.165f, 0.341f, 1.0f) : muted);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, accent);
+    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0.957f, 0.965f, 1.0f, 1.0f));  // paper
+    ImGui::PushStyleColor(ImGuiCol_CheckMark, accent);
+    ImGui::PushStyleColor(ImGuiCol_Header,
+                          rui ? ImVec4(0.094f, 0.110f, 0.239f, 1.0f)  // ink-700
+                              : ImVec4(accent.x*.55f,accent.y*.55f,accent.z*.55f,1));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, rui ? rui_hot : accent);
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, rui ? rui_act : accent);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, rui ? ImVec4(0.039f, 0.047f, 0.110f, 0.98f) : ImVec4(0.04f,0.055f,0.085f,0.99f));  // ink-900
+    ImGui::PushStyleColor(ImGuiCol_NavCursor, accent);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, appearance==1?10.0f:(appearance==2||appearance==8)?0.0f:4.0f);
+    if (rui) {
+      ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.039f, 0.047f, 0.110f, 0.0f));
+      ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.224f, 0.251f, 0.478f, 1.0f));         // ink-500 (#39407A)
+      ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.039f, 0.047f, 0.110f, 0.85f));   // ink-900
+      ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, ImVec4(0.224f, 0.251f, 0.478f, 1.0f));  // ink-500
+      ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, accent);
+      ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(0.957f, 0.965f, 1.0f, 1.0f));
+      ImGui::PushStyleColor(ImGuiCol_Separator, ImVec4(0.224f, 0.251f, 0.478f, 1.0f));      // ink-500
+      ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ImVec4(accent.x, accent.y, accent.z, 0.32f));
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.957f, 0.965f, 1.0f, 1.0f));             // paper (#F4F6FF)
+      ImGui::PushStyleColor(ImGuiCol_TextDisabled, ImVec4(0.557f, 0.592f, 0.788f, 1.0f));   // haze (#8E97C9)
+      ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, 8.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_GrabRounding, 0.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, 0.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.0f);
+      ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 0.35f);  // DIRECTION 6.13: Disabled 35% opacity
+    }
   }
   ~SettingsAppearanceScope() {
     if (old) { ImGui::PopFont(); ImGui::GetStyle() = saved; }
-    else { ImGui::PopStyleVar(); ImGui::PopStyleColor(14); }
+    else {
+      if (rui) { ImGui::PopStyleVar(7); ImGui::PopStyleColor(10); }
+      ImGui::PopStyleVar();
+      ImGui::PopStyleColor(14);
+      if (rui_font) ImGui::PopFont();
+    }
   }
 };
 
 static void settings_hint(const char* format, ...) {
+  format = settings_lang::text(format);   // the translation keeps the same placeholders (pc_settings_lang_test)
   va_list args;
   va_start(args, format);
   if (g_settings_form_style == 2) {
@@ -484,10 +580,10 @@ static SettingsGdRow settings_gd_row(const char* label) {
     if (row.selected) settings_nav_frame_lifted(ImGui::GetWindowDrawList(), frame, plate);
     else settings_nav_frame(ImGui::GetWindowDrawList(), frame);
   }
-  const char* display_label=std::strcmp(label,"Exclusive fullscreen (experimental)")==0?
-      "Exclusive fullscreen":label;
+  const char* display_label=settings_lang::text(std::strcmp(label,"Exclusive fullscreen (experimental)")==0?
+      "Exclusive fullscreen":label);
   row.text(112+row.lift,row.y+20.28f+row.lift,display_label,row.ink,216);
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",label);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",settings_lang::text(label));
   return row;
 }
 
@@ -535,12 +631,12 @@ static bool settings_gd_combo(const char* label, int* value, const char* const i
       static constexpr const char* short_widescreen[]={"Off","Fill screen","16:9","16:10","Custom"};
       if(*value>=0 && *value<5) text=short_widescreen[*value];
     }
-    return text;
+    return settings_lang::text(text);
   };
   // The value sits between the two arrows: 158 units wide, with "<" at 340 and ">" at 522. A longer
   // value keeps its right edge and moves "<" toward the label, as far as the label leaves room,
   // so it is cut only when the whole row is too short for it.
-  const float label_end=112+std::min(216.0f,gd_kit_text_width("row",label))+14;
+  const float label_end=112+std::min(216.0f,gd_kit_text_width("row",settings_lang::text(label)))+14;
   const auto left_arrow=[&](const char* text) {
     const float need=gd_kit_text_width("row",text);
     return need<=158.0f ? 340.0f : std::max(std::min(340.0f,label_end),498.0f-need);
@@ -564,12 +660,12 @@ static bool settings_gd_combo(const char* label, int* value, const char* const i
   row.text(x+16+(value_room-value_width)*.5f,baseline,shown,row.ink,value_room);
   if (value_need>value_room) {
     // Still cut: the whole value on hover, and in the hint bar while the row is selected.
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s: %s",label,shown);
-    if (row.selected) g_settings_gd_help=std::string(label)+": "+shown;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip(settings_lang::text("%s: %s"),settings_lang::text(label),settings_lang::text(shown));
+    if (row.selected) g_settings_gd_help=std::string(settings_lang::text(label))+": "+shown;
   }
   if (ImGui::BeginPopup("##kit_choices")) {
     for (int i=0;i<count;++i)
-      if (ImGui::Selectable(items[i],*value==i)) { *value=i;changed=true; }
+      if (ImGui::Selectable(settings_lang::widget_label(items[i]),*value==i)) { *value=i;changed=true; }
     ImGui::EndPopup();
   }
   ImGui::PopID();
@@ -626,8 +722,8 @@ static void settings_quit_button(SettingsState& state, ImVec2 at, ImVec2 size) {
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.10f, 0.12f, 0.92f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.66f, 0.16f, 0.18f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.82f, 0.22f, 0.22f, 1.0f));
-  if (ImGui::Button("Quit game##footer_quit", size)) state.confirm = SettingsState::Confirm::Quit;
-  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Close Melee Unlocked (asks first)");
+  if (ImGui::Button(settings_lang::widget_label("Quit game##footer_quit"), size)) state.confirm = SettingsState::Confirm::Quit;
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", settings_lang::text("Close Melee Unlocked (asks first)"));
   ImGui::PopStyleColor(3);
   ImGui::PopStyleVar();
 }
@@ -635,7 +731,7 @@ static void settings_quit_button(SettingsState& state, ImVec2 at, ImVec2 size) {
 // it: Esc then one click quits, no category page first (player request 11-20).
 static void settings_home_quit(SettingsState& state, int appearance) {
   const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize(), saved = ImGui::GetCursorPos();
-  const float quit_w = ImGui::CalcTextSize("Quit game").x + 20.0f;
+  const float quit_w = ImGui::CalcTextSize(settings_lang::text("Quit game")).x + 20.0f;
   if (appearance == 0) {
     // Clean's category rows reach down to its chips: the button goes in the free top right, beside the X.
     settings_quit_button(state, ImVec2(p.x + s.x - 37.0f - 10.0f - quit_w, p.y + 16.0f), ImVec2(quit_w, 28.0f));
@@ -650,15 +746,70 @@ static void settings_home_quit(SettingsState& state, int appearance) {
 static void settings_page_footer(SettingsState& state, int appearance) {
   const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize();
   ImDrawList* draw = ImGui::GetWindowDrawList();
-  const float quit_w = ImGui::CalcTextSize("Quit game").x + 20.0f;
+  const float quit_w = ImGui::CalcTextSize(settings_lang::text("Quit game")).x + 20.0f;
   if (appearance == 6 || appearance == 7) {
     const float top=p.y+s.y-35.0f;
     draw->AddLine(ImVec2(p.x+8,top),ImVec2(p.x+s.x-8,top),IM_COL32(70,78,88,255));
     ImGui::SetCursorScreenPos(ImVec2(p.x+8,top+6));
-    if (ImGui::Button("Save settings",ImVec2(ImGui::CalcTextSize("Save settings").x + 20.0f,27))) state.dirty=true;
+    if (ImGui::Button(settings_lang::widget_label("Save settings"),ImVec2(ImGui::CalcTextSize(settings_lang::text("Save settings")).x + 20.0f,27))) state.dirty=true;
     ImGui::SameLine(0.0f,6.0f);
-    if (ImGui::Button("Close",ImVec2(70,27))) state.open=false;
+    if (ImGui::Button(settings_lang::widget_label("Close"),ImVec2(70,27))) state.open=false;
     settings_quit_button(state, ImVec2(p.x+s.x-8-quit_w, top+6), ImVec2(quit_w, 27));
+    return;
+  }
+  if (appearance == 8) {
+    namespace st = gx::redesigned::settings_theme;
+    namespace tok = gx::redesigned::theme::tok;
+    const ImU32 accent = settings_accent(8);
+    ImFont* head_f = g_settings_rui_heading_font ? g_settings_rui_heading_font : settings_heading_font();
+    const float top = p.y + s.y - 46.0f;
+    draw->AddRectFilled(ImVec2(p.x + 1.0f, top - 8.0f), ImVec2(p.x + s.x - 1.0f, top - 7.0f), tok::ink500());
+
+    // Primary / secondary blade: F1 RETURN
+    const ImVec2 ret_a(p.x + 20.0f, top);
+    const ImVec2 ret_b(ret_a.x + 140.0f, top + 32.0f);
+    ImGui::SetCursorScreenPos(ret_a);
+    if (settings_shaped_hit_button("##rui_return", ImVec2(140.0f, 32.0f))) state.open = false;
+    st::draw_blade_button(draw, head_f, ret_a, ret_b,
+                          "F1 RETURN", 1,
+                          ImGui::IsItemHovered(), ImGui::IsItemActive(),
+                          ImGui::IsItemFocused(), accent);
+
+    if (s.x >= 560.0f) {
+      ImFont* mf = g_settings_rui_mono_font ? g_settings_rui_mono_font : ImGui::GetFont();
+      draw->AddText(mf, 13.0f, ImVec2(p.x + 176.0f, top + 9.0f),
+                    tok::haze(), settings_lang::text("L / R  TABS    |    B  RAIL / CLOSE"));
+    }
+
+    // Destructive danger blade: QUIT GAME
+    const float menu_x = p.x + s.x - 48.0f;
+    const float q_w = std::max(108.0f, quit_w + 10.0f);
+    const ImVec2 qa(menu_x - q_w - 12.0f, top);
+    const ImVec2 qb(qa.x + q_w, top + 32.0f);
+    ImGui::SetCursorScreenPos(qa);
+    if (settings_shaped_hit_button("##rui_quit", ImVec2(q_w, 32.0f))) state.confirm = SettingsState::Confirm::Quit;
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", settings_lang::text("Close Melee Unlocked (asks first)"));
+    st::draw_blade_button(draw, head_f, qa, qb, "QUIT GAME", 2,
+                          ImGui::IsItemHovered(), ImGui::IsItemActive(),
+                          ImGui::IsItemFocused(), accent);
+
+    // Overflow actions plate ("...")
+    ImGui::SetCursorScreenPos(ImVec2(menu_x, top));
+    if (settings_hit_button("##page_more", ImVec2(32, 32))) ImGui::OpenPopup("##settings_actions");
+    const bool more_hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+    draw->AddRectFilled(ImVec2(menu_x, top), ImVec2(menu_x + 32, top + 32),
+                        more_hot ? tok::ink700() : tok::ink800(), 0.0f);
+    draw->AddRect(ImVec2(menu_x, top), ImVec2(menu_x + 32, top + 32),
+                  more_hot ? accent : tok::ink500(), 0.0f, 0, 1.0f);
+    draw->AddText(ImVec2(menu_x + 8, top + 6), tok::paper(), "...");
+    if (ImGui::BeginPopup("##settings_actions")) {
+      ImGui::TextDisabled("%s", state.dirty ? settings_lang::text("Saving changes...") : state.saved ? settings_lang::text("Settings saved") : settings_lang::text("Changes save automatically"));
+      ImGui::Separator();
+      if (ImGui::MenuItem(settings_lang::widget_label("Return to game"))) state.open = false;
+      if (ImGui::MenuItem(settings_lang::widget_label("Restart game"))) state.confirm = SettingsState::Confirm::Restart;
+      if (ImGui::MenuItem(settings_lang::widget_label("Quit game"))) state.confirm = SettingsState::Confirm::Quit;
+      ImGui::EndPopup();
+    }
     return;
   }
   if (appearance == 5) {
@@ -670,7 +821,7 @@ static void settings_page_footer(SettingsState& state, int appearance) {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.40f, 0.27f, 0.62f, 1));
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.68f, 0.47f, 0.90f, 1));
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.53f, 0.27f, 0.72f, 1));
-    if (ImGui::Button("B  Back##simple_back", ImVec2(143.0f, 38.0f))) settings_back_page(state, appearance);
+    if (ImGui::Button(settings_lang::widget_label("B  Back##simple_back"), ImVec2(143.0f, 38.0f))) settings_back_page(state, appearance);
     ImGui::PopStyleColor();
     ImGui::SameLine(0.0f, 8.0f);
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.12f, 0.13f, 0.27f, 0.96f));
@@ -683,11 +834,11 @@ static void settings_page_footer(SettingsState& state, int appearance) {
     if (settings_hit_button("##page_more", ImVec2(32, 32))) ImGui::OpenPopup("##settings_actions");
     draw->AddText(ImVec2(menu_x + 6, top + 8), IM_COL32(240, 244, 252, 255), "...");
     if (ImGui::BeginPopup("##settings_actions")) {
-      ImGui::TextDisabled(state.dirty ? "Saving changes..." : state.saved ? "Settings saved" : "Changes save automatically");
+      ImGui::TextDisabled("%s", state.dirty ? settings_lang::text("Saving changes...") : state.saved ? settings_lang::text("Settings saved") : settings_lang::text("Changes save automatically"));
       ImGui::Separator();
-      if (ImGui::MenuItem("Return to game")) state.open = false;
-      if (ImGui::MenuItem("Restart game")) state.confirm = SettingsState::Confirm::Restart;
-      if (ImGui::MenuItem("Quit game")) state.confirm = SettingsState::Confirm::Quit;
+      if (ImGui::MenuItem(settings_lang::widget_label("Return to game"))) state.open = false;
+      if (ImGui::MenuItem(settings_lang::widget_label("Restart game"))) state.confirm = SettingsState::Confirm::Restart;
+      if (ImGui::MenuItem(settings_lang::widget_label("Quit game"))) state.confirm = SettingsState::Confirm::Quit;
       ImGui::EndPopup();
     }
     return;
@@ -751,9 +902,9 @@ static void settings_page_footer(SettingsState& state, int appearance) {
     if (nav_frame) settings_nav_frame(draw, face);
     const ImU32 ink = IM_COL32(242, 239, 228, 255);
     const float font = 15.0f * g_settings_gd_scale;
-    const ImVec2 label = settings_heading_font()->CalcTextSizeA(font, FLT_MAX, 0.0f, "B  BACK");
+    const ImVec2 label = settings_heading_font()->CalcTextSizeA(font, FLT_MAX, 0.0f, settings_lang::text("B  BACK"));
     draw->AddText(settings_heading_font(), font,
-                  ImVec2(at.x + (w - label.x) * 0.5f, at.y + (h - label.y) * 0.5f - lift), ink, "B  BACK");
+                  ImVec2(at.x + (w - label.x) * 0.5f, at.y + (h - label.y) * 0.5f - lift), ink, settings_lang::text("B  BACK"));
     if (clicked) settings_back_page(state, appearance);
   }
   const float menu_x = p.x+s.x-(gd?34:40);
@@ -764,11 +915,11 @@ static void settings_page_footer(SettingsState& state, int appearance) {
   if (settings_hit_button("##page_more",ImVec2(32,32))) ImGui::OpenPopup("##settings_actions");
   draw->AddText(ImVec2(menu_x+6,top+5),IM_COL32(240,244,252,255),"...");
   if (ImGui::BeginPopup("##settings_actions")) {
-    ImGui::TextDisabled(state.dirty?"Saving changes...":state.saved?"Settings saved":"Changes save automatically");
+    ImGui::TextDisabled("%s", state.dirty?settings_lang::text("Saving changes..."):state.saved?settings_lang::text("Settings saved"):settings_lang::text("Changes save automatically"));
     ImGui::Separator();
-    if (ImGui::MenuItem("Return to game")) state.open=false;
-    if (ImGui::MenuItem("Restart game")) state.confirm=SettingsState::Confirm::Restart;
-    if (ImGui::MenuItem("Quit game")) state.confirm=SettingsState::Confirm::Quit;
+    if (ImGui::MenuItem(settings_lang::widget_label("Return to game"))) state.open=false;
+    if (ImGui::MenuItem(settings_lang::widget_label("Restart game"))) state.confirm=SettingsState::Confirm::Restart;
+    if (ImGui::MenuItem(settings_lang::widget_label("Quit game"))) state.confirm=SettingsState::Confirm::Quit;
     ImGui::EndPopup();
   }
 }
@@ -776,8 +927,24 @@ static void settings_page_footer(SettingsState& state, int appearance) {
 // Label above value: narrow drawers and large desktop pages use the same readable rhythm.
 // A hidden label remains hidden for controls that already have a heading in their parent.
 static void settings_field_label(const char* label) {
+  label = settings_lang::text(label);   // shown only: the row's id and search use the English
   if (ImGui::GetCurrentWindow()->DC.IsSameLine)
     ImGui::NewLine();
+  if (g_settings_form_style == 8 && label[0] != '#') {
+    namespace tok = gx::redesigned::theme::tok;
+    const ImVec2 start = ImGui::GetCursorScreenPos();
+    const float x = ImGui::GetCursorPosX(), width = ImGui::GetContentRegionAvail().x;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    constexpr float label_h = 24.0f;
+    draw->AddRectFilled(start, ImVec2(start.x + width, start.y + label_h), tok::ink800(), 0.0f);
+    draw->AddRectFilled(ImVec2(start.x, start.y + label_h - 1.0f), ImVec2(start.x + width, start.y + label_h),
+                        tok::ink500());
+    draw->AddText(ImGui::GetFont(), std::max(16.0f, ImGui::GetFontSize()),
+                  ImVec2(start.x + 8.0f, start.y + 3.0f), tok::mist(), settings_lang::text(label));
+    ImGui::SetCursorPos(ImVec2(x, ImGui::GetCursorPosY() + label_h + 5.0f));
+    ImGui::SetNextItemWidth(width);
+    return;
+  }
   if ((g_settings_form_style == 0 || g_settings_form_style == 3 || g_settings_form_style == 4) && label[0] != '#') {
     const ImVec2 start = ImGui::GetCursorScreenPos();
     const float x=ImGui::GetCursorPosX(), width=ImGui::GetContentRegionAvail().x;
@@ -788,7 +955,7 @@ static void settings_field_label(const char* label) {
     draw->AddRectFilled(start,ImVec2(start.x+width,start.y+label_h),bg,7.0f);
     draw->AddRectFilled(start,ImVec2(start.x+3,start.y+label_h),settings_accent(g_settings_form_style),2.0f);
     draw->AddText(settings_heading_font(),15.0f,ImVec2(start.x+12,start.y+4),
-                  IM_COL32(229,235,245,255),label);
+                  IM_COL32(229,235,245,255),settings_lang::text(label));
     ImGui::SetCursorPos(ImVec2(x,ImGui::GetCursorPosY()+label_h+5.0f));
     ImGui::SetNextItemWidth(width);
     return;
@@ -802,7 +969,7 @@ static void settings_field_label(const char* label) {
   }
   if (label[0] != '#' || label[1] != '#') {
     if (g_settings_form_style == 0) ImGui::PushFont(settings_heading_font());
-    ImGui::TextUnformatted(label);
+    ImGui::TextUnformatted(settings_lang::text(label));
     if (g_settings_form_style == 0) ImGui::PopFont();
   }
   ImGui::SetNextItemWidth(-1.0f);
@@ -820,13 +987,14 @@ static bool settings_toggle(const char* label, bool* value) {
 }
 static bool settings_toggle_draw(const char* label, bool* value) {
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_toggle(label,value);
-  if (g_settings_form_style >= 6) return settings_widgets::Checkbox(label,value);
+  if (g_settings_form_style == 6 || g_settings_form_style == 7) return settings_widgets::Checkbox(settings_lang::widget_label(label),value);
+  const char* shown = settings_lang::text(label);
   if (ImGui::GetCurrentWindow()->DC.IsSameLine)
     ImGui::NewLine();
   ImGui::PushID(label);
   const float width = std::max(120.0f, ImGui::GetContentRegionAvail().x);
   const float text_width = std::max(65.0f, width - 68.0f);
-  const ImVec2 text_size = ImGui::CalcTextSize(label, nullptr, true, text_width);
+  const ImVec2 text_size = ImGui::CalcTextSize(settings_lang::text(shown), nullptr, true, text_width);
   const float height = std::max(36.0f, text_size.y + 16.0f);
   // Clean side paints this row as a slanted strip; its focus frame follows the strip.
   const bool slanted = g_settings_form_style == 0;
@@ -845,26 +1013,41 @@ static bool settings_toggle_draw(const char* label, bool* value) {
     draw->AddConvexPolyFilled(strip,4,IM_COL32(10,12,27,205));
     draw->AddLine(strip[0],strip[1],settings_palette_tint(0,IM_COL32(215,49,144,160)),1.0f);
     if (nav_frame) settings_nav_frame(draw,strip);
+  } else if (g_settings_form_style == 8) {
+    namespace tok = gx::redesigned::theme::tok;
+    draw->AddRectFilled(a, b, focused ? tok::ink700() : tok::ink800(), 0.0f);
+    draw->AddRectFilled(ImVec2(a.x, b.y - 1.0f), b, tok::ink500());
+    if (focused) {
+      gx::redesigned::settings_theme::draw_focus_ring(draw, a, b, settings_accent(8));
+    }
   } else if (g_settings_form_style == 3 || g_settings_form_style == 4) {
     draw->AddRectFilled(a,b,g_settings_form_style==3?
-                        IM_COL32(30,42,58,249):IM_COL32(12,28,47,218),10.0f);
-    // The solid row surface carries the control; edge rails added visual noise and
-    // made the first label look clipped against a blue line.
+                        IM_COL32(30,42,58,249):IM_COL32(12,28,47,218),
+                        10.0f);
   }
-  if (focused) draw->AddRectFilled(a, b, ImGui::GetColorU32(ImVec4(1,1,1,0.045f)), 5.0f);
+  if (focused && g_settings_form_style != 8) draw->AddRectFilled(a, b, ImGui::GetColorU32(ImVec4(1,1,1,0.045f)), 5.0f);
   draw->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(a.x+(g_settings_form_style==0||g_settings_form_style>=3?12.0f:0.0f), a.y + 8.0f), ink,
-                label, nullptr, text_width);
-  const ImVec2 start(b.x - 48.0f, a.y + (height - 24.0f) * 0.5f);
-  const ImVec2 end(b.x - 2.0f, start.y + 24.0f);
+                shown, nullptr, text_width);
   const ImU32 accent = settings_accent(g_settings_form_style);
-  draw->AddRectFilled(start, end, *value ? accent : IM_COL32(63, 74, 91, 255), 12.0f);
-  if (focused) draw->AddRect(start, end, IM_COL32(229, 237, 251, 210), 12.0f, 0, 1.5f);
   const ImGuiID id = ImGui::GetID("position");
   float position = ImGui::GetStateStorage()->GetFloat(id, *value ? 1.0f : 0.0f);
   position += ((*value ? 1.0f : 0.0f) - position) * std::min(1.0f, ImGui::GetIO().DeltaTime * 18.0f);
   ImGui::GetStateStorage()->SetFloat(id, position);
-  draw->AddCircleFilled(ImVec2(start.x + 12.0f + position * 22.0f, start.y + 12.0f),
-                        8.5f, IM_COL32(248, 250, 255, 255), 24);
+  if (g_settings_form_style == 8) {
+    // 6.13: 44x22 blade track (ink-700 off, signal on) with paper blade thumb.
+    const ImVec2 start(b.x - 52.0f, a.y + (height - 22.0f) * 0.5f);
+    const ImVec2 end(start.x + 44.0f, start.y + 22.0f);
+    gx::redesigned::settings_theme::draw_blade_toggle(draw, start, end, *value, position, focused, accent);
+  } else {
+    const ImVec2 start(b.x - 48.0f, a.y + (height - 24.0f) * 0.5f);
+    const ImVec2 end(b.x - 2.0f, start.y + 24.0f);
+    draw->AddRectFilled(start, end, *value ? accent : IM_COL32(48, 59, 76, 255), 12.0f);
+    if (focused) {
+      draw->AddRect(start, end, IM_COL32(229, 237, 251, 210), 12.0f, 0, 1.5f);
+    }
+    draw->AddCircleFilled(ImVec2(start.x + 12.0f + position * 22.0f, start.y + 12.0f),
+                          8.5f, IM_COL32(248, 250, 255, 255), 24);
+  }
   ImGui::PopID();
   return clicked;
 }
@@ -879,23 +1062,25 @@ static bool settings_combo(const char* label, int* value, const char* const item
 }
 static bool settings_combo_draw(const char* label, int* value, const char* const items[], int count) {
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_combo(label,value,items,count);
-  if (g_settings_form_style >= 6) {
+  const char* const* shown_items = settings_lang::items(items, count);   // the choices as shown; the value is the same
+  if (g_settings_form_style == 6 || g_settings_form_style == 7) {
     ImGui::PushID(label);
+    const char* shown = settings_lang::text(label);
     const float available = ImGui::GetContentRegionAvail().x;
-    const float width = std::min(330.0f, std::max(120.0f, available - ImGui::CalcTextSize(label).x - 12.0f));
+    const float width = std::min(330.0f, std::max(120.0f, available - ImGui::CalcTextSize(settings_lang::text(shown)).x - 12.0f));
     const bool stacked = *value >= 0 && *value < count &&
-        ImGui::CalcTextSize(items[*value]).x + ImGui::GetFrameHeight() + 12.0f > width;
-    if (stacked && label[0] != '#') ImGui::TextUnformatted(label);
+        ImGui::CalcTextSize(settings_lang::text(shown_items[*value])).x + ImGui::GetFrameHeight() + 12.0f > width;
+    if (stacked && label[0] != '#') ImGui::TextUnformatted(settings_lang::text(shown));
     ImGui::SetNextItemWidth(stacked ? available : width);
-    const bool result=ImGui::Combo("##value",value,items,count);
+    const bool result=ImGui::Combo("##value",value,shown_items,count);
     settings_page::label_item(label);
-    if (!stacked && label[0] != '#') { ImGui::SameLine(0.0f,4.0f); ImGui::TextUnformatted(label); }
+    if (!stacked && label[0] != '#') { ImGui::SameLine(0.0f,4.0f); ImGui::TextUnformatted(settings_lang::text(shown)); }
     ImGui::PopID();
     return result;
   }
   ImGui::PushID(label);
   settings_field_label(label);
-  const bool result = ImGui::Combo("##value", value, items, count);
+  const bool result = ImGui::Combo("##value", value, shown_items, count);
     settings_page::label_item(label);
   ImGui::PopID();
   return result;
@@ -911,13 +1096,41 @@ static bool settings_slider(const char* label, int* value, int low, int high,
   return changed;
 }
 static bool settings_slider_draw(const char* label, int* value, int low, int high, const char* format, ImGuiSliderFlags flags) {
+  format = settings_lang::text(format);   // "%d nits", "Off": the value as shown; same placeholders in every language
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_slider(label,value,low,high,format);
-  if (g_settings_form_style >= 6) {
+  if (g_settings_form_style == 6 || g_settings_form_style == 7) {
     ImGui::PushID(label);
-    ImGui::SetNextItemWidth(std::min(330.0f, std::max(120.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(label).x - 12.0f)));
+    const char* shown = settings_lang::text(label);
+    ImGui::SetNextItemWidth(std::min(330.0f, std::max(120.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(settings_lang::text(shown)).x - 12.0f)));
     const bool result=ImGui::SliderInt("##value",value,low,high,format,flags);
     settings_page::label_item(label);
-    if (label[0] != '#') { ImGui::SameLine(0.0f,4.0f); ImGui::TextUnformatted(label); }
+    if (label[0] != '#') { ImGui::SameLine(0.0f,4.0f); ImGui::TextUnformatted(settings_lang::text(shown)); }
+    ImGui::PopID();
+    return result;
+  }
+  if (g_settings_form_style == 8) {
+    ImGui::PushID(label);
+    settings_field_label(label);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_FrameBgActive, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_SliderGrab, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_SliderGrabActive, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+    const bool result = ImGui::SliderInt("##value", value, low, high, "", flags);
+    settings_page::label_item(label);
+    const ImVec2 sa = ImGui::GetItemRectMin(), sb = ImGui::GetItemRectMax();
+    const bool s_hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+    const bool s_act = ImGui::IsItemActive();
+    ImGui::PopStyleColor(7);
+    const float frac = (high > low) ? (float)(*value - low) / (float)(high - low) : 0.0f;
+    char vbuf[64];
+    std::snprintf(vbuf, sizeof vbuf, format ? format : "%d", *value);
+    gx::redesigned::settings_theme::draw_blade_slider(
+        ImGui::GetWindowDrawList(),
+        g_settings_rui_heading_font ? g_settings_rui_heading_font : ImGui::GetFont(),
+        sa, sb, frac, vbuf, s_hot, s_act, settings_accent(8));
     ImGui::PopID();
     return result;
   }
@@ -932,6 +1145,7 @@ static bool settings_slider_draw(const char* label, int* value, int low, int hig
 static void settings_slanted_text(ImDrawList* draw, ImFont* font, float size,
                                   ImVec2 pos, ImU32 color, const char* text, float slope = 0.12f) {
   const int begin=draw->VtxBuffer.Size;
+  text=settings_lang::text(text);
   draw->AddText(font,size,pos,color,text);
   for (int v=begin;v<draw->VtxBuffer.Size;++v) {
     ImVec2& p=draw->VtxBuffer[v].pos;
@@ -1125,13 +1339,13 @@ static void settings_dashboard_tiles(SettingsState& state) {
   const float title_y = p.y + 45.0f * scale;
   const float heading_size = 76.0f * scale;
   const ImVec2 heading_extent = settings_heading_font()->CalcTextSizeA(
-      heading_size, FLT_MAX, 0.0f, "Settings");
+      heading_size, FLT_MAX, 0.0f, settings_lang::text("Settings"));
   const ImVec2 heading_pos(p.x + (s.x - heading_extent.x) * 0.5f, title_y);
   draw->AddText(settings_heading_font(), heading_size,
                 ImVec2(heading_pos.x + 2.0f, heading_pos.y + 3.0f),
-                IM_COL32(23, 32, 48, 160), "Settings");
+                IM_COL32(23, 32, 48, 160), settings_lang::text("Settings"));
   draw->AddText(settings_heading_font(), heading_size, heading_pos,
-                IM_COL32(255, 252, 244, 255), "Settings");
+                IM_COL32(255, 252, 244, 255), settings_lang::text("Settings"));
   state.dashboard_home_frames = std::min(30.0f,
       state.dashboard_home_frames + ImGui::GetIO().DeltaTime * 60.0f);
   for (int i = 0; i < 8; ++i) {
@@ -1201,20 +1415,20 @@ static void settings_dashboard_tiles(SettingsState& state) {
     else
       settings_symbol_icon(i,icon,std::max(1.04f,scale*1.31f),IM_COL32(26,40,66,255));
     const float font_size = std::max(17.0f, 22.0f * scale);
-    const ImVec2 measured = settings_heading_font()->CalcTextSizeA(font_size, FLT_MAX, 0, labels[i]);
+    const ImVec2 measured = settings_heading_font()->CalcTextSizeA(font_size, FLT_MAX, 0, settings_lang::text(labels[i]));
     const ImVec2 label_pos((a.x + b.x - measured.x) * 0.5f, a.y + tile_h * 0.70f);
     draw->AddText(settings_heading_font(),font_size,label_pos,
-                  IM_COL32(20,30,54,255),labels[i]);
+                  IM_COL32(20,30,54,255),settings_lang::text(labels[i]));
     if (activated && state.open) {
       state.active_tab = i;
       state.dashboard_detail_open = true;
       state.content_anim_frame = 0.0f;
     }
   }
-  draw->AddText(ImVec2(left, p.y + s.y - 31), IM_COL32(248, 249, 254, 255), "A  SELECT     B  BACK");
+  draw->AddText(ImVec2(left, p.y + s.y - 31), IM_COL32(248, 249, 254, 255), settings_lang::text("A  SELECT     B  BACK"));
   ImGui::SetCursorScreenPos(ImVec2(p.x + s.x - 49, p.y + 18));
   if (settings_close_hit("##close_dashboard", ImVec2(32, 32))) state.open = false;
-  draw->AddText(ImVec2(p.x + s.x - 39, p.y + 23), IM_COL32(250, 250, 255, 255), "X");
+  draw->AddText(ImVec2(p.x + s.x - 39, p.y + 23), IM_COL32(250, 250, 255, 255), settings_lang::text("X"));
   ImGui::SetCursorPos(saved);
 }
 
@@ -1249,8 +1463,8 @@ static void settings_detail_header(SettingsState& state,int appearance) {
     if(settings_icon_variant()==0)draw_settings_icon(state.active_tab,icon,IM_COL32(238,249,255,255));
     else settings_symbol_icon(state.active_tab,icon,.9f,IM_COL32(238,249,255,255));
   }
-  d->AddText(settings_heading_font(),32,ImVec2(p.x+127,p.y+20),IM_COL32(247,250,255,255),names[state.active_tab]);
-  d->AddText(ImVec2(p.x+129,p.y+63),IM_COL32(181,198,218,255),dashboard?"<  Back to tiles":"<  Back to the wheel");
+  d->AddText(settings_heading_font(),32,ImVec2(p.x+127,p.y+20),IM_COL32(247,250,255,255),settings_lang::text(names[state.active_tab]));
+  d->AddText(ImVec2(p.x+129,p.y+63),IM_COL32(181,198,218,255),dashboard?settings_lang::text("<  Back to tiles"):settings_lang::text("<  Back to the wheel"));
   ImGui::SetCursorScreenPos(ImVec2(p.x+20,p.y+10));
   if(settings_hit_button("##category_home",ImVec2(305,80))) {
     settings_back_page(state,appearance);state.dashboard_home_frames=0;

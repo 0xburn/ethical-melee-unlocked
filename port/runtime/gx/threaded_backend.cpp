@@ -421,6 +421,53 @@ class ThreadedBackend final : public Backend {
       renderer->set_display_refresh(last_refresh, vrr == 1 || scanline_active);
       authored = live_options.subframe == SubFrameMode::Authored || live_options.subframe == SubFrameMode::AuthoredInterpolate;
       interpolate = live_options.subframe == SubFrameMode::Interpolate || live_options.subframe == SubFrameMode::AuthoredInterpolate;
+      // A CPU that cannot step the game at 60 Hz (report 12-05: 180-260 fps drawn, the game at 53 Hz,
+      // 18 ms of game work a frame) loses 2-4 ms of every game frame to the authored pose capture.
+      // Then the in-between frames interpolate instead, which needs no capture. The drawn frame rate
+      // is untouched (the game never lowers it on its own). After 3 s of missed 60 Hz frames it
+      // switches; back to authored when the game would fit with the capture again, with 1.5 ms to spare.
+      // MELEE_SIM_RELIEF=0 keeps authored always; =1 (tests) switches as soon as it is checked.
+      {
+        static const int relief_env = [] { const char* v = std::getenv("MELEE_SIM_RELIEF"); return v && *v == '0' ? 0 : v && *v == '1' ? 2 : 1; }();
+        static bool relief = false;
+        static double relief_check = 0.0, relief_since = 0.0, relief_work_at = 0.0, relief_saved = -1.0;
+        static int relief_match = -1;   // the frame was in a match (1) or the menus (0) when it switched
+        const double now_s = host::now_seconds();
+        // Owner 12-11 ("after I download a Pro AI and back out the menus jump up and down"): a match that ran slow (a
+        // stronger Pro AI downloading beside it) switched to interpolated in-between frames, and its saving was then
+        // measured against the lighter menus, so authored never came back and the menus jumped. A slow scene says
+        // nothing about the next one: leaving a match for the menus (or back) returns to authored at once, and the
+        // 3 s check above switches again only if the new scene is slow too.
+        if (relief && cur >= 0 && (frame_in_match(frames[cur]) ? 1 : 0) != relief_match) {
+          relief = false; relief_since = 0.0; relief_check = now_s + 0.5;
+          host::log("pacing: a new scene (%s): back to authored in-between frames", relief_match == 1 ? "out of the match" : "into a match");
+        }
+        if (relief_env && subframes && authored && now_s >= relief_check) {
+          relief_check = now_s + 0.5;
+          // The game's own work: a renderer that is behind makes the game wait too, and dropping the authored capture
+          // does nothing for that (it only broke skinned parts, Falcon's shoulder pads, 12-11).
+          const double work = host::recent_sim_frame_own_ms();
+          const bool steady = host::recent_sim_frames_steady() || work < 15.5;
+          if (!relief) {
+            const bool missing = relief_env == 2 || (!steady && work > 15.5);
+            if (!missing) relief_since = 0.0;
+            else if (relief_since <= 0.0) relief_since = now_s;
+            if (missing && (relief_env == 2 || now_s - relief_since >= 3.0)) {
+              relief = true; relief_since = now_s; relief_work_at = work; relief_saved = -1.0;
+              relief_match = cur >= 0 && frame_in_match(frames[cur]) ? 1 : 0;
+              host::log("pacing: the game is missing 60 Hz (%.1f ms of work a frame): in-between frames interpolate instead of the authored poses, frame rate unchanged", work);
+            }
+          } else {
+            // The capture's own cost, measured once 4 s after switching (the 120-frame window has turned over).
+            if (relief_saved < 0.0 && now_s - relief_since >= 4.0) relief_saved = std::max(0.0, relief_work_at - work);
+            if (relief_env == 1 && relief_saved >= 0.0 && steady && work + relief_saved < 15.0 && now_s - relief_since >= 20.0) {
+              relief = false; relief_since = 0.0;
+              host::log("pacing: the game has room for the authored poses again (%.1f + %.1f ms), back to authored in-between frames", work, relief_saved);
+            }
+          }
+        }
+        if (relief && subframes && authored) { authored = false; interpolate = true; }
+      }
       set_authored_capture_wanted(subframes && authored);
       set_predict_owners(subframes && authored && !interpolate);   // the glide moves each fighter as one piece
       // The menus, the character select and the stage select are moved by game code that stops
@@ -902,8 +949,8 @@ class ThreadedBackend final : public Backend {
           else std::snprintf(cap_text, sizeof cap_text, "cap %.0f%s", 1.0 / cap_period, live_options.fps_cap == 0 ? " = 2x refresh" : live_options.fps_cap < 0 ? " = monitor" : "");
           host::log("display: %.0f fps (%s, sim %.0f Hz, %s, %u draws, %u paired, %u cuts)", stats_presented / (now - stats_time), cap_text, stats_sim / (now - stats_time),
                     !subframes ? "locked" : authored ? "authored" : interpolate ? "interpolate" : "extrapolate", s.draws, s.paired, s.cuts);
-          if (subframes) host::log("pair rejection: missing %u, HUD %u, geometry %u, state %u (last BP %02X), projection %u, rollback %u, authored %u, camera-only %u, vertex-blended %u, FLIPS %u | phases <.25:%u <.5:%u <.75:%u <1:%u =1:%u, menu route-6 held %u advanced %u",
-                                   s.missing, s.hud, s.geometry, s.state, s.state_register, s.projection, s.discontinuity, s.authored, s.carried, s.vertex_blended, s.pair_flips, phase_bins[0], phase_bins[1], phase_bins[2], phase_bins[3], phase_bins[4], s.menu_held, s.menu_advanced);
+          if (subframes) host::log("pair rejection: missing %u, HUD %u, geometry %u, state %u (last BP %02X), projection %u, rollback %u, authored %u, camera-only %u, vertex-blended %u, FLIPS %u | phases <.25:%u <.5:%u <.75:%u <1:%u =1:%u, menu route-6 held %u advanced %u, menu drawn whole %u (session)",
+                                   s.missing, s.hud, s.geometry, s.state, s.state_register, s.projection, s.discontinuity, s.authored, s.carried, s.vertex_blended, s.pair_flips, phase_bins[0], phase_bins[1], phase_bins[2], phase_bins[3], phase_bins[4], s.menu_held, s.menu_advanced, s.menu_whole_held);
           if (subframes) {
             // What the solver got wrong at the one phase where there is a right answer to compare
             // against. Anything other than zero here is geometry that jumps once per simulation
@@ -929,6 +976,16 @@ class ThreadedBackend final : public Backend {
                         (unsigned long long)(g.draws - last_glide.draws), (unsigned long long)(g.ticks - last_glide.ticks),
                         (unsigned long long)(g.arrival_ticks - last_glide.arrival_ticks), g.largest);
             last_glide = g;
+            static uint64_t last_joined = 0;
+            if (subframe_fighter_joined() != last_joined)
+              host::log("fighter joined: %llu fighter draws that could not be sampled moved with their fighter",
+                        (unsigned long long)(subframe_fighter_joined() - last_joined));
+            last_joined = subframe_fighter_joined();
+            static uint64_t last_rejected = 0;
+            if (subframe_fighter_rejected() != last_rejected)
+              host::log("fighter joined: %llu bone moves that stretched were not lent to a part",
+                        (unsigned long long)(subframe_fighter_rejected() - last_rejected));
+            last_rejected = subframe_fighter_rejected();
             const StageSplitAudit& a = subframe_stage_split_audit();
             if (a.checked)
               host::log("stage split audit: %llu of %llu static draws placed off the camera transform, worst %.4f units",

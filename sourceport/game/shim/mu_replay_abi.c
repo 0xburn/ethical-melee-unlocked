@@ -163,3 +163,10 @@ MU_EXCLUSIONS(replay_abi,
               MU_EXCLUDE(frame_data),
               MU_EXCLUDE(frame_fetched))
 #endif
+
+/* A replay port's name for its tag (Shift JIS as recorded), NULL when none or the host sent no names. */
+const char* mu_replay_abi_name(int port)
+{
+    if (!mu_replay_abi_active() || port < 0 || port > 3 || !(start_info->flags & MU_REPLAY_START_NAMES)) return NULL;
+    return start_info->names[port][0] != 0 ? start_info->names[port] : NULL;
+}

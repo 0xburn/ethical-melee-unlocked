@@ -51,6 +51,8 @@ void current_scene(uint32_t* major, uint32_t* minor, uint32_t* match_frame) {
   else { *major = 0; *minor = 0; *match_frame = 0; }
 }
 uint32_t retrace_count() { return linux_host::counters().retraces; }
+// gx_core reads it for the Main Stage frame budget; this host does not time the simulation.
+double last_sim_frame_ms() { return 0.0; }
 void input_last_pads(PadState out[4]) { std::memset(out, 0, sizeof(PadState) * 4); }
 // The lag test ledger (MELEE_LAGTEST_FLASH) is a Windows adapter test (host.cpp): never on here.
 int lagtest_flash_mode() { return 0; }

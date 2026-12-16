@@ -141,7 +141,7 @@ bool has_token(const std::string& text, const std::string& token) {
 
 BOOL winhttp_ws_open(const std::string& host, INTERNET_PORT port, bool secure, const std::string& path,
                     const std::vector<std::string>& headers, int connect_ms, int receive_ms, long& status, HINTERNET& socket,
-                    const std::function<bool()>& cancelled) {
+                    const std::function<bool()>& cancelled, std::string* refused_body) {
   auto ws = std::make_shared<WebSocket>();
   ws->receive_ms = receive_ms;
   ws->opening_cancelled = cancelled;
@@ -186,7 +186,26 @@ BOOL winhttp_ws_open(const std::string& host, INTERNET_PORT port, bool secure, c
   std::getline(in, line);
   std::istringstream status_line(line);
   if (!(status_line >> version >> status) || version != "HTTP/1.1" || status < 100 || status > 599) return FALSE;
-  if (status != 101) return TRUE; // preserve HTTP errors for QueryHeaders
+  if (status != 101) {
+    // Preserve HTTP errors for QueryHeaders, and their body for ReadData as WinHTTP does: Rooms says there why it
+    // refused the room (lobby_mismatch, room full, locked, another kind), and the game reads those words
+    // (yougame_link.cpp Socket::read_refusal) to try the Friends home's keyed copy or say what happened.
+    if (refused_body) {
+      std::string rest = response.substr(end + 4), body;
+      const Deadline body_deadline(std::min(2000, receive_ms > 0 ? receive_ms : 2000));
+      bool eof = false;
+      for (;;) {
+        const auto state = winhttp_ws::refusal_body(response.substr(0, end), rest, eof, body);
+        if (state == winhttp_ws::Body::Bad) { body.clear(); break; }
+        if (state == winhttp_ws::Body::Complete) break;
+        uint8_t data[4096]; size_t got = 0;
+        if (ws->read(data, sizeof data, got, body_deadline)) eof = true;   // closed, failed or out of time: what came
+        else rest.append(reinterpret_cast<const char*>(data), got);
+      }
+      *refused_body = std::move(body);
+    }
+    return TRUE;
+  }
   std::string accept, upgrade, connection;
   while (std::getline(in, line)) {
     const size_t colon = line.find(':');
@@ -282,4 +301,8 @@ DWORD WinHttpWebSocketShutdown(HINTERNET socket, USHORT status, LPVOID reason, D
   std::vector<uint8_t> data{uint8_t(status >> 8), uint8_t(status)};
   if (length) data.insert(data.end(), static_cast<const uint8_t*>(reason), static_cast<const uint8_t*>(reason) + length);
   return ws->send(8, data.data(), data.size());
+}
+// The close frame; the socket itself goes with WinHttpCloseHandle.
+DWORD WinHttpWebSocketClose(HINTERNET socket, USHORT status, LPVOID reason, DWORD length) {
+  return WinHttpWebSocketShutdown(socket, status, reason, length);
 }

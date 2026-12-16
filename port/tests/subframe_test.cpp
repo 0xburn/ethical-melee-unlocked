@@ -180,13 +180,14 @@ int main() {
   b.discontinuous = true;
   solver.set_frames(&a, &b);
   check(solver.stats().paired == 0 && solver.stats().discontinuity == 1, "a plain draw is held across a rollback's discontinuity");
-  // A fighter's authored (skinned) pose is resampled from its joint chain rather than blended
-  // vertex for vertex, so it still pairs through the same discontinuous frame.
+  // A fighter's authored (skinned) pose is held on that frame too (1.0.73): resampling it between the
+  // mispredicted and the corrected frame drew it on another timeline than the held stage and its own rigid
+  // parts (the stage seen through, Falcon's pads flaring online). MELEE_ROLLBACK_HOLD=0 pairs it again.
   auto envelope_pose = std::make_shared<gx::AuthoredPose>();
   envelope_pose->envelope = true;
   a.draws[0].authored_pose = b.draws[0].authored_pose = envelope_pose;
   solver.set_frames(&a, &b);
-  check(solver.stats().paired == 1 && solver.stats().discontinuity == 0, "a fighter's authored pose still pairs across a rollback's discontinuity");
+  check(solver.stats().paired == 0 && solver.stats().discontinuity == 1, "a fighter's authored pose is held across a rollback's discontinuity");
   // A Training Lab load or a replay seek is a hard cut: the fighter is held too, not slid back.
   b.hard_cut = true;
   solver.set_frames(&a, &b);
@@ -265,6 +266,40 @@ int main() {
   current_pose.joints.push_back(joint);
   check(gx::sample_authored(previous_pose, current_pose, 0.5, joint.world.data(), out, nrm, ident_n), "valid forward authored track");
   check(near(out[3], 7.5f), "authored sampling advances beyond current rather than previous frame");
+  // A sampled fighter bone scales on X. An attached draw follows its position but needs
+  // the reciprocal scale for its normal, while a second player's draw stays independent.
+  {
+    gx::Frame before, after;
+    before.sequence = 1; after.sequence = 2;
+    before.vertices.assign(3, gx::Vertex{}); after.vertices.assign(3, gx::Vertex{});
+    auto scaled_bone = [&](int frame) {
+      gx::DrawCall bone = d;
+      bone.owner_player = 0;
+      auto pose = std::make_shared<gx::AuthoredPose>();
+      auto sample = joint;
+      sample.translation = {0, 0, 0}; sample.frame = static_cast<float>(frame);
+      sample.scale = {1.0f + frame, 1, 1};
+      sample.world = NativeMelee::Identity(); sample.world[0] = sample.scale[0];
+      sample.tracks[0].channel = 8; sample.tracks[0].bytes = {0x12, 1, 2, 3};
+      pose->joints.push_back(sample); bone.authored_pose = pose;
+      std::memcpy(bone.posMatrices, sample.world.data(), 12 * sizeof(float));
+      return bone;
+    };
+    before.draws.push_back(scaled_bone(0)); after.draws.push_back(scaled_bone(1));
+    auto attachment = d;
+    attachment.owner_player = 0; attachment.identity = 81;
+    rot_z(0, 0, attachment.posMatrices);
+    before.draws.push_back(attachment); after.draws.push_back(attachment);
+    attachment.owner_player = 1; attachment.identity = 82;
+    before.draws.push_back(attachment); after.draws.push_back(attachment);
+    gx::SubFrameSolver motion; motion.set_frames(&before, &after);
+    motion.build(.5, false, mats, true);
+    std::printf("attachment test %g %g %g paired %d authored %d\n", mats[0].pos[0], mats[1].pos[0], mats[1].nrm[0], motion.stats().paired, motion.stats().authored);
+    check(near(mats[0].pos[0], 2.5f) && near(mats[1].pos[0], 1.25f) && near(mats[1].nrm[0], .8f),
+          "attached fighter geometry and its normal follow a scaled sampled bone");
+    check(near(mats[2].pos[0], 1.f) && near(mats[2].nrm[0], 1.f),
+          "another player does not borrow a fighter's sampled bone");
+  }
   // Animation-clock continuity cannot use the world-position tolerance: at
   // frame 1001 that tolerance admits a whole paused tick as forward motion.
   {
@@ -389,6 +424,7 @@ int main() {
     check(menu.stats().paired == 2, "menu row and end cap pair");
     std::vector<gx::DrawMatrices> mm;
     menu.build(0.5, true, mm, true);
+    // Menus are in-between again (owner 12-09: high fps menus); the whole-menu hold is MELEE_SUBFRAME_DIAG bit 1024.
     check(mm.size() == 2 && !mm[0].vertices && near(mm[0].pos[3], 3.0f),
           "a menu draw that cannot blend its stream still advances with the rest of the menu");
     check(near(mm[1].pos[3], 6.0f), "a menu draw whose matrix binding changed holds its current frame");

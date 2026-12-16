@@ -1,6 +1,7 @@
 // Offline tests for the Linux WinHTTP WebSocket protocol. No libcurl required.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "../winhttp_ws_protocol.h"
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 
@@ -140,8 +141,42 @@ void test_invalid_frames() {
   }
 }
 } // namespace
+// A refused upgrade's body, as WinHttpReadData hands it back: Rooms puts the refusal's code there.
+void test_refusal_body() {
+  const std::string json = R"({"error":"This room is set up for another configuration","code":"lobby_mismatch"})";
+  std::string body;
+  const std::string head = "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: " +
+                           std::to_string(json.size());
+  check(refusal_body(head, json.substr(0, 10), false, body) == Body::NeedMore, "Content-Length body waits for the rest");
+  check(refusal_body(head, json, false, body) == Body::Complete && body == json, "Content-Length body complete");
+  check(refusal_body(head, json + "extra", false, body) == Body::Complete && body == json, "Content-Length body ends at its length");
+  check(refusal_body(head, json.substr(0, 10), true, body) == Body::Complete && body == json.substr(0, 10),
+        "a closed connection ends a short body with what came");
+  const std::string chunked_head = "HTTP/1.1 409 Conflict\r\ntransfer-encoding: Chunked";
+  const std::string chunks = "a\r\n" + json.substr(0, 10) + "\r\n" + std::to_string(0) + "\r\n\r\n";
+  const std::string rest = json.substr(10);
+  char size_line[16];
+  std::snprintf(size_line, sizeof size_line, "%zx", rest.size());
+  const std::string wire = "a\r\n" + json.substr(0, 10) + "\r\n" + size_line + "\r\n" + rest + "\r\n0\r\n\r\n";
+  for (size_t cut = 0; cut + 2 < wire.size(); ++cut)   // the last chunk's size line ends it
+    check(refusal_body(chunked_head, wire.substr(0, cut), false, body) == Body::NeedMore, "chunked body waits for its last chunk");
+  check(refusal_body(chunked_head, wire, false, body) == Body::Complete && body == json, "chunked body joined");
+  check(refusal_body(chunked_head, chunks, false, body) == Body::Complete && body == json.substr(0, 10), "chunked body of one chunk");
+  check(refusal_body(chunked_head, "zz\r\n", false, body) == Body::Bad, "a bad chunk size is refused");
+  check(refusal_body("HTTP/1.1 403 Forbidden\r\nContent-Length: -1", "", false, body) == Body::Bad, "a bad length is refused");
+  check(refusal_body("HTTP/1.1 403 Forbidden", json, false, body) == Body::NeedMore, "no length: the body runs to the close");
+  check(refusal_body("HTTP/1.1 403 Forbidden", json, true, body) == Body::Complete && body == json, "no length: closed");
+  check(refusal_body("HTTP/1.1 204 No Content", "", false, body) == Body::Complete && body.empty(), "204 has no body");
+  const std::string big(100000, 'x');
+  check(refusal_body(chunked_head, "100000\r\n" + big.substr(0, 65536), false, body) == Body::Complete &&
+        body.size() == 65536, "a large chunk stops at the cap before its end");
+  check(refusal_body(chunked_head, "1\r\nx!!0\r\n", false, body) == Body::Bad, "missing chunk delimiter");
+  check(refusal_body("HTTP/1.1 403 Forbidden\r\nContent-Length: 100000", big.substr(0, 70000), false, body) == Body::Complete &&
+        body.size() == 65536, "a long body is kept to the cap");
+}
+
 int main() {
   check(accept_key("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", "RFC 6455 Accept key");
-  test_mask(); test_lengths(); test_fragmentation(); test_byte_stream(); test_invalid_frames();
+  test_mask(); test_lengths(); test_fragmentation(); test_byte_stream(); test_invalid_frames(); test_refusal_body();
   std::cout << "ws_frame_test: all tests passed\n";
 }

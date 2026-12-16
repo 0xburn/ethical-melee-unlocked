@@ -54,6 +54,14 @@ def check_parity(reference, built, folder):
     expected.remove('yougame-native.json')
     expected.remove('shadercache/recipes.bin')
     expected.add('shadercache/recipes.shipped.bin')
+    # The pinned runtime archive predates the new menu and translations.
+    expected.add('ui_sources/menu_previews/redesigned.png')
+    for name in ('barlow-OFL.txt', 'barlow-condensed-OFL.txt', 'jetbrains-mono-OFL.txt'):
+        expected.add('licenses/' + name)
+    fonts = ROOT / 'port/runtime/gx/ui_sources/redesigned/assets/fonts'
+    expected.update('ui_sources/redesigned/fonts/' + p.name for p in fonts.glob('*.ttf'))
+    expected.update('ui_sources/redesigned/fonts/' + p.name for p in fonts.glob('OFL-*.txt'))
+    expected.update('lang/pc-settings/' + p.name for p in (ROOT / 'lang/pc-settings').glob('*.txt'))
     actual = manifest(built, folder)
     if actual != expected:
         raise ValueError(f'Review release changes. Missing: {sorted(expected-actual)}. Added: {sorted(actual-expected)}')

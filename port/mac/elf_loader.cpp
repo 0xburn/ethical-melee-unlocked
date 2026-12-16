@@ -9,6 +9,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstddef>
+#include <ctime>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -48,6 +52,34 @@ void map_owned(uintptr_t at, size_t n) {
                MAP_FIXED|MAP_PRIVATE|MAP_ANON,-1,0);
   require(p!=MAP_FAILED && uintptr_t(p)==at,"fixed mapping failed: "+std::string(std::strerror(errno)));
 }
+// Stage Builder reads the glibc x86-64 dirent layout. Darwin stores the
+// name at a different offset and permits longer names than the guest.
+struct GuestDirent {
+  uint64_t ino;
+  int64_t off;
+  uint16_t reclen;
+  uint8_t type;
+  char name[256];
+};
+static_assert(offsetof(GuestDirent, name) == 19);
+GuestDirent* guest_readdir(DIR* dir) {
+  static thread_local GuestDirent result;
+  while (auto* entry = ::readdir(dir)) {
+    if (entry->d_namlen >= sizeof(result.name)) continue;
+    result.ino = entry->d_ino;
+    result.off = entry->d_seekoff;
+    result.reclen = sizeof(result);
+    result.type = entry->d_type;
+    std::memcpy(result.name, entry->d_name, entry->d_namlen + 1);
+    return &result;
+  }
+  return nullptr;
+}
+void guest_sincosf(float x, float* s, float* c) {
+  *s = std::sin(x);
+  *c = std::cos(x);
+}
+static_assert(sizeof(std::tm) == 56 && offsetof(std::tm, tm_gmtoff) == 40);
 struct Import { const char* name; uintptr_t address; };
 #define IMPORT(f) {#f,reinterpret_cast<uintptr_t>(&::f)}
 uintptr_t import(const char* name) {
@@ -59,6 +91,11 @@ uintptr_t import(const char* name) {
   // so no Linux FILE layout is ever inspected (the structs themselves differ).
   // long/size_t are 64-bit on both; strtoul and printf widths therefore agree.
   static const Import table[]={
+    IMPORT(fread), IMPORT(remove), IMPORT(rename), IMPORT(sscanf),
+    IMPORT(time), IMPORT(localtime_r), IMPORT(mkdir), IMPORT(opendir), IMPORT(closedir),
+    IMPORT(getpagesize), IMPORT(mincore),
+    {"readdir",reinterpret_cast<uintptr_t>(&guest_readdir)},
+    {"sincosf",reinterpret_cast<uintptr_t>(&guest_sincosf)},
     IMPORT(printf), IMPORT(sprintf), IMPORT(strtoul),
     {"strchr",reinterpret_cast<uintptr_t>(static_cast<char*(*)(char*,int)>(&::strchr))},
     IMPORT(strlen), IMPORT(memcmp), IMPORT(vsprintf), IMPORT(strncmp), IMPORT(strncpy),
@@ -76,7 +113,7 @@ uintptr_t import(const char* name) {
   };
   // The build refuses a game library that imports anything not in this table (port/mac/elf_imports.py).
   // fabs[f] is exact sign-bit clearing; sqrtf is IEEE single precision on x86.
-  // Simulation's other math stays bound to its own ELF definitions (DT_SYMBOLIC).
+  // Other math, apart from sincosf above, stays bound to the ELF definitions.
   for (const auto& item:table) if (!std::strcmp(name,item.name)) return item.address;
   throw std::runtime_error(std::string("Mac ELF: unlisted strong import: ")+name);
 }

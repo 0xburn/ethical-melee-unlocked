@@ -125,7 +125,8 @@ def memory_card():
     code = checked_run(args,work,env,timeout=120)
     if code: return code
     log = (work/'host.log').read_text()
-    decisions = re.findall(r'memory-card boot auto-confirm decision (5|7)',log)
+    # Check the actual mount transition. Standalone boot no longer logs prompt IDs.
+    mounts = re.findall(r'card: source slot A mounted from .*?\((\d+) files, (\d+) of', log)
     saves = [path for path in (work/'cards').rglob('*') if path.is_file() and 'GALE01' in path.name]
     rows, _ = load(work/'digest.csv')
     scenes = []
@@ -133,8 +134,9 @@ def memory_card():
         scene = [row['scene_major'],row['scene']]
         if not scenes or scenes[-1][1:] != scene:
             scenes.append([row['frame'],*scene])
-    passed = decisions == ['5','7'] and bool(saves) and len(scenes) > 1
-    result = dict(passed=passed, decisions=decisions, saves=[str(p.relative_to(work)) for p in saves],
+    valid_save = any(p.stat().st_size == 64 + 11 * 8192 and p.read_bytes()[:6] == b'GALE01' for p in saves)
+    passed = (mounts[:1] == [('0', '0')] and ('1', '11') in mounts and valid_save and len(scenes) > 1)
+    result = dict(passed=passed, mounts=mounts, saves=[str(p.relative_to(work)) for p in saves],
                   scenes=scenes)
     (work/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     print(json.dumps(result),flush=True)

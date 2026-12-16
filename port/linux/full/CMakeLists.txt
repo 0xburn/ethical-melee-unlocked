@@ -155,6 +155,7 @@ target_compile_options(full_mu_net PRIVATE ${MELEE_LINUX_COMMON_FLAGS})
 target_link_libraries(full_mu_net PUBLIC full_enet PRIVATE full_monocypher OpenSSL::Crypto)
 
 add_executable(melee_source "${PORT}/app/main.cpp" settings_window_linux.cpp "${PORT}/app/source_host.cpp"
+  "${PORT}/app/video_export.cpp" video_export_ffmpeg.cpp
   "${PORT}/app/source_guest_boundary.cpp" "${PORT}/app/source_p2p.cpp" "${NATIVE_RECORDING_CODES}")
 target_include_directories(melee_source PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${PORT}/runtime/abi" "${PORT}/app")
 target_compile_definitions(melee_source PRIVATE MELEE_SOURCE_PORT MELEE_PORT_VERSION="${MELEE_PORT_VERSION}"

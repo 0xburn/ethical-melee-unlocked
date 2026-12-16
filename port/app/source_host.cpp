@@ -73,6 +73,8 @@
 #if MU_SQUAD
 // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
 #include "mu_squad_wire.h"
+#include "mu_squad_replay_wire.h"
+#include "squad_stage_rules.h"
 #endif
 #include "../runtime/abi/mu_tourney.h"
 #include "ppc.h"
@@ -1580,8 +1582,12 @@ uint32_t h_game_options2() {
    // Ranked-style play, no offline CPU/TE modifiers
   if (host::gameplay::vanilla_only()) return 0;
   if (g_replaying) return g_replay_feature_options2;
-  return (gx::RenderOptions::live_te_options2() & te_words_mask2() & ~(MU_GAME_OPTION2_STADIUM_FROZEN | MU_GAME_OPTION2_ARCADE_PACK)) |
+  return (gx::RenderOptions::live_te_options2() & te_words_mask2() &
+          ~(MU_GAME_OPTION2_STADIUM_FROZEN | MU_GAME_OPTION2_ARCADE_PACK | MU_GAME_OPTION2_SQUAD_STAGE_EXP)) |
          cpu_20xx_bit() |
+#if MU_SQUAD
+         (squad_stage_rules::effective() ? MU_GAME_OPTION2_SQUAD_STAGE_EXP : 0u) |
+#endif
          (gx::RenderOptions::live_stadium_frozen() ? MU_GAME_OPTION2_STADIUM_FROZEN : 0u) |   // a plain option, like 20XX CPUs
          (mods::status().arcade ? MU_GAME_OPTION2_ARCADE_PACK : 0u);   // the recognised 2D-style build's codes
 }
@@ -2179,6 +2185,9 @@ void plan_voice_banks(const uint8_t* p, std::vector<uint8_t>& reply) {
 // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
 // Match setup precedes 0x36. Keep this separate from the recording still being saved.
 bool g_squad_replay_pending = false;
+std::vector<uint8_t> g_squad_replay_pending_desc;
+std::vector<uint8_t> g_squad_playback_desc;
+
 #endif
 
 int32_t h_slippi_command(uint8_t command, const uint8_t* payload, uint32_t payload_size,
@@ -2189,7 +2198,23 @@ int32_t h_slippi_command(uint8_t command, const uint8_t* payload, uint32_t paylo
   if (command == MU_SQUAD_COMMAND && payload && payload_size == 2 &&
       payload[0] == MU_SQUAD_OP_REPLAY_MATCH && payload[1] <= 1) {
     g_squad_replay_pending = payload[1] != 0;
+    g_squad_replay_pending_desc.clear();
     if (response_size) *response_size = 0;
+    return 0;
+  }
+  if (command == MU_SQUAD_COMMAND && payload && payload_size && payload[0] == MU_SQUAD_OP_REPLAY_DESC) {
+    MuSquadReplay desc{};
+    if (response_size) *response_size = 0;
+    if (!g_squad_replay_pending || !mu_squad_replay_decode(payload + 1, payload_size - 1, &desc)) return -1;
+    g_squad_replay_pending_desc.assign(payload + 1, payload + payload_size);
+    return 0;
+  }
+  if (command == MU_SQUAD_COMMAND && payload && payload_size == 1 && payload[0] == MU_SQUAD_OP_REPLAY_SETUP) {
+    if (response_size) *response_size = 0;
+    if (g_squad_playback_desc.size() != MU_SQUAD_REPLAY_SIZE || !response_size || !response ||
+        response_capacity < g_squad_playback_desc.size()) return -1;
+    std::memcpy(response, g_squad_playback_desc.data(), g_squad_playback_desc.size());
+    *response_size = (uint32_t)g_squad_playback_desc.size();
     return 0;
   }
   // The squadLineup agent-test key, for the online squad CSS. Builds without the hook answer
@@ -3727,6 +3752,7 @@ void h_replay_finished() {}
 std::string g_replay_path;
 std::unique_ptr<Slippi::SlippiGame> g_replay;
 MuReplayStart g_replay_start{};
+char g_replay_names[4][32] = {};
 std::vector<uint8_t> g_replay_game_start;   // the original Game Start payload (command 0x36), reused
 std::vector<uint8_t> g_replay_game_end;
 slippi::NativeReplayStream g_replay_stream;
@@ -3810,6 +3836,7 @@ bool g_replay_written = false;
 // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
 // Applies only to the recording begun by the last Game Start.
 bool g_replay_squad = false;
+bool g_squad_replay_has_desc = false;
 #endif
 // The current recording goes to the spectator server only (an offline match with MELEE_SOURCE_RECORD
 // "2"): write_replay_recording leaves it unwritten.
@@ -3849,6 +3876,7 @@ uint8_t replay_gate(int32_t frame, uint8_t phase) {
   if (!g_replay) return 0;
   if (phase == 0) {
     replay_hold_for_live_frame(frame);
+    render_dump::wait_for_room();
     // slp2mp4 (--cout): the last frame once, then each frame as it plays, as Slippi Dolphin prints them.
     if (render_dump::g_cout.load()) {
       static bool told_end = false;
@@ -4023,7 +4051,7 @@ uint32_t replay_codes(const Slippi::GameSettings& s, uint8_t* ps_frozen_toggle) 
 void write_replay_recording(bool in_background) {
 #if MU_SQUAD
   // Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026)
-  if (g_replay_squad && !g_replay_written && g_replay_stream.active()) {
+  if (g_replay_squad && !g_squad_replay_has_desc && !g_replay_written && g_replay_stream.active()) {
     g_replay_written = true; // handled: later flushes must not log this recording again
     host::log("replay: not kept: Squad Strike swaps cannot be played back yet");
     return;
@@ -4091,7 +4119,16 @@ void write_replay_recording(bool in_background) {
   }).detach();
 }
 
-const MuReplayStart* h_replay_start() { return g_replay ? &g_replay_start : nullptr; }
+void replay_names_sync() {
+  if (host::g_replay_hide_names.load(std::memory_order_relaxed)) std::memset(g_replay_start.names, 0, sizeof g_replay_start.names);
+  else std::memcpy(g_replay_start.names, g_replay_names, sizeof g_replay_start.names);
+}
+const MuReplayStart* h_replay_start() {
+  if (!g_replay) return nullptr;
+  replay_names_sync();
+  return &g_replay_start;
+}
+
 
 // A recording that was never finished (the game or Dolphin closed in the middle of the match, so the
 // file has no Game End and no metadata) gets no more frames. The game does not stop on a frame it
@@ -4181,6 +4218,7 @@ static void replay_hold_for_live_frame(int32_t frame) {
 }
 
 void h_replay_frame(int32_t frame, MuReplayFrame* out) {
+  replay_names_sync();
   *out = MuReplayFrame{};
   if (!g_replay) { out->result = MU_REPLAY_TERMINATE; return; }
   // A replay still being written (a live broadcast the Slippi Launcher saves as it arrives) has no
@@ -4243,6 +4281,22 @@ void h_replay_event(uint8_t command, const uint8_t* payload, uint32_t size) {
     // online match id, 0x2F0 the game number.
     std::vector<uint8_t> start(payload, payload + size);
     const bool online = size >= 0x2F8 && (start[0x1A3] == 0x08 || start[0x2BD] != 0);
+#if MU_SQUAD
+    g_squad_replay_has_desc = g_replay_squad && g_squad_replay_pending_desc.size() == MU_SQUAD_REPLAY_SIZE;
+    if (g_squad_replay_has_desc) {
+      // Native replay metadata in Game Start. This match can be saved, but the legacy live viewer cannot load it.
+      if (start.size() >= 0x2F8 && (g_squad_replay_pending_desc[5] & MU_SQUAD_REPLAY_FROZEN))
+        start[0x1A1] = 1;  // Slippi's isFrozenPS field, before Stadium's native scene has latched it
+      start.insert(start.end(), g_squad_replay_pending_desc.begin(), g_squad_replay_pending_desc.end());
+      std::string fingerprint;
+      for (const uint8_t b : g_squad_replay_pending_desc) {
+        static constexpr char hex[] = "0123456789abcdef";
+        fingerprint += hex[b >> 4]; fingerprint += hex[b & 15];
+      }
+      host::log("squad replay: Game Start v1 descriptor %s", fingerprint.c_str());
+    }
+    g_squad_replay_pending_desc.clear();
+#endif
     std::vector<uint8_t> codes;
     if (online) {
       codes.assign(std::begin(native_online_recording_codes), std::end(native_online_recording_codes));
@@ -4437,6 +4491,10 @@ MuHostApi make_host() {
     return gx::offline_movement_assists();
   };
   h.meleevs_tag_bind = [](int32_t port) -> int32_t {
+    if (source_p2p::requested()) return 0;
+#ifndef MELEE_NO_SLIPPI
+    if (slippi::online::session_mode() >= 0) return 0;
+#endif
     return port >= 0 && port < 4 ? host::g_tag_bind[port].load() : 0;
   };
   h.meleevs_battle = [](int32_t on) { host::g_meleevs_battle.store(on != 0); };
@@ -4787,6 +4845,24 @@ bool set_replay(const char* path) {
   }
   g_replay_path = path;
   g_replay_game_start = read_replay_event(path, 0x36);
+#if MU_SQUAD
+  g_squad_playback_desc.clear();
+  if (g_replay_game_start.size() >= 0x2F8 + MU_SQUAD_REPLAY_SIZE) {
+    const auto* desc = g_replay_game_start.data() + g_replay_game_start.size() - MU_SQUAD_REPLAY_SIZE;
+    if (std::memcmp(desc, "MUQS", 4) == 0) {
+      MuSquadReplay decoded{};
+      if (!mu_squad_replay_decode(desc, MU_SQUAD_REPLAY_SIZE, &decoded) || host::gameplay::vanilla_only() ||
+          ((decoded.stage_flags & MU_SQUAD_REPLAY_FROZEN) && g_replay->GetSettings()->stage != 3)) {
+        host::log("replay: invalid or unsupported Squad Strike setup");
+        g_replay.reset();
+        return false;
+      }
+      g_squad_playback_desc.assign(desc, desc + MU_SQUAD_REPLAY_SIZE);
+      g_replay_squad = g_squad_replay_has_desc = true;
+      host::log("squad replay: loaded Game Start roster for %u stocks", decoded.stocks);
+    }
+  }
+#endif
   {
     // The coach's tips from the file itself, before anything plays (host/replay_scan.h).
     const double started = host::now_seconds();
@@ -4836,6 +4912,23 @@ bool set_replay(const char* path) {
   g_replay_start.frozen_ps = s->isFrozenPS;
   g_replay_start.resync = std::getenv("MELEE_REPLAY_RESYNC") != nullptr;   // Legacy plays without resync too
   g_replay_start.codes = replay_codes(*s, &g_replay_start.ps_frozen_toggle);
+  // Kept aside: the settings (Hide player names in replays) are read after the replay, so h_replay_start copies them.
+  g_replay_start.flags = MU_REPLAY_START_NAMES;
+  std::memset(g_replay_start.names, 0, sizeof g_replay_start.names);
+  std::memset(g_replay_names, 0, sizeof g_replay_names);
+  {
+    for (int i = 0; i < 4; ++i) {
+      if (!g_replay->DoesPlayerExist((int8_t)i)) continue;
+      const auto& p = s->players[(uint8_t)i];
+      const auto copy = [&](const auto& from) {
+        size_t n = 0;
+        for (; n < from.size() && n < sizeof g_replay_names[i] - 1 && from[n] != 0; ++n) g_replay_names[i][n] = (char)from[n];
+        g_replay_names[i][n] = 0;
+        return n;
+      };
+      if (copy(p.displayName) == 0) copy(p.connectCode);
+    }
+  }
   host::log("replay: %s, Slippi %s, frames %d..%d, stage %u, seed %08X, frozen PS %u (code toggle %u)%s",
             path, g_replay->GetVersionString().c_str(), Slippi::GAME_FIRST_FRAME, g_replay->GetLatestIndex(),
             (unsigned)s->stage, s->randomSeed, (unsigned)s->isFrozenPS, (unsigned)g_replay_start.ps_frozen_toggle,

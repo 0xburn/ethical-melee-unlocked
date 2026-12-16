@@ -93,6 +93,7 @@ enum { ID_ISO_EDIT = 100, ID_BROWSE, ID_PLAY, ID_SLIPPI_GET, ID_UPDATE, ID_BUILD
 HWND g_lang_btn = nullptr;
 const UINT WM_APP_LOG = WM_APP + 1;      // lParam: heap std::string* to append to the log
 const UINT WM_APP_BUILD_DONE = WM_APP + 2;
+const UINT WM_APP_VIDEO_EXPORT = WM_APP + 86;
 const UINT WM_APP_GAME_DONE = WM_APP + 3;
 const UINT WM_APP_CACHE_WARM_DONE = WM_APP + 4;
 const UINT WM_APP_GAME_DISC = WM_APP + 61;   // lParam: heap std::string*, unpacked disc image
@@ -2473,6 +2474,9 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       set_iso(*path); save_ini(); select_tab(1); refresh_updater(); start_build();
       return 0;
     }
+    case WM_APP_VIDEO_EXPORT:
+      video_export_message(wp, lp);
+      return 0;
     case WM_APP_GAME_DONE:
       g_playing = false;
       // The game closed to play a Gecko code only the Static Recomp runs (host::request_engine_switch):

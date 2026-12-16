@@ -153,6 +153,12 @@ void replay_delete(int index) {
 int g_replay_delete_armed=-1;   // the row whose delete pill is armed, -1 none
 // Right-click on a replay card (Wiseman's request, 11-08): show the file in Explorer, or move it to the
 // Recycle Bin (never deleted outright, so a slip can be undone).
+// Export video (below, beside replay_start): used by the list's menu, which comes first.
+bool video_export_busy();
+bool video_export_rendering();
+void cancel_replay_video();
+void export_replay_video(const std::filesystem::path& file);
+
 void replay_context_menu(int x, int y) {
   HWND list=g_replays[0];
   if(!list) return;
@@ -172,6 +178,8 @@ void replay_context_menu(int x, int y) {
   AppendMenuW(menu,MF_STRING|(g_compress_replays?MF_CHECKED:MF_UNCHECKED),3,L"Keep replays compressed (.slpz)");
   AppendMenuW(menu,MF_STRING|(g_replay_compressing.load()?MF_GRAYED:0),4,L"Compress all replays now (.slpz)");
   // Back to .slp, for tools that read only that (Project Clippi, Dolphin's replay viewer; player request 11-23).
+  AppendMenuW(menu,MF_STRING|(g_playing||g_building||video_export_busy()?MF_GRAYED:0),7,L"Export video (MP4)");
+  if(video_export_rendering()) AppendMenuW(menu,MF_STRING,8,L"Cancel video export");
   if(file.extension()==L".slpz") AppendMenuW(menu,MF_STRING,5,L"Uncompress this replay (.slp)");
   AppendMenuW(menu,MF_STRING|(g_replay_compressing.load()?MF_GRAYED:0),6,L"Uncompress all replays now (.slp)");
   const int pick=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,g_main,nullptr);
@@ -189,6 +197,10 @@ void replay_context_menu(int x, int y) {
   } else if(pick==5) {
     slpz::decompress_file(file.u8string());
     PostMessageW(g_main,WM_COMMAND,MAKEWPARAM(ID_REPLAY_REFRESH,0),0);
+  } else if(pick==7) {
+    export_replay_video(file);
+  } else if(pick==8) {
+    cancel_replay_video();
   } else if(pick==6) {
     // Or the game would compress them all again the next time it starts.
     if(g_compress_replays) { g_compress_replays=false; save_ini(); }
@@ -608,11 +620,128 @@ void browse_replay() {
 enum class ReplayStart { Started, Skipped, Failed };
 // Starts the game on one replay. `place` of `count` is its place in a running queue, 0 for a replay
 // watched on its own.
-ReplayStart replay_start(const std::filesystem::path& file,int place=0,int count=0) {
+ReplayStart replay_start(const std::filesystem::path& file,int place,int count,const std::wstring& extra);
+// Replays page > Export video (video_export.h). Two steps: the game plays the replay into a work folder
+// (--output-directory: framedump0.avi and dspdump.wav), then `melee_source --mux-video` joins them into an MP4 on a
+// worker thread, which reports through WM_APP_VIDEO_EXPORT. The work folder is removed either way.
+struct VideoExportState {
+  std::wstring work,out;
+  std::string name;
+  bool rendering=false;
+  bool cancelled=false;   // Cancel video export: the hidden game was stopped on purpose
+  std::atomic<bool> muxing{false};
+};
+DWORD g_replay_pid=0;   // the game replay_start started last (Cancel video export stops it)
+VideoExportState g_export;
+bool video_export_busy() { return g_export.rendering||g_export.muxing.load(); }
+bool video_export_rendering() { return g_export.rendering; }
+// Videos\Melee Unlocked in the player's own Videos folder, else Videos beside the replays.
+std::filesystem::path video_export_folder() {
+  PWSTR known=nullptr;
+  std::filesystem::path folder;
+  if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Videos,0,nullptr,&known))&&known) folder=std::filesystem::path(known)/L"Melee Unlocked";
+  if(known) CoTaskMemFree(known);
+  if(folder.empty()) folder=std::filesystem::u8path(replay_folder())/L"Videos";
+  return folder;
+}
+void export_replay_video(const std::filesystem::path& file) {
+  namespace fs=std::filesystem;
+  if(video_export_busy()) { replay_status("A video is already being exported."); return; }
+  if(source_exe_dir().empty()) { replay_status("Video export needs the Source Port, which is not installed in this folder."); return; }
+  std::error_code ec;
+  const fs::path folder=video_export_folder();
+  fs::create_directories(folder,ec);
+  fs::path out=folder/(file.stem().wstring()+L".mp4");
+  for(int n=2;fs::exists(out,ec);++n) out=folder/(file.stem().wstring()+L" ("+std::to_wstring(n)+L").mp4");
+  const fs::path work=fs::u8path(work_dir())/("VideoExport-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+  if(!fs::create_directory(work,ec)) { replay_status("Could not create the video export folder."); return; }
+  g_export.work=work.wstring(); g_export.out=out.wstring(); g_export.name=file.filename().u8string(); g_export.cancelled=false;
+  g_replay_playing.clear();
+  if(replay_start(file,0,0,L" --output-directory \""+work.wstring()+L"\" --dump-unpaced --volume 0")!=ReplayStart::Started) { fs::remove_all(work,ec); return; }
+  g_export.rendering=true;
+  replay_status("Exporting "+g_export.name+": the replay plays once, out of sight and as fast as your PC can draw it. Right-click a replay to cancel.");
+}
+// The export's game has no window on screen to close: stop it from here (exit code 4, as a closed window gives).
+void cancel_replay_video() {
+  if(!g_export.rendering||!g_replay_pid) return;
+  g_export.cancelled=true;
+  if(HANDLE h=OpenProcess(PROCESS_TERMINATE,FALSE,g_replay_pid)) { TerminateProcess(h,4); CloseHandle(h); }
+}
+// The game ended while exporting: join the files on a worker thread, or clean up after a stop.
+void video_export_game_ended(DWORD code) {
+  namespace fs=std::filesystem;
+  g_export.rendering=false;
+  if(g_export.cancelled) code=4;
+  std::error_code ec;
+  if(code!=0) {
+    fs::remove_all(g_export.work,ec);
+    replay_status(code==4?"Video export cancelled.":"Video export stopped: the replay ended with an error. Check melee_port.log.");
+    return;
+  }
+  const std::string exe=source_exe_in(source_exe_dir());
+  g_export.muxing=true;
+  replay_status("Saving the video of "+g_export.name+"...");
+  std::thread([exe,work=g_export.work,out=g_export.out,cwd=work_dir()]{
+    std::wstring command=L"\""+widen(exe)+L"\" --mux-video \""+work+L"\" \""+out+L"\"";
+    SECURITY_ATTRIBUTES sa{sizeof sa,nullptr,TRUE};
+    HANDLE read_end=nullptr,write_end=nullptr;
+    CreatePipe(&read_end,&write_end,&sa,0);
+    SetHandleInformation(read_end,HANDLE_FLAG_INHERIT,0);
+    STARTUPINFOW si{}; si.cb=sizeof si; si.dwFlags=STARTF_USESTDHANDLES|STARTF_USESHOWWINDOW; si.wShowWindow=SW_HIDE;
+    si.hStdOutput=write_end; si.hStdError=write_end; si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> line(command.begin(),command.end()); line.push_back(0);
+    const std::wstring wcwd=widen(cwd);
+    const BOOL started=CreateProcessW(widen(exe).c_str(),line.data(),nullptr,nullptr,TRUE,CREATE_NO_WINDOW,nullptr,wcwd.c_str(),&si,&pi);
+    CloseHandle(write_end);
+    std::string text,last_error;
+    if(started) {
+      CloseHandle(pi.hThread);
+      char buffer[512]; DWORD n=0;
+      while(ReadFile(read_end,buffer,sizeof buffer,&n,nullptr)&&n>0)
+        for(DWORD i=0;i<n;++i) {
+          if(buffer[i]=='\r') continue;
+          if(buffer[i]!='\n') { text+=buffer[i]; continue; }
+          unsigned long done=0,total=0;
+          if(std::sscanf(text.c_str(),"[MUX] %lu %lu",&done,&total)==2&&total) PostMessageW(g_main,WM_APP_VIDEO_EXPORT,WPARAM(done*100/total),0);
+          else if(text.rfind("video export: ",0)==0) last_error=text.substr(14);
+          text.clear();
+        }
+    }
+    CloseHandle(read_end);
+    DWORD code=1;
+    if(started) { WaitForSingleObject(pi.hProcess,INFINITE); GetExitCodeProcess(pi.hProcess,&code); CloseHandle(pi.hProcess); }
+    std::error_code ec;
+    std::filesystem::remove_all(work,ec);
+    auto* message=new std::string(code==0?"Video saved: "+std::filesystem::path(out).u8string()
+                                         :"The video could not be saved"+(last_error.empty()?std::string("."):": "+last_error+"."));
+    PostMessageW(g_main,WM_APP_VIDEO_EXPORT,WPARAM(code==0?101:102),LPARAM(message));
+  }).detach();
+}
+// WM_APP_VIDEO_EXPORT on the window's thread: 0..100 is how far the MP4 is, 101 / 102 the end (lParam: the message).
+void video_export_message(WPARAM what,LPARAM message) {
+  if(what<=100) { replay_status("Saving the video of "+g_export.name+": "+std::to_string(what)+"%"); return; }
+  std::unique_ptr<std::string> text(reinterpret_cast<std::string*>(message));
+  g_export.muxing=false;
+  replay_status(text?*text:std::string());
+  if(what==101) {   // show the new file, as Show in folder does for a replay
+    const std::wstring args=L"/select,\""+g_export.out+L"\"";
+    ShellExecuteW(g_main,L"open",L"explorer.exe",args.c_str(),nullptr,SW_SHOWNORMAL);
+  }
+  replay_buttons();
+}
+// Starts the game on one replay. `place` of `count` is its place in a running queue, 0 for a replay
+// watched on its own.
+ReplayStart replay_start(const std::filesystem::path& file,int place=0,int count=0,const std::wstring& extra=L"") {
   if(g_playing||g_building) { replay_status("Close the running game before opening a replay."); return ReplayStart::Failed; }
   if(g_iso.empty()||!file_exists(g_iso)) { replay_status("Choose your Melee disc image on the Play page first."); return ReplayStart::Failed; }
   if (wants_compat_build() && host::updater::compat_build_needed(active_dir())) {
     settings_standby_stop();
+    if (!extra.empty()) {
+      host::updater::compat_build_download(active_dir());
+      replay_status("Install the compatibility build, then retry the video export.");
+      return ReplayStart::Failed;
+    }
     g_replay_after_compat = file;
     g_replay_after_compat_place = place;
     g_replay_after_compat_count = count;
@@ -649,6 +778,7 @@ ReplayStart replay_start(const std::filesystem::path& file,int place=0,int count
     // A release has no separate playback program: the Source Port plays replays itself.
     if(exe.empty()&&!source_exe_dir().empty()) exe=source_exe_in(source_exe_dir());
   }
+  if(!extra.empty()) exe=source_exe_in(source_exe_dir());
   if(exe.empty()||!file_exists(exe)) { replay_status("Replay playback is not installed for this build."); return ReplayStart::Failed; }
   auto sys=active_dir()+"\\SysPlayback";
 #ifndef MELEE_NO_SLIPPI
@@ -657,6 +787,7 @@ ReplayStart replay_start(const std::filesystem::path& file,int place=0,int count
   if(!file_exists(sys+"\\codehandler.bin")) { replay_status("The playback system files are missing from this installation."); return ReplayStart::Failed; }
   const auto cwd=work_dir();
   std::wstring command=widen("\""+exe+"\""+game_args()+" --sys-dir \""+sys+"\" --replay \"")+file.wstring()+L"\"";
+  command+=extra;
   // The viewer finds "<replay>.trace" beside the replay itself and shows the session's own timing.
   if(g_replay_as_played&&replay_trace_exists(file)) command+=L" --as-experienced";
   // Test runs only (MELEE_LAUNCHER_TEST), as for Play: extra game arguments (hidden, muted) and the
@@ -668,12 +799,12 @@ ReplayStart replay_start(const std::filesystem::path& file,int place=0,int count
   }
   PROCESS_INFORMATION process{}; DWORD error=launcher::start_process(widen(exe),command,widen(cwd),0,process);
   if(error) { report_launch_error(error,exe,cwd); replay_status("The replay could not be started."); return ReplayStart::Failed; }
-  CloseHandle(process.hThread); crash_report::note_launch(); g_playing=true; g_replay_active=true;
+  CloseHandle(process.hThread); crash_report::note_launch(); g_playing=true; g_replay_active=true; g_replay_pid=process.dwProcessId;
   launcher::lobby::game_running(true); EnableWindow(g_play_btn,FALSE); replay_buttons();
   replay_status(place?launcher::lang::fill(launcher::lang::tx("Watching {index} of {count}: {file}"),launcher::lang::Args{{"index",std::to_string(place)},{"count",std::to_string(count)},{"file",name}})
                      :launcher::lang::fill(launcher::lang::tx("Watching {file}"),launcher::lang::Args{{"file",name}}));
   // A queue's next replay opens where the last one closed: the launcher is minimized already and stays so.
-  if(!IsIconic(g_main)) ShowWindow(g_main,SW_MINIMIZE);
+  if(extra.empty()&&!IsIconic(g_main)) ShowWindow(g_main,SW_MINIMIZE);
   std::thread([h=process.hProcess]{ WaitForSingleObject(h,INFINITE); DWORD code=0; GetExitCodeProcess(h,&code); CloseHandle(h); PostMessageW(g_main,WM_APP_GAME_DONE,code,0); }).detach();
   return ReplayStart::Started;
 }
@@ -780,6 +911,7 @@ void watch_live_toggle() {
 bool replay_game_done(DWORD code) {
   if(!g_replay_active) { replay_buttons(); return false; }
   g_replay_active=false;
+  if(g_export.rendering) { video_export_game_ended(code); replay_buttons(); return false; }
   if(g_live_watch) {
     // A live game played to its end: wait for the next one. Closing the viewer stops watching.
     if(code==4) { g_live_watch=false; live_caption(); replay_status("Stopped watching live."); }

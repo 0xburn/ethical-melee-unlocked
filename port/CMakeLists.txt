@@ -133,7 +133,8 @@ if(MELEE_NO_SLIPPI)
     app/source_p2p.cpp   # the --p2p-* command line: one mu_net session on the game's command channel
     app/melee_unlocked.rc app/utf8.manifest)
   target_include_directories(melee_source PRIVATE runtime/abi app)
-  target_link_libraries(melee_source PRIVATE runtime_ns dbghelp)
+  target_sources(melee_source PRIVATE app/video_export.cpp app/video_export_mf.cpp)
+  target_link_libraries(melee_source PRIVATE runtime_ns dbghelp mfplat mfreadwrite mfuuid)
   target_link_options(melee_source PRIVATE /MAP:$<TARGET_FILE_DIR:melee_source>/melee_source.map)
   target_compile_options(melee_source PRIVATE /EHsc)
   target_compile_definitions(melee_source PRIVATE MELEE_SOURCE_PORT MELEE_NO_SLIPPI NOMINMAX _CRT_SECURE_NO_WARNINGS
@@ -935,7 +936,8 @@ add_executable(melee_source WIN32 app/main.cpp app/settings_window.cpp app/sourc
 target_sources(melee_source PRIVATE "${NATIVE_RECORDING_CODES}")
 target_include_directories(melee_source PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(melee_source PRIVATE runtime/abi app)
-target_link_libraries(melee_source PRIVATE runtime dbghelp)
+target_sources(melee_source PRIVATE app/video_export.cpp app/video_export_mf.cpp)
+target_link_libraries(melee_source PRIVATE runtime dbghelp mfplat mfreadwrite mfuuid)
 # The --p2p-* command line: one mu_net session on the game's command channel, chosen at run time when
 # those options are given. Without them nothing of it runs and Slippi play is as before.
 target_sources(melee_source PRIVATE app/source_p2p.cpp)

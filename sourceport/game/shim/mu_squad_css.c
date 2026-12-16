@@ -54,6 +54,7 @@ int snprintf(char* buffer, __SIZE_TYPE__ size, const char* format, ...);
 
 #include <melee/gm/gm_1601.h>
 #include "mu_squad.h"
+#include "mu_squad_falcon.h"
 #include <melee/lb/lb_00B0.h>
 #include <melee/lb/lbarchive.h>
 #include <melee/lb/lbdvd.h>
@@ -63,6 +64,7 @@ int snprintf(char* buffer, __SIZE_TYPE__ size, const char* format, ...);
 #include <melee/sc/types.h>
 #include <sysdolphin/baselib/aobj.h>
 #include <sysdolphin/baselib/gobjplink.h>
+#include <sysdolphin/baselib/gobjuserdata.h>
 #include <sysdolphin/baselib/tobj.h>
 
 /* The online event CSS has one virtual door/cursor at 0, regardless of
@@ -146,6 +148,7 @@ static u8 squad_coin_holder[4];
  * drop. */
 static u8 squad_coin_seen[4];
 static int squad_canvas = -1;
+static HSD_Text* squad_falcon_tags[4];
 static HSD_Text* squad_texts[4];
 static u32 squad_shown[4];
 /* The online row: its empty places (squad_slot_places) and the used-fighter marks on the
@@ -161,7 +164,33 @@ static u32 squad_marks_shown;
 static HSD_Archive* squad_icon_archive;
 static DynamicModelDesc* squad_icon_model;
 static HSD_GObj* squad_icons[4][SQUAD_ICONS_MAX];
+static void* squad_icon_objs[4][SQUAD_ICONS_MAX];   /* each icon's model, to know the GObj is still that icon */
 static u32 squad_icons_shown[4];
+
+/* Frees an icon only while its GObj is still that icon. The screen can be torn down under the row without
+ * mnCharSel_SquadReset (the Main Stage select hands the screen to the native Squad picker and back, 1.0.69):
+ * the pointer then names a freed GObj, often reused by something else, and freeing it again panicked in
+ * GObj_RemoveUserData (crash report 2026-12-11, online select). */
+static void squad_icon_free(int p, int i)
+{
+    HSD_GObj* g = squad_icons[p][i];
+    HSD_GObj* it;
+    bool alive = false;
+    squad_icons[p][i] = NULL;
+    if (g == NULL) return;
+    for (it = HSD_GObjPLinkHead != NULL ? HSD_GObjPLinkHead[5] : NULL; it != NULL; it = it->next) {
+        if (it == g) { alive = true; break; }
+    }
+    if (alive && g->classifier == 4 && g->user_data_kind == HSD_GOBJ_USER_DATA_NONE &&
+        g->hsd_obj == squad_icon_objs[p][i])
+    {
+        HSD_GObjFree(g);
+    } else {
+        static int told;
+        if (!told++) OSReport("squad: an icon was already gone with its screen; not freed again\n");
+    }
+    squad_icon_objs[p][i] = NULL;
+}
 /* squad_icons_load has run on this screen with Squad Strike on. */
 static bool squad_icons_tried;
 /* The icons' IfAll is a copy squad_icons_load read itself, not the preload cache's. */
@@ -230,10 +259,7 @@ static void squad_icons_check(void)
     }
     for (p = 0; p < 4; p++) {
         for (i = 0; i < SQUAD_ICONS_MAX; i++) {
-            if (squad_icons[p][i] != NULL) {
-                HSD_GObjFree(squad_icons[p][i]);
-                squad_icons[p][i] = NULL;
-            }
+            squad_icon_free(p, i);
         }
         squad_icons_shown[p] = 0;
     }
@@ -262,12 +288,14 @@ static void mnCharSel_SquadReset(int canvas)
     }
     squad_marks_shown = 0;
     for (i = 0; i < 4; i++) {
+        squad_falcon_tags[i] = NULL;
         squad_texts[i] = NULL;
         squad_shown[i] = 0;
         squad_icons_shown[i] = 0;
         squad_seen_icon[i] = 0xFF;
         for (j = 0; j < SQUAD_ICONS_MAX; j++) {
             squad_icons[i][j] = NULL; /* freed with the last screen */
+            squad_icon_objs[i][j] = NULL;
         }
     }
     memset(squad_l_held, 0, sizeof(squad_l_held));
@@ -462,7 +490,7 @@ static int squad_hovered(struct CSSCursorData* cursor)
     f32 x = cursor->xC + 2.7f;
     f32 y = cursor->x10 - 2.0f;
     int i;
-    for (i = 0; i < 25; i++) {
+    for (i = 0; i < CSS_NONE; i++) {
         CSSIcon* icon = &icons[i];
         if (icon->state < 1) {
             continue;
@@ -753,8 +781,8 @@ static u32 squad_random(int port, int salt)
 static int squad_icon_of(u8 ck)
 {
     int icon;
-    for (icon = 0; icon < 25; ++icon) {
-        if (icons[icon].char_kind == ck) return icons[icon].state < 1 ? -1 : icon;
+    for (icon = 0; icon < CSS_NONE; ++icon) {
+        if (icons[icon].char_kind == ck && icons[icon].state >= 1) return icon;
     }
     return -1;
 }
@@ -812,20 +840,22 @@ static u8 squad_rival_at(int target, int pos)
  * coin pick. */
 static void squad_random_pick(int target, struct CSSCursorData* cursor)
 {
-    u8 pool[25];
+    u8 pool[26];
+    u32 pool_mask = 0;
     u8 coin = squad_coin_pick(target);
     GmSquadMember line[GMSQUAD_SIZE];
     int pos = gmSquad_Lineup(target, coin, 0, line); /* where this pick goes */
     u8 rival = squad_rival_at(target, pos);
     int n = 0, i, k;
 
-    for (i = 0; i < 25; i++) {
+    for (i = 0; i < CSS_NONE; i++) {
         u8 ck = icons[i].char_kind;
         bool have = icons[i].state < 1 || ck >= 26 || ck == coin;
         for (k = 0; k < GMSQUAD_EXTRA && !have; k++) {
             have = gmSquad_rows[target][k].ckind == ck;
         }
-        if (!have) {
+        if (!have && !(pool_mask & (1u << ck))) {
+            pool_mask |= 1u << ck;
             pool[n++] = ck;
         }
     }
@@ -1018,6 +1048,9 @@ static void squad_buttons(int port)
         return;
     }
     if (!(pressed & HSD_PAD_Z)) return;
+    /* Main Stage draws the native roster hitboxes in its own layout. Let the first Z
+     * add that portrait as usual. The renderer then hands the screen to the native
+     * Squad picker (gmSquad_Any), and returns to Main Stage if the squad is cleared. */
     if (squad_on_random(cursor)) {
         HSD_PadCopyStatus[port].trigger &= ~HSD_PAD_Z;
         if (squad_players() > 2) { lbAudioAx_80024030(3); return; }
@@ -1148,12 +1181,23 @@ static HSD_GObj* squad_icon_create(u8 ck, u8 color, f32 x, f32 y, f32 z,
  * the tag joint); the tag box joint gives the menu's depth, so the icons sit
  * just in front of it. False if the tag is not built yet. */
 #define SQUAD_ROW_DROP 2.5f /* tag text bottom to icon centre: the plate drawn round the name reaches about 1 unit below its text, then the icon half-height and a gap */
+/* The select's name tag text, only while it is one of the screen's live texts (1.0.80 crash: a rebuilt select still
+ * held the last screen's tag data, and its freed text read as 1.0f, in squad_banners). Display only. */
+static bool squad_tag_text_live(const CSSTagData* tag)
+{
+    HSD_Text* t;
+    if (tag == NULL || tag->text == NULL) return false;
+    for (t = HSD_SisLib_804D7978; t != NULL; t = t->next)
+        if (t == tag->text) return true;
+    return false;
+}
+
 static bool squad_online_row_spot(f32* x, f32* y, f32* z)
 {
     CSSTagData* tag = mnCharSel_803F0E8C[0].data;
     HSD_JObj* box = NULL;
     Vec3 at;
-    if (tag == NULL || tag->text == NULL) {
+    if (!squad_tag_text_live(tag)) {
         return false;
     }
     *x = tag->text->pos_x + tag->text->box_size_x * tag->text->font_size.x / 2.0f;
@@ -1259,10 +1303,7 @@ static bool squad_icon_row(int p)
     squad_icons_shown[p] = key;
 
     for (i = 0; i < SQUAD_ICONS_MAX; i++) {
-        if (squad_icons[p][i] != NULL) {
-            HSD_GObjFree(squad_icons[p][i]);
-            squad_icons[p][i] = NULL;
-        }
+        squad_icon_free(p, i);
     }
     if (n == 0) {
         squad_slot_places(cks, 0, 0.0f, 0.0f, 0.0f);
@@ -1300,6 +1341,7 @@ static bool squad_icon_row(int p)
                 cks[i], colors[i], x0 + squad_icon_gap * i,
                 pos.y + 2.2f, pos.z + 0.5f + squad_icon_dz,
                 above + squad_icon_dy, false);
+            squad_icon_objs[p][i] = squad_icons[p][i] != NULL ? squad_icons[p][i]->hsd_obj : NULL;
         }
     }
     {
@@ -1423,7 +1465,7 @@ static void squad_banners(void)
         }
         if (text == NULL) {
             CSSTagData* tag = mnCharSel_803F0E8C[p].data;
-            if (tag == NULL || tag->text == NULL) {
+            if (!squad_tag_text_live(tag)) {
                 continue;
             }
             text = squad_texts[p] = HSD_SisLib_803A6754(0, squad_canvas);
@@ -1631,6 +1673,57 @@ static void squad_b_track(void)
     }
 }
 
+/* x9's D-pad Left shortcut and door tag, scoped to local stock singles with
+ * a live Squad lineup. The CSS preference stays with the target's port. */
+static void squad_falcon_frame(bool enabled)
+{
+    int p, i;
+    if (enabled && !mnCharSel_804D6CF6) {
+        for (p = 0; p < 4; ++p) {
+            struct CSSCursorData* cursor = mnCharSel_804A0BC0[p];
+            if (!cursor || !(HSD_PadCopyStatus[p].trigger & HSD_PAD_DPADLEFT)) continue;
+            const int target = cursor->x5 == 1 && cursor->x6 <= 3 ? cursor->x6 : p;
+            u8 ck, color;
+            if (squad_door_open(target) && squad_door_shows(target, &ck, &color) && ck == CKind_Captain) {
+                mu_squad_falcon_toggle(target);
+                sfxMove();
+            }
+        }
+    }
+    for (p = 0; p < 4; ++p) {
+        HSD_Text* text = squad_falcon_tags[p];
+        bool show = enabled && squad_door_open(p) && mu_squad_falcon_selected(p);
+        if (show) {
+            u8 ck, color;
+            bool falcon = squad_coin_pick(p) == CKind_Captain ||
+                          (squad_door_shows(p, &ck, &color) && ck == CKind_Captain);
+            for (i = 0; i < GMSQUAD_EXTRA; ++i) falcon |= gmSquad_rows[p][i].ckind == CKind_Captain;
+            show = falcon;
+        }
+        if (!text && show && squad_canvas >= 0) {
+            CSSTagData* tag = mnCharSel_803F0E8C[p].data;
+            if (!squad_tag_text_live(tag)) continue;
+            text = squad_falcon_tags[p] = HSD_SisLib_803A6754(0, squad_canvas);
+            if (!text) continue;
+            text->pos_x = tag->text->pos_x - 1.86f;
+            text->pos_y = tag->text->pos_y + 3.1f;
+            text->pos_z = tag->text->pos_z;
+            text->box_size_x = 288.89f;
+            text->box_size_y = 36.0f;
+            text->font_size.x = text->font_size.y = 0.042f;
+            text->default_fitting = 1;
+            text->default_alignment = 1;
+            text->x4C = 1;
+            text->bg_color.r = 0x60;
+            text->bg_color.g = 0x10;
+            text->bg_color.b = 0x08;
+            text->bg_color.a = 0xD0;
+            HSD_SisLib_803A6B98(text, 144.44f, 0.0f, "20XX FALCON");
+        }
+        if (text) text->hidden = !show;
+    }
+}
+
 /* Runs at the top of mnCharSel_Scene_OnFrame, before the game hands this
  * frame's coin picks to the preloader. */
 static void mnCharSel_SquadFrame(void)
@@ -1640,7 +1733,18 @@ static void mnCharSel_SquadFrame(void)
     if (mnCharSel_804D6CB0 == NULL) {
         return;
     }
+    /* The hidden selector fixture still picks all portraits with the controller.
+     * Start that clean disposable profile in stock mode instead of 2-minute VS. */
+    if (gm_GetCurrentGameMode() == GM_VS && !mu_online_active() && !mu_online_pending()) {
+        static int test_stock = -1;
+        extern const char* mu_test_getenv(const char* name);
+        if (test_stock < 0) test_stock = mu_test_getenv("MELEE_TEST_LOCAL_SQUAD_STOCK") != NULL;
+        if (test_stock) gmMainLib_GetGameRules()->mode = Mode_Stock;
+    }
+
     squad_b_track();
+    squad_falcon_frame(mu_squad_falcon_local() && gmSquad_Any() && squad_css_kind() &&
+                       mnCharSel_804D6CF5 != 1 && gmSquad_ModeAllowed() && !mnCharSel_804D6CB0->vs.start.rules.is_teams);
 
     if (!squad_css_kind() || (mnCharSel_804D6CF5 == 1)) {
         return;
@@ -1703,6 +1807,7 @@ static void mnCharSel_SquadExit(void)
      * to equal the squad count. Match setup assigns squad stocks itself. */
     squad_restore_stocks();
     if (mnCharSel_804D6CF6 == CSSPendingSceneChange_2) {
+        mu_squad_falcon_clear_picks();
         gmSquad_ClearAll();
         gmSquad_Disable();
         squad_sync_stocks();

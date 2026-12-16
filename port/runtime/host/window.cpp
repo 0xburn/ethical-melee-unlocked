@@ -480,7 +480,19 @@ bool window_take_partner_tab() {
 void window_prefer_background(bool) {}
 void window_prefer_vulkan(bool) {}   // a Win32 window takes any renderer
 
+static bool g_export_window = false, g_fill_display = false;
+void window_export(bool fill_display) { g_export_window = true; g_fill_display = fill_display; }
+
 void* window_create(int w, int h, const wchar_t* title, bool visible, bool /*flip*/) {
+  if (g_export_window) visible = false;
+  if (g_fill_display) {   // the main display's mode, in its real pixels whatever the DPI scale
+    DEVMODEW mode{}; mode.dmSize = sizeof mode;
+    if (EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode) && mode.dmPelsWidth >= 320 && mode.dmPelsHeight >= 240) {
+      w = (int)mode.dmPelsWidth; h = (int)mode.dmPelsHeight;
+      log("window: export window %dx%d, the main display's size", w, h);
+    }
+  }
+
   HINSTANCE inst = GetModuleHandleW(nullptr);
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof wc;

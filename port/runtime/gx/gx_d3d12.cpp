@@ -7226,6 +7226,7 @@ void D3D12Backend::prewarm_pipelines() {
   }
   for (auto& job : later) pso_later_.push_back(std::move(job));   // handed to the workers 20 s in (integrate_compiled_psos)
   pso_later_at_ = host::now_seconds() + 20.0;
+  pso_cv_.notify_all();   // 1.0.91 lost this: the workers slept and the first start waited at 0 / N forever (ImpX 12-16)
   const size_t total = waited.size();
   // A cache that is already warm finishes in a moment; the progress panel only appears once the
   // wait is long enough to notice, so a normal launch never flashes it.

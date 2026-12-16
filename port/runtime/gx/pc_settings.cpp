@@ -2668,7 +2668,8 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "inputoverlayvalues") options.input_overlay_values = value == "1";
       else matched = false;
       // The chain goes on in a second one: MSVC stops at about 128 nested else-ifs (C1061).
-      if (!matched) {
+      if (matched) continue;
+      matched = true;
       // XInput pads' stick invert switches: "xinv<idx> <bits>" (owner 12-11). On its own, before the long else-if
       // chain below (one more link there passed MSVC's nesting limit, C1061).
       if (key == "skip_wii_matches") options.skip_wii_matches = value == "1";   // on its own too (C1061)
@@ -2752,7 +2753,10 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "spectate_view") options.spectate_view = std::clamp(std::atoi(value.c_str()), 0, 2);
       else if (key == "slippi_spectator_port") options.slippi_spectator_port = std::clamp(std::atoi(value.c_str()), 1, 65535);
 #endif
-      else if (key == "cpu_tech") options.cpu_tech = std::clamp(std::atoi(value.c_str()), 0, 5);
+      else matched = false;
+      // A recognized setting skips the remaining keys. Keep each chain below MSVC's nesting limit.
+      if (matched) continue;
+      if (key == "cpu_tech") options.cpu_tech = std::clamp(std::atoi(value.c_str()), 0, 5);
       else if (key == "cpu_getup") options.cpu_getup = std::clamp(std::atoi(value.c_str()), 0, 5);
       else if (key == "cpu_di") options.cpu_di = std::clamp(std::atoi(value.c_str()), 0, 3);
       else if (key == "cpu_sdi") options.cpu_sdi = std::clamp(std::atoi(value.c_str()), 0, 6);
@@ -2904,34 +2908,11 @@ void load_pc_settings(RenderOptions& options, int& volume) {
               if (action == kActionNames[i]) host::g_hid_bindings[idx].mask[i] = (uint32_t)std::stoul(value);
         }
       }
-      // Generic HID pads. The mask is 32 bits, so this parses as unsigned rather than int.
-      else if (key.size() > 4 && key.rfind("hid", 0) == 0 && std::isdigit((unsigned char)key[3])) {
-        size_t us = key.find('_');
-        if (us != std::string::npos) {
-          int idx = std::stoi(key.substr(3, us - 3));
-          std::string action = key.substr(us + 1);
-          // The invert switches were written as "hid<n>_invert" and only ever read back as "pad<n>_invert":
-          // they came back off after every restart.
-          if (idx >= 0 && idx < 4 && action == "invert") host::g_hid_stick_invert[idx] = (uint8_t)(std::stoi(value) & 15);
-          else if (idx >= 0 && idx < 4 && action == "axes") {
-            std::istringstream list(value);
-            for (int r = 0; r < host::HID_ROLE_COUNT; ++r) {
-              int axis = -1;
-              if (!(list >> axis)) break;
-              host::g_hid_axis_role[idx][r] = axis >= 0 && axis < 7 ? (uint8_t)axis : host::kHidAxisAuto;
-            }
-          }
-          else if (idx >= 0 && idx < 4)
-            for (int i = 0; i < (int)host::BindAction::Count; ++i)
-              if (action == kActionNames[i]) host::g_hid_bindings[idx].mask[i] = (uint32_t)std::stoul(value);
-        }
-      }
       // "port<n> <comboIndex>" - comboIndex uses the same 0-9 encoding as the UI combo box.
       else if (key.size() == 9 && key.rfind("portname", 0) == 0 && key[8] >= '0' && key[8] <= '3') host::g_port_device_names[key[8] - '0'] = value;
       else if (key.size() > 4 && key.rfind("port", 0) == 0 && std::isdigit((unsigned char)key[4])) {
         int n = std::stoi(key.substr(4));
         if (n >= 0 && n < 4) host::g_port_sources[n] = combo_to_port_source(std::stoi(value));
-      }
       }
     } catch (...) { /* Ignore a malformed preference, retaining the safe default. */ }
   }

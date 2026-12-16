@@ -121,7 +121,7 @@ if(MELEE_NO_SLIPPI)
     set_source_files_properties(${MELEE_ASIO_SOURCES} PROPERTIES COMPILE_OPTIONS "/UUNICODE;/U_UNICODE;/W0")
     target_link_libraries(runtime_ns PUBLIC advapi32)
   endif()
-  target_include_directories(runtime_ns PRIVATE third_party/onnxruntime/include "${MELEE_CHAT_GENERATED}")
+  target_include_directories(runtime_ns PRIVATE runtime/abi third_party/onnxruntime/include "${MELEE_CHAT_GENERATED}")
   target_include_directories(runtime_ns PUBLIC runtime/ppc runtime/host runtime/hle runtime/gx runtime/mu_net
     "${PORT_GEN}" "${PROJECT_SOURCE_DIR}/native" third_party)
   target_compile_features(runtime_ns PUBLIC cxx_std_17)
@@ -891,7 +891,7 @@ target_compile_definitions(runtime PRIVATE
   MELEE_PLAYBACK_GCT_BASE=${MELEE_PLAYBACK_GCT_BASE}u MELEE_PLAYBACK_GCT_SIZE=${MELEE_PLAYBACK_GCT_SIZE}u)
 target_include_directories(runtime PUBLIC runtime/ppc runtime/host runtime/hle runtime/gx "${PORT_GEN}" "${PROJECT_SOURCE_DIR}/native" third_party)
 # onnxruntime (MIT) C API for Phillip's policies (Fight a pro); the DLL is loaded at run time from beside the game.
-target_include_directories(runtime PRIVATE third_party/onnxruntime/include "${MELEE_CHAT_GENERATED}")
+target_include_directories(runtime PRIVATE runtime/abi third_party/onnxruntime/include "${MELEE_CHAT_GENERATED}")
 target_compile_features(runtime PUBLIC cxx_std_17)
 target_compile_options(runtime PRIVATE /EHsc ${MELEE_ARCH_FLAG} /fp:precise /W3)
 target_compile_definitions(runtime PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS _SILENCE_CXX17_CODECVT_HEADER_DEPRECATION_WARNING)

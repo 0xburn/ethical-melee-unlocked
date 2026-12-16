@@ -757,6 +757,10 @@ class D3D12Backend : public Backend {
   void log_slow_frame(const Frame& frame, double seconds);
   bool capturing_efb_ = false;
   std::deque<PsoJob> pso_jobs_;
+  // The other upscaler setting's pipelines, held until the first seconds have played (a 1.0.88 report, "lagging on
+  // launch": 1300 of them compiled during the first frames, beside the menus' own loading).
+  std::vector<PsoJob> pso_later_;
+  double pso_later_at_ = 0;
   std::vector<PsoResult> pso_done_;
   std::vector<std::thread> pso_threads_;
   bool pso_quit_ = false;
@@ -2776,6 +2780,12 @@ void D3D12Backend::pso_worker() {
 }
 
 void D3D12Backend::integrate_compiled_psos() {
+  if (!pso_later_.empty() && host::now_seconds() >= pso_later_at_) {
+    { std::lock_guard<std::mutex> lk(pso_mutex_); for (auto& job : pso_later_) pso_jobs_.push_back(std::move(job)); }
+    host::log("d3d12: %zu pipelines for the other upscaler setting compiling now, after the first seconds", pso_later_.size());
+    pso_later_.clear();
+    pso_cv_.notify_all();
+  }
   std::vector<PsoResult> done;
   { std::lock_guard<std::mutex> lk(pso_mutex_); done.swap(pso_done_); }
   for (auto& r : done) {
@@ -2952,6 +2962,14 @@ ID3D12PipelineState* D3D12Backend::get_pso(const DrawCall& dc, D3D12_PRIMITIVE_T
       std::lock_guard<std::mutex> lk(pso_mutex_);
       pso_jobs_.push_front(PsoJob{key, vsu, psu, topo, recipe});   // a draw is waiting on it: ahead of prewarm work
       pso_cv_.notify_one();
+    } else if (!pso_later_.empty()) {   // one of the held pipelines (the other upscaler setting): wanted now, so first
+      auto held = std::find_if(pso_later_.begin(), pso_later_.end(), [&](const PsoJob& j) { return j.key == key; });
+      if (held != pso_later_.end()) {
+        std::lock_guard<std::mutex> lk(pso_mutex_);
+        pso_jobs_.push_front(std::move(*held));
+        pso_later_.erase(held);
+        pso_cv_.notify_one();
+      }
     }
     // Give the workers a bounded slice of this presented frame to deliver the real pipeline (a
     // compile is usually 2 to 10 ms). Only past the budget does the draw fall back to the generic
@@ -7206,11 +7224,8 @@ void D3D12Backend::prewarm_pipelines() {
       }
     }
   }
-  {  // behind every pipeline the start waits for; a draw that needs one goes ahead of them (get_pso)
-    std::lock_guard<std::mutex> lk(pso_mutex_);
-    for (auto& job : later) pso_jobs_.push_back(std::move(job));
-  }
-  pso_cv_.notify_all();
+  for (auto& job : later) pso_later_.push_back(std::move(job));   // handed to the workers 20 s in (integrate_compiled_psos)
+  pso_later_at_ = host::now_seconds() + 20.0;
   const size_t total = waited.size();
   // A cache that is already warm finishes in a moment; the progress panel only appears once the
   // wait is long enough to notice, so a normal launch never flashes it.

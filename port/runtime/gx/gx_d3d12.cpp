@@ -1609,14 +1609,25 @@ void D3D12Backend::init() {
         "cbuffer Live : register(b0) { float4 src; float4 dst; };\n"   // src: x0 y0 w h (EFB pixels); dst: w h bg_depth taps
         "float4 VS(uint id : SV_VertexID) : SV_Position { float2 p = float2((id << 1) & 2, id & 2); return float4(p * float2(2, -2) + float2(-1, 1), 0, 1); }\n"
         "float4 PS(float4 pos : SV_Position) : SV_Target {\n"
-        "  float2 cell = src.zw / dst.xy; int n = (int)dst.w; float3 acc = 0; float cov = 0;\n"
+        // dst.w < 0: HDR10 output on (MicrowavedFurby 12-15: "the 3D models seem too dark when HDR is enabled"): the
+        // fighter is drawn over the PQ picture, so its sRGB colour goes out as PQ at paper white, as the overlay's own
+        // colours do (pc_settings.cpp). Then dst.w = -(paper white nits * 16 + taps).
+        "  float hw = dst.w < 0 ? -dst.w : 0; float2 cell = src.zw / dst.xy; int n = (int)(dst.w < 0 ? fmod(hw, 16) : dst.w); float3 acc = 0; float cov = 0;\n"
         "  for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) {\n"
         "    float2 sp = src.xy + (floor(pos.xy) + (float2(i, j) + 0.5) / n) * cell;\n"
         "    int3 ip = int3(min(sp, src.xy + src.zw - 1), 0);\n"
         "    float a = abs(efb_depth.Load(ip) - dst.z) > 1e-7 ? 1.0 : 0.0;\n"
         "    acc += efb.Load(ip).rgb * a; cov += a;\n"
         "  }\n"
-        "  return float4(cov > 0 ? acc / cov : 0, cov / (n * n));\n"
+        "  float3 c = cov > 0 ? acc / cov : 0;\n"
+        "  if (hw > 0) {\n"
+        "    float nits = floor(hw / 16);\n"
+        "    float3 l = c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);\n"
+        "    l = float3(dot(l, float3(0.6274, 0.3293, 0.0433)), dot(l, float3(0.0691, 0.9195, 0.0114)), dot(l, float3(0.0164, 0.0880, 0.8956)));\n"
+        "    float3 y = pow(saturate(l * nits / 10000.0), 0.1593017578125);\n"
+        "    c = pow((0.8359375 + 18.8515625 * y) / (1.0 + 18.6875 * y), 78.84375);\n"
+        "  }\n"
+        "  return float4(c, cov / (n * n));\n"
         "}\n";
     ComPtr<ID3DBlob> lvs, lps, lerr;
     if (SUCCEEDED(D3DCompile(lv, strlen(lv), nullptr, nullptr, nullptr, "VS", "vs_5_0", 0, 0, &lvs, &lerr)) &&
@@ -5301,7 +5312,8 @@ void D3D12Backend::live_view_resolve(const EfbCopy& c) {
   const float cell = std::max(src_w / (float)s.w, src_h / (float)s.h);
   const int taps = std::clamp((int)std::ceil(cell), 1, 6);
   const float k[8] = {(float)c.src_x * sx, (float)c.src_y * sx, src_w, src_h,
-                      (float)s.w, (float)s.h, 1.0f - (float)c.clear_z / 16777215.0f, (float)taps};
+                      (float)s.w, (float)s.h, 1.0f - (float)c.clear_z / 16777215.0f,
+                      hdr_active_ ? -(float)(std::clamp(opts_.hdr_paper_white, 80, 500) * 16 + taps) : (float)taps};
   list_->SetGraphicsRoot32BitConstants(1, 8, k, 0);
   list_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   list_->DrawInstanced(3, 1, 0, 0);

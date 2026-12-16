@@ -15,7 +15,9 @@ void refresh_pointer();   // window.cpp: the window sets its pointer again now (
 
 namespace host::mouse_menu {
 
-bool on();                                   // the Beta switch is on (MELEE_LOBBY_BETA=1)
+bool on();                                   // the Beta switch is on (MELEE_LOBBY_BETA=1) and the mouse is not switched off
+void set_enabled(bool on);                   // Controls > Mouse in menus (settings key mouse_menus, on by default)
+bool enabled();
 // The window's messages, client pixels. Window thread.
 void on_move(int x, int y);
 void on_button(int which);                   // 0 left (A), 1 right (B), 2 the Back side button (B held 45 polls)

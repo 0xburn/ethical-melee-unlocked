@@ -2709,8 +2709,12 @@ void draw_tag(HDC dc, RECT r, const NameTag& nt, HFONT f, COLORREF bgc) {
       }
       // The gear: one turn every 2.4 s, drawn as a glyph (Segoe UI Symbol) about its own centre.
       const float gs = h * 0.78f, gx = x + h * 0.30f + h * 0.18f, gy = y + h * 0.5f;
-      FontFamily sym(L"Segoe UI Symbol");
-      Font gear_font(&sym, gs, FontStyleRegular, UnitPixel);
+      // Made once per size (owner 12-15: a new font each frame made the tags lag). Never freed: GDI+ objects must not
+      // outlive GdiplusShutdown as statics would.
+      static std::map<int, Font*> gear_fonts;
+      Font*& gf = gear_fonts[(int)std::lround(gs * 4)];
+      if (!gf) { static FontFamily* sym = new FontFamily(L"Segoe UI Symbol"); gf = new Font(sym, gs, FontStyleRegular, UnitPixel); }
+      Font& gear_font = *gf;
       StringFormat cf; cf.SetAlignment(StringAlignmentCenter); cf.SetLineAlignment(StringAlignmentCenter);
       const GraphicsState saved = g.Save();
       g.TranslateTransform(gx, gy); g.RotateTransform((REAL)std::fmod(t / 2.4 * 360.0, 360.0));

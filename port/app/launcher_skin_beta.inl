@@ -745,7 +745,7 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
         } else {
           if (const launcher::yglobby::NameTag* tag = launcher::yglobby::tag_of(who)) {
             const double tw = text_w(dc, g_f11b, tag->word) * 96.0 / dpi() + 10 + launcher::yglobby::tag_lead(*tag, 14);
-            launcher::yglobby::draw_tag(dc, R(after - 2, y + 9 + ry, tw, 14), *tag, g_f11b, P.shell);
+            anim_tag(dc, R(after - 2, y + 9 + ry, tw, 14), *tag, g_f11b, P.shell);   // moves with the timer too (owner 12-15)
             after += tw + 4;
           }
         }

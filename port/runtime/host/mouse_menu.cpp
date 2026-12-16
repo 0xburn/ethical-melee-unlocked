@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -87,12 +88,23 @@ bool in_match() {
 
 }  // namespace
 
-bool on() { return host::lobby_beta(); }
+// Owner 12-15 (a player: "how can I disable controlling the hand with my mouse? I keep getting micro-inputs"): a switch
+// in Controls, on by default.
+std::atomic<bool> g_enabled{true};
+void set_enabled(bool on) {
+  g_enabled.store(on, std::memory_order_relaxed);
+  if (!on) { std::lock_guard<std::mutex> lock(g_mx); g_shown = false; g_events = Events{}; }
+}
+bool enabled() { return g_enabled.load(std::memory_order_relaxed); }
+bool on() { return host::lobby_beta() && g_enabled.load(std::memory_order_relaxed); }
 
 void on_move(int x, int y) {
   if (!on()) return;
   std::lock_guard<std::mutex> lock(g_mx);
   if (g_shown && !g_test_pointer && std::abs(x - g_x) < 1 && std::abs(y - g_y) < 1) return;   // sent when nothing moved too
+  // Hidden by the controller: a mouse that only shakes a little (a light touch, a desk bump) does not bring the hand
+  // back over the menu (the same report); it takes a real move of 6 px from where the hand was.
+  if (!g_shown && !g_test_pointer && std::abs(x - g_x) < 6 && std::abs(y - g_y) < 6) return;
   g_x = (float)x; g_y = (float)y; g_shown = true; g_moved = true; g_test_pointer = false;
 }
 void on_button(int which) {

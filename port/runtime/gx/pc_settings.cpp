@@ -2760,7 +2760,10 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "geckocode") gecko_on.push_back(value);
       else if (key == "geckochosen") gecko_chosen = value == "1";
       else if (key == "swpro_gc_picture") g_swpro_gc_picture = value == "1";
-      else if (key == "rumble") host::g_rumble_enabled.store(value != "0", std::memory_order_relaxed);
+      else if (key == "rumble" || key == "mouse_menus") {   // one branch: the chain is at the compiler's nesting limit
+        if (key == "rumble") host::g_rumble_enabled.store(value != "0", std::memory_order_relaxed);
+        else host::mouse_menu::set_enabled(value != "0");
+      }
       else if (key == "backgroundinput") host::g_background_input = value != "0";
       else if (key == "match_to_front") host::g_match_to_front = value != "0";
       else if (key == "gamelanguage") host::g_game_language.store(value == "1" ? 1 : value == "2" ? 2 : 0);
@@ -5990,6 +5993,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nswpro_gc_picture " << (g_swpro_gc_picture ? 1 : 0)
        << family_options_text()
        << "\nrumble " << (host::g_rumble_enabled.load(std::memory_order_relaxed) ? 1 : 0)
+       << "\nmouse_menus " << (host::mouse_menu::enabled() ? 1 : 0)
        << "\nbackgroundinput " << (host::g_background_input ? 1 : 0)
        << "\nmatch_to_front " << (host::g_match_to_front ? 1 : 0)
        << "\ngamelanguage " << host::g_game_language.load()
@@ -12825,6 +12829,12 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     }
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%s", settings_lang::text("Turn off vibration for GameCube adapters and Xbox controllers, including online play."));
+    if (host::lobby_beta()) {   // the mouse moves Melee's hand only in the lobby Beta
+      bool mouse_menus = host::mouse_menu::enabled();
+      if (settings_toggle("Mouse in menus", &mouse_menus)) { host::mouse_menu::set_enabled(mouse_menus); changed = true; }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", settings_lang::text("The mouse moves the hand in Melee's menus: left click is A, right click is B, the wheel is Up and Down.\nTurn it off to use only your controller."));
+    }
     ImGui::Spacing();
     changed |= draw_control_options();
     ImGui::Spacing();

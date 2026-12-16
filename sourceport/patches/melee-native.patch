@@ -129652,12 +129652,17 @@ index e53d9b953..cd1a43217 100644
              }
          }
      }
-@@ -485,7 +496,18 @@ void grInishie2_801FD448(HSD_GObj* gobj)
+@@ -485,7 +496,23 @@ void grInishie2_801FD448(HSD_GObj* gobj)
      Ground* gp_2;
  
      gp = GET_GROUND(gobj);
 -    gp_2 = GET_GROUND(gp->u.inishie22.xC8);
 +#ifdef MU_NATIVE
++    /* Birdo's stage part already gone when Birdo is removed (1.0.87 report: Mushroom Kingdom II online, after a
++     * rollback, its stage part freed): nothing to do, instead of a crash. */
++    if (gp == NULL) {
++        return;
++    }
 +    /* Birdo can go before her part has its spawner (xC8 is set after the part's init, in
 +     * grInishie2_801FD3CC). The console then reads and writes near address 0, which does
 +     * nothing; here it was a crash (1.0.42 reports). The random draw still happens, as on

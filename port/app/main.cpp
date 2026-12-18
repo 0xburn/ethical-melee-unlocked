@@ -2065,7 +2065,7 @@ static int melee_main(int argc, char** argv) {
     auto next = [&]() -> const char* { if (i + 1 >= argc) { usage(); std::exit(2); } return argv[++i]; };
     if (a == "--open-mode") {
       host::options.open_mode = next();
-      static const char* const known[] = {"ranked", "unranked", "doubles", "ranked-doubles", "friends"};
+      static const char* const known[] = {"ranked", "unranked", "doubles", "ranked-doubles", "friends", "tmce"};
       bool ok = false;
       for (const char* k : known) ok |= host::options.open_mode == k;
       if (!ok) host::options.open_mode.clear();

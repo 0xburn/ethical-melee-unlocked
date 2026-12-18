@@ -3,6 +3,7 @@
 #include "launcher_core.h"
 
 #include <QApplication>
+#include <QCursor>
 #include <QDir>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -202,6 +203,13 @@ void PadInput::step(uint16_t buttons, float x, float y, float cx, float cy) {
   const int mx = int(carry_x_), my = int(carry_y_);
   carry_x_ -= mx;
   carry_y_ -= my;
+  // The hand comes back where the mouse pointer is, as on Windows (the hand is the pointer there): ZETETIK 12-18
+  // pressed A for Play Melee and the hidden hand, still at its start point, clicked the queue buttons instead.
+  const bool was_shown = hand_shown();
+  if (!was_shown && (dx || dy || (pressed & (kA | kB | kStart)))) {
+    const QPointF at = window_->mapFromGlobal(QCursor::pos());
+    if (window_->rect().contains(at.toPoint())) hand_ = at;
+  }
   const QPointF before = hand_;
   hand_.setX(std::clamp(hand_.x() + mx, 0.0, double(window_->width() - 1)));
   hand_.setY(std::clamp(hand_.y() + my, 0.0, double(window_->height() - 1)));
@@ -211,8 +219,9 @@ void PadInput::step(uint16_t buttons, float x, float y, float cx, float cy) {
   constexpr uint16_t kUsed = kDL | kDR | kDD | kDU | kA | kB | kStart;
   if (moved || ((pressed | released) & kUsed)) { used_ = true; since_used_.restart(); }
   if (moved) mouse(QEvent::MouseMove, Qt::NoButton, (buttons & kA) ? Qt::LeftButton : Qt::NoButton);   // hover
-  if (pressed & kA) mouse(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton);
-  if (released & kA) mouse(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton);
+  // A with the hand hidden only shows it: nothing is clicked at a point the player cannot see.
+  if (pressed & kA) { if (was_shown) mouse(QEvent::MouseButtonPress, Qt::LeftButton, Qt::LeftButton); else held_unseen_ = true; }
+  if (released & kA) { if (!held_unseen_) mouse(QEvent::MouseButtonRelease, Qt::LeftButton, Qt::NoButton); held_unseen_ = false; }
   QWidget* focus = QApplication::focusWidget() ? QApplication::focusWidget() : window_;
   if (pressed & kB) key(Qt::Key_Escape, focus);
   if (pressed & kStart) key(Qt::Key_Return, focus);

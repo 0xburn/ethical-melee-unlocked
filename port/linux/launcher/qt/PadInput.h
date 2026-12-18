@@ -48,6 +48,7 @@ class PadInput : public QObject {
   float carry_x_ = 0, carry_y_ = 0, scroll_ = 0;
   int menu_repeat_ = 0;
   bool active_ = false, used_ = false, testing_ = false;
+  bool held_unseen_ = false;   // A went down while the hand was hidden: its release clicks nothing either
   std::function<void(uint16_t)> on_buttons_;
   friend class HandOverlay;
 };

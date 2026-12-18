@@ -957,6 +957,7 @@ static void check_replay_takeover_routes() {
 
 // A box or vJoy feeder whose C-stick is on Z/Rz while the pad also declares Rx/Ry (a B0XX 12-18).
 static void check_cstick_watch() {
+  using namespace host;
   const unsigned all = 0x7f;
   {   // C-stick on Z/Rz: Rx/Ry never move, Z is pushed: the other pair is taken
     HidCstickWatch w; int8_t d[8] = {};

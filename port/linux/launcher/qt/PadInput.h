@@ -26,6 +26,8 @@ class PadInput : public QObject {
   void feed(bool ok, uint16_t buttons, float x, float y, float cx, float cy);
   QPointF hand() const { return hand_; }
   bool hand_shown() const;
+  // The real mouse moving or clicking hides the hand until the controller is used again (Windows moves the one pointer).
+  bool eventFilter(QObject* watched, QEvent* event) override;
 
  private:
   void poll();

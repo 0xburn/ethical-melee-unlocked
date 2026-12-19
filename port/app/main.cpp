@@ -2060,6 +2060,10 @@ static int melee_main(int argc, char** argv) {
     argv = test_argv.data();
   }
 #endif
+  // Tests (12-18, 3v3 "lobby full after 4"): Create room's settings as the launcher's --room-settings passes them;
+  // read here, before a YouGame session turns test settings off.
+  if (const char* rs = host::test_env::getenv("MELEE_TEST_ROOM_SETTINGS"); rs && *rs)
+    if (!slippi::native_practice::set_launch_room_settings(rs)) return 2;
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     auto next = [&]() -> const char* { if (i + 1 >= argc) { usage(); std::exit(2); } return argv[++i]; };

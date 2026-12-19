@@ -38,6 +38,10 @@ void export_replay_video(const std::filesystem::path& file);
 // video of every replay shown, one after another. replay-favourites.txt beside the launcher: one full path a line.
 std::set<std::wstring> g_replay_favs; bool g_replay_favs_loaded=false;
 std::vector<std::filesystem::path> g_export_queue; int g_export_queue_total=0, g_export_queue_done=0;
+void clear_video_queue() {
+  g_export_queue.clear();
+  g_export_queue_total=g_export_queue_done=0;
+}
 std::wstring replay_fav_key(const std::filesystem::path& file) {
   std::wstring k=file.lexically_normal().wstring();
   for(auto& c:k) c=(wchar_t)towlower(c);
@@ -314,7 +318,7 @@ void replay_context_menu(int x, int y) {
     slpz::decompress_file(file.u8string());
     PostMessageW(g_main,WM_COMMAND,MAKEWPARAM(ID_REPLAY_REFRESH,0),0);
   } else if(pick==7) {
-    g_export_queue.clear(); g_export_queue_total=g_export_queue_done=0;
+    clear_video_queue();
     export_replay_video(file);
   } else if(pick==9) {
     const auto k=replay_fav_key(file);
@@ -327,9 +331,9 @@ void replay_context_menu(int x, int y) {
     g_export_queue.clear();
     for(int i:g_replay_visible) g_export_queue.push_back(g_replay_files[i]);
     g_export_queue_total=(int)g_export_queue.size(); g_export_queue_done=0;
-    if(!g_export_queue.empty()) { const auto first=g_export_queue.front(); g_export_queue.erase(g_export_queue.begin()); export_replay_video(first); }
+    if(!g_export_queue.empty()) { const auto first=g_export_queue.front(); g_export_queue.erase(g_export_queue.begin()); export_replay_video(first); if(!video_export_busy()) clear_video_queue(); }
   } else if(pick==8) {
-    g_export_queue.clear(); g_export_queue_total=g_export_queue_done=0;   // a cancel stops the rest too
+    clear_video_queue();   // a cancel stops the rest too
     cancel_replay_video();
   } else if(pick==6) {
     // Or the game would compress them all again the next time it starts.
@@ -829,6 +833,7 @@ void video_export_game_ended(DWORD code) {
   if(g_export.cancelled) code=4;
   std::error_code ec;
   if(code!=0) {
+    clear_video_queue();
     fs::remove_all(g_export.work,ec);
     replay_status(code==4?"Video export cancelled.":"Video export stopped: the replay ended with an error. Check melee_port.log.");
     return;
@@ -879,12 +884,18 @@ void video_export_message(WPARAM what,LPARAM message) {
   std::unique_ptr<std::string> text(reinterpret_cast<std::string*>(message));
   g_export.muxing=false;
   replay_status(text?*text:std::string());
+  if(what!=101) {   // Preserve the encoder error. Never count a failed file as saved.
+    clear_video_queue();
+    replay_buttons();
+    return;
+  }
   if(!g_export_queue.empty()||g_export_queue_total) {   // several videos: the next one, the folder once at the end
     ++g_export_queue_done;
     if(!g_export_queue.empty()) {
       const auto next=g_export_queue.front(); g_export_queue.erase(g_export_queue.begin());
       replay_buttons();
       export_replay_video(next);
+      if(!video_export_busy()) clear_video_queue();
       if(g_export.rendering) replay_status("Exporting video "+std::to_string(g_export_queue_done+1)+" of "+std::to_string(g_export_queue_total)+": "+g_export.name+". Right-click a replay to cancel.");
       return;
     }

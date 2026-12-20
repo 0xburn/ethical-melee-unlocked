@@ -1,5 +1,5 @@
 Official Mac support, with a new launcher written in Swift
-Melee Unlocked now runs natively on Mac, on both Apple silicon and Intel (macOS 15 or later; Intel Macs need AVX2 and FMA). **[Download for Mac](https://github.com/Hero88go/melee-unlocked/releases/download/v1.1.0/MeleeUnlocked-1.1.0-macos-universal.zip)**
+Melee Unlocked now runs natively on Mac, on both Apple silicon and Intel (macOS 15 or later; Intel Macs need AVX2 and FMA). The Mac download will be added to this release.
 - One new launcher made for the Mac handles your disc, online play, friends, chat, replays, mods and updates.
 - Sign in to YouGame with a code in your browser. Offline play needs no account.
 - Unlocked frame rates and GameCube adapter support.
@@ -8,7 +8,7 @@ Melee Unlocked now runs natively on Mac, on both Apple silicon and Intel (macOS 
 
 Windows: download `MeleeUnlocked-1.1.0-win64.zip`, close the game and launcher, and extract it over your existing Melee Unlocked folder. Your settings, saves, mods, and replays stay in place. Use your own Melee NTSC 1.02 ISO.
 
-Mac: download `MeleeUnlocked-1.1.0-macos-universal.zip`, unzip it, and move MeleeUnlocked.app to Applications. Open it, choose your own disc with Browse, then press Play.
+Mac: once `MeleeUnlocked-1.1.0-macos-universal.zip` is on this page, download it, unzip it, and move MeleeUnlocked.app to Applications. Open it, choose your own disc with Browse, then press Play.
 
 Linux: download `MeleeUnlocked-1.1.0-linux-x86_64.tar.gz`, extract it, and run `./MeleeUnlocked`.
 

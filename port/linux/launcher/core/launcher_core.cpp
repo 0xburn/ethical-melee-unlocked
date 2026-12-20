@@ -361,7 +361,7 @@ std::string game_runnable(const std::string& exe) {
   return shown + " is not executable: unzip Melee Unlocked again with a tool that keeps file permissions, "
                  "or run chmod +x " + shown;
 }
-bool start_process(const std::vector<std::string>& argv) {
+bool start_process(const std::vector<std::string>& argv, pid_t* foreground = nullptr) {
   if (const std::string why = game_runnable(argv[0]); !why.empty()) { status(why); return false; }
   std::vector<char*> args;
   for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
@@ -372,7 +372,7 @@ bool start_process(const std::vector<std::string>& argv) {
   // The game's error output goes to melee_port.stderr.log beside it (sent with a crash report): the C
   // library and the graphics driver say there why they stopped the game, and the game's log cannot.
   const std::string stderr_log = g_dir + "/melee_port.stderr.log";
-  posix_spawn_file_actions_addopen(&actions, 2, stderr_log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if (!foreground) posix_spawn_file_actions_addopen(&actions, 2, stderr_log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
   pid_t pid = 0;
   // The game's YouGame rows ask this launcher (launcher_yougame.h): its address and a launch token.
   std::vector<std::string> env_store;
@@ -419,6 +419,7 @@ bool start_process(const std::vector<std::string>& argv) {
   const int rc = posix_spawn(&pid, args[0], &actions, nullptr, args.data(), env.data());
   posix_spawn_file_actions_destroy(&actions);
   if (rc != 0) { status(std::string("The game could not be started: ") + std::strerror(rc)); return false; }
+  if (foreground) { *foreground = pid; return true; }
   g_launch_time = std::chrono::system_clock::now();
   g_game_pid.store(pid);
   g_game_done.store(false);
@@ -1297,6 +1298,35 @@ std::optional<int> run_cli(int argc, char** argv) {
   command.push_back(nullptr);
   if (chdir(in::g_dir.c_str()) != 0) { std::perror("game folder"); return 1; }
   if (const std::string why = in::game_runnable(args[0]); !why.empty()) { std::fprintf(stderr, "%s\n", why.c_str()); return 1; }
+#ifndef MELEE_YOUGAME_COMING_SOON
+  // A saved launcher sign-in needs a live bridge for the entire Steam game.
+  // Keep explicit YouGame app launches on their original stdio channel.
+  if (!std::getenv("YOUGAME_STDIO") && !std::getenv("YOUGAME_BRIDGE")) {
+    in::move_codeflow_signin();
+    launcher::yougame::set_token_source([](bool force) { return in::lobby_token(force); });
+    std::string why;
+    if (launcher::yougame::resume_token(&why)) {
+      launcher::yougame::set_lobby_view(in::lobby_view_json);
+      if (launcher::yougame::start_bridge(&why)) {
+        pid_t child = 0;
+        if (!in::start_process(args, &child)) {
+          std::fprintf(stderr, "%s\n", in::status_text().c_str());
+          return 1;
+        }
+        int st = 0;
+        while (waitpid(child, &st, 0) < 0) {
+          if (errno == EINTR) continue;
+          std::perror("waiting for Melee Unlocked");
+          return 1;
+        }
+        return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+      }
+      std::fprintf(stderr, "yougame: bridge did not start (%s)\n", why.c_str());
+    } else if (why != "no saved sign-in by code") {
+      std::fprintf(stderr, "yougame: sign-in could not be restored (%s)\n", why.c_str());
+    }
+  }
+#endif
   // Steam quick play uses the saved beta choice just like the windowed launcher.
   // Drop inherited beta overrides when this launcher profile has the beta off.
   const int beta_env = in::g_lobby_beta ? setenv(launcher::beta::kGameEnv, "1", 1)

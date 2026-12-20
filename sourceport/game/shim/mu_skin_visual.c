@@ -560,7 +560,11 @@ static void skin_pose(Fighter* fp, MuSkinFighter* s, int borrow)
         v->rotate.x = out.v[0]; v->rotate.y = out.v[1]; v->rotate.z = out.v[2];
         v->scale.x = out.v[3]; v->scale.y = out.v[4]; v->scale.z = out.v[5];
         v->translate.x = out.v[6]; v->translate.y = out.v[7]; v->translate.z = out.v[8];
-        v->flags = (v->flags & ~JOBJ_HIDDEN) | (g->flags & JOBJ_HIDDEN);
+        /* lbAnim sets the scaling convention from the animation tree. The
+         * visual joint borrows tracks without going through lbAnim, so its
+         * file flag can be stale (notably on exported Sheik costumes). */
+        const u32 pose_flags = JOBJ_HIDDEN | JOBJ_CLASSICAL_SCALE;
+        v->flags = (v->flags & ~pose_flags) | (g->flags & pose_flags);
         if (g->flags & JOBJ_USER_DEF_MTX) {
             v->flags |= JOBJ_USER_DEF_MTX;
             PSMTXCopy(g->mtx, v->mtx);

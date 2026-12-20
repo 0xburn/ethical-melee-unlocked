@@ -141,6 +141,7 @@ constexpr bool kLabViewAvailable = true;
 #endif
 #include "imgui.h"
 #include "imgui_internal.h"
+#include "blast_map.h"
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb/stb_image.h"
@@ -2381,6 +2382,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   options.hide_ko_explosions = false;
   options.hide_hud_emblems = false;
   options.hide_percents = false;
+  blast_map::enabled = false;
   options.community_codes = 0;
   g_offline_movement_assists.store(0, std::memory_order_relaxed);
   options.pro_ai_stronger = 0;   // a file without the key: ask
@@ -2516,6 +2518,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       continue;
     }
     if (value.empty()) continue;
+    if (key == "blast_zone_hud") { blast_map::enabled = value == "1"; continue; }
     if (source_port::mods::parse_choice(key, value, &options.mod_choices)) continue;
     if (load_rtx_key(key, value)) continue;
     if (load_redesigned_key(key, value)) { redesigned_seen = redesigned_seen || key == "redesigned_ui"; continue; }
@@ -6022,6 +6025,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nhide_ko_explosions " << (options.hide_ko_explosions ? 1 : 0)
        << "\nhide_hud_emblems " << (options.hide_hud_emblems ? 1 : 0)
        << "\nhide_percents " << (options.hide_percents ? 1 : 0)
+       << "\nblast_zone_hud " << (blast_map::enabled.load() ? 1 : 0)
        << "\ncommunity_codes " << std::hex << options.community_codes << std::dec
        << "\nofflinemovementassists " << offline_movement_assists()
        << "\nproaistronger " << options.pro_ai_stronger
@@ -7489,6 +7493,40 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     const bool rui_active_viewport = !state.fill_window && !rui_never_drawn;
     if (rui_active_viewport) {
       gx::redesigned_ui::draw(ImVec2(gx0, gy0), ImVec2(gx0 + gw, gy0 + gh), ImGui::GetIO().DeltaTime);
+    }
+    if (!clean_replay && !state.fill_window && blast_map::enabled.load()) {
+      std::lock_guard<std::mutex> guard(blast_map::lock);
+      if (blast_map::visible) {
+        const auto& m = blast_map::frame;
+        const float u = gh / 720.f;
+        const float scale = std::min(gw * 0.20f / (m.right - m.left), gh * 0.18f / (m.top - m.bottom));
+        // Leave room for the replay takeover and frame data panel.
+        const ImVec2 lo(gx0 + 24*u, gy0 + (replay_control::active() ? 156.f : 52.f)*u);
+        auto point = [&](float x, float y) {
+          return ImVec2(lo.x + (x - m.left)*scale, lo.y + (m.top - y)*scale);
+        };
+        const ImVec2 hi = point(m.right, m.bottom);
+        auto* dl = ImGui::GetBackgroundDrawList();
+        dl->AddRectFilled(lo, hi, IM_COL32(12,18,37,161), 4*u);
+        dl->AddRect(lo, hi, IM_COL32(232,240,255,183), 4*u);
+        dl->PushClipRect(lo, hi, true);
+        for (int i = 0; i < m.stage_line_count; ++i) {
+          const auto& l = m.stage_lines[i];
+          dl->AddLine(point(l.x0,l.y0), point(l.x1,l.y1),
+                      l.platform ? IM_COL32(255,219,93,255) : IM_COL32(225,235,255,218), (l.floor ? 2.f : 1.f)*u);
+        }
+        const ImU32 colors[] = {IM_COL32(255,85,92,255), IM_COL32(86,161,255,255),
+                                IM_COL32(255,215,59,255), IM_COL32(83,228,136,255)};
+        for (int i = 0; i < 4; ++i) {
+          const auto& player = m.players[i];
+          if (!player.active) continue;
+          const ImVec2 pos = point(player.x,player.y);
+          const float radius = (player.outside ? 5.f : 3.5f)*u;
+          dl->AddCircleFilled(pos, radius + 1.5f*u, player.outside ? IM_COL32_WHITE : IM_COL32_BLACK);
+          dl->AddCircleFilled(pos, radius, colors[i]);
+        }
+        dl->PopClipRect();
+      }
     }
     // P1-4: suppress vanilla-positioned Coming Soon stickers while Redesigned Menus own the Online menu.
     const bool rui_menus_active = rui_active_viewport &&
@@ -12779,6 +12817,17 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     // sound only, so each is yours alone, online and in replays too.
     settings_section("Community codes");
     {
+      bool on = blast_map::enabled.load();
+      if (settings_toggle("Blast zone HUD", &on)) {
+        std::lock_guard<std::mutex> guard(blast_map::lock);
+        blast_map::visible = false;
+        blast_map::enabled = on;
+        changed = true;
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", settings_lang::text("Show the blast boundaries, stage and player positions when a fighter goes off-screen."));
+    }
+    {
       struct Code { uint32_t bit; const char* name; const char* tip; };
       static const Code kCodes[] = {
         {MU_DISPLAY_OPTION_HUD_FADE, "HUD transparency",
@@ -14620,13 +14669,15 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   }
   draw_update_handoff_notice();
   ImGui::Render();
-  // Apply opacity after ImGui has built the overlay: this includes the game-facing custom
-  // geometry and images as well as standard widgets, leaving the emulated frame visible beneath.
+  // Only settings and its children own this opacity. Gameplay overlays share
+  // the ImGui frame, including the Main Stage HUD and player tags.
   if (options.settings_transparency > 0) {
     const float alpha_scale = 1.0f - options.settings_transparency / 100.0f;
-    ImDrawData* data = ImGui::GetDrawData();
-    for (int list_index = 0; list_index < data->CmdListsCount; ++list_index) {
-      ImDrawList* list = data->CmdLists[list_index];
+    for (ImGuiWindow* window : ImGui::GetCurrentContext()->Windows) {
+      if (!window->Active || !window->RootWindow) continue;
+      const char* root = window->RootWindow->Name;
+      if (std::strcmp(root, "PC settings") && !std::strstr(root, "###legacy_old_settings")) continue;
+      ImDrawList* list = window->DrawList;
       for (ImDrawVert& vertex : list->VtxBuffer) {
         const uint32_t alpha = (vertex.col >> IM_COL32_A_SHIFT) & 0xff;
         const uint32_t scaled = (uint32_t)std::lround(alpha * alpha_scale);

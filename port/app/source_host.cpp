@@ -104,7 +104,7 @@
 #include "lab_view.h"
 #include "walter_egg.h"
 #include "gecko_session.h"
-#include "../runtime/abi/mu_look_snapshot.h"
+#include "../runtime/gx/blast_map.h"
 // Both builds: the neutral netplay state. In the build without the Slippi layer it also answers the
 // Slippi names; in the normal build a peer-to-peer session (--p2p-*) is found through it.
 #include "netplay_state.h"
@@ -755,6 +755,11 @@ void compute_pack_skin_verdicts(const std::unordered_map<std::string, int32_t>& 
                      : textures ? host::cosmetics::file_textures_only(clean, pack, &detail)
                      : select ? skins::select_screen_models_kept(clean, pack, &detail)
                              : skins::music_is_valid(pack, &detail);
+      // Sheik exports can match all 58 rest transforms yet differ in how
+      // joints inherit animation scale. As with individual skins, animate the
+      // retail skeleton and let the visual-only path below draw the costume.
+      if (costume && verdict.served && verdict.path.compare(0, 4, "PlSk") == 0)
+        verdict.served = false;
       verdict.reason = select ? detail : host::cosmetics::online_reason_short(detail);
       // A fighter's file whose changes include its move sounds (Bee 11-27: Falcon's knee with another hit
       // sound): online the disc's own file with only the pack's sounds taken (cosmetic_mods.h
@@ -1898,6 +1903,7 @@ void h_poll() {
 }
 
 static int (*g_update_ranked_busy)() = nullptr;
+static int (*g_blast_map)(MuBlastMap*) = nullptr;
 static void (*g_look_snapshot)(MuLookSnapshot*) = nullptr;
 static void (*g_look_items)(MuLookItems*) = nullptr;
 static void (*g_look_extras)(MuLookExtras*) = nullptr;
@@ -1975,6 +1981,10 @@ void native_retrace() {
   } else g_game.fire_alarms(host::cpu->tb);
   g_game.retrace();
   publish_redesigned_ui_feeds();
+  if (blast_map::enabled.load(std::memory_order_relaxed)) {
+    std::lock_guard<std::mutex> guard(blast_map::lock);
+    blast_map::visible = g_blast_map && g_blast_map(&blast_map::frame);
+  }
   if (g_look_snapshot && lab::active()) {
     MuLookSnapshot snapshot{};
     g_look_snapshot(&snapshot);
@@ -7415,6 +7425,7 @@ int run(void (*shutdown)(int)) {
 #endif
 #endif
   g_update_ranked_busy = (int (*)())game_proc("mu_update_ranked_busy_v1");
+  g_blast_map = (int (*)(MuBlastMap*))game_proc("mu_blast_map_v1");
   g_look_snapshot = (void (*)(MuLookSnapshot*))game_proc("mu_look_snapshot_v1");
   g_look_items = (void (*)(MuLookItems*))game_proc("mu_look_items_v1");
   g_look_extras = (void (*)(MuLookExtras*))game_proc("mu_look_extras_v1");

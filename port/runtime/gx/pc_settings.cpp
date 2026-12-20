@@ -10590,8 +10590,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
             ImGui::SetTooltip("%s", settings_lang::text("Uses a high-contrast colour-blind safe palette (Okabe-Ito) for P1-P4 and teams."));
           changed |= settings_toggle("Live 3D fighters in Character Select", &options.redesigned_ui_live3d);
           if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", settings_lang::text("Draws animated in-engine 3D fighters inside Character Select doors when supported.\n"
-                              "Automatically falls back to HD 3D portraits in Friends rooms, console sessions, and replays."));
+            ImGui::SetTooltip("%s", settings_lang::text("Animated 3D fighters in the Character Select doors."));
         }
         ImGui::EndDisabled();
         if (options.overlay_style != 8 && !state.legacy_presentation) {

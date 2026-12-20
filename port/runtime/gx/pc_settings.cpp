@@ -14473,6 +14473,11 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       if (vram_line && n < 5) std::snprintf(lines[n++], sizeof lines[0], "VRAM: %.1f / %.1f GB", vram_used, vram_total);
       const OverlayBounds bounds = overlay_bounds();
       ImVec2 at(bounds.left + 10, bounds.top + 8);
+      // Keep the performance lines clear of the replay takeover readout.
+      if (replay_control::active() && options.show_clock && !state.open && !state.menu_open) {
+        const float unit = (bounds.bottom - bounds.top) / 720.f;
+        at.y += (blast_map::enabled.load() ? 296.f : 148.f) * unit;
+      }
       float wide = 0;
       const float clock_scale = g_clock_size_percent * 0.01f;
       const float height = line_h * n + (clock_line >= 0 ? ImGui::GetFontSize() * (clock_scale - 1.f) : 0.f);

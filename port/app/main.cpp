@@ -1394,11 +1394,97 @@ static bool cpu_has_avx2() {
 // check that is correct everywhere else, which is why the message below prints what the processor
 // actually reported rather than only the conclusion.
 #ifdef _WIN32
+#ifdef MELEE_NEEDS_AVX2
+// A small whole file read with kernel32 only (this runs before the C runtime is done): false when missing.
+static bool read_beside_exe(const wchar_t* dir, const wchar_t* name, char* out, DWORD cap, DWORD* got) {
+  wchar_t path[MAX_PATH * 2];
+  lstrcpynW(path, dir, MAX_PATH);
+  lstrcatW(path, name);
+  const HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  *got = 0;
+  const BOOL ok = ReadFile(f, out, cap, got, nullptr);
+  CloseHandle(f);
+  return ok != FALSE;
+}
+
+// Started straight from another launcher (RecompLauncher, Steam, a shortcut) on a processor without AVX2: run this
+// program's compatibility build (<name>_compat.exe, an SSE2 baseline) with the same arguments when it is in place
+// for this version, else open Melee Unlocked's launcher, which downloads it. Only returns when neither could start.
+static void hand_off_to_compat_build() {
+  wchar_t self[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH - 16) return;
+  wchar_t dir[MAX_PATH];
+  lstrcpynW(dir, self, MAX_PATH);
+  wchar_t* slash = nullptr;
+  for (wchar_t* c = dir; *c; ++c) if (*c == L'\\' || *c == L'/') slash = c;
+  if (!slash) return;
+  slash[1] = L'\0';
+  wchar_t* dot = nullptr;
+  for (wchar_t* c = self + lstrlenW(dir); *c; ++c) if (*c == L'.') dot = c;
+  if (!dot || lstrcmpiW(dot, L".exe") != 0) return;
+  wchar_t compat[MAX_PATH + 16];
+  lstrcpynW(compat, self, (int)(dot - self) + 1);
+  lstrcatW(compat, L"_compat.exe");
+  // compat.installed holds the sha256 of compat.sha256's zip once that zip is unpacked (updater.cpp); an update
+  // unpacked over the folder leaves the older build beside it, which this version's game library does not fit.
+  char want[160], have[160];
+  DWORD want_n = 0, have_n = 0;
+  const bool recorded = read_beside_exe(dir, L"compat.sha256", want, sizeof want, &want_n) && want_n >= 64;
+  const bool current = GetFileAttributesW(compat) != INVALID_FILE_ATTRIBUTES &&
+                       (!recorded || (read_beside_exe(dir, L"compat.installed", have, sizeof have, &have_n) &&
+                                      have_n >= 64 && CompareStringA(LOCALE_INVARIANT, 0, want, 64, have, 64) == CSTR_EQUAL));
+  // The arguments as given: everything after the program's own name.
+  const wchar_t* rest = GetCommandLineW();
+  if (*rest == L'"') { ++rest; while (*rest && *rest != L'"') ++rest; if (*rest) ++rest; }
+  else while (*rest && *rest != L' ' && *rest != L'\t') ++rest;
+  static wchar_t cmd[32768];
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  if (current) {
+    lstrcpyW(cmd, L"\"");
+    lstrcatW(cmd, compat);
+    lstrcatW(cmd, L"\"");
+    if (lstrlenW(rest) < 32000) lstrcatW(cmd, rest);
+    if (CreateProcessW(compat, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+      // Waited for, so whatever started this program (RecompLauncher's Close Game, its play time) still sees the game.
+      CloseHandle(pi.hThread);
+      WaitForSingleObject(pi.hProcess, INFINITE);
+      DWORD code = 0;
+      GetExitCodeProcess(pi.hProcess, &code);
+      ExitProcess(code);
+    }
+    return;
+  }
+  if (!recorded) return;   // a package with no separate build to fetch: the message below says why
+  wchar_t launcher[MAX_PATH + 32];
+  lstrcpyW(launcher, dir);
+  lstrcatW(launcher, L"MeleeUnlockedLauncher.exe");
+  if (GetFileAttributesW(launcher) == INVALID_FILE_ATTRIBUTES) return;
+  MessageBoxW(nullptr,
+              L"This processor has no AVX2, so Melee Unlocked uses its build for older processors (about 80 MB, "
+              L"downloaded once).\n\nThe Melee Unlocked launcher opens now: press PLAY there and it downloads that build "
+              L"and starts the game. After that, starting the game from here uses it on its own.",
+              L"Melee Unlocked", MB_ICONINFORMATION | MB_OK);
+  lstrcpyW(cmd, L"\"");
+  lstrcatW(cmd, launcher);
+  lstrcatW(cmd, L"\"");
+  if (CreateProcessW(launcher, cmd, nullptr, nullptr, FALSE, 0, nullptr, dir, &si, &pi)) {
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hProcess);
+    ExitProcess(0);
+  }
+}
+#endif
 static int __cdecl check_avx2_before_anything_else() {
 #ifndef MELEE_NEEDS_AVX2
   return 0;   // built for an older baseline: nothing here to require
 #else
   if (cpu_has_avx2()) return 0;
+  hand_off_to_compat_build();
   // Say which processor and which of the four conditions failed. A player who is told "your CPU is
   // too old" and believes otherwise has no way to settle it, and neither do we: this makes the
   // screenshot itself the answer, instead of a round of guessing about what machine it is.
@@ -1673,6 +1759,19 @@ static int guarded_main(int argc, char** argv) {
 #include "standalone_launch_win.h"
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   attach_parent_console();
+  // Started by another launcher or a shortcut from some other folder: the default places (Sys, User/GC/CardA,
+  // port-settings.ini) are relative, so they are found beside the program, as Melee Unlocked's launcher starts it.
+  {
+    std::error_code ec;
+    wchar_t self[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+      const std::filesystem::path dir = std::filesystem::path(self).parent_path();
+      if (!std::filesystem::is_directory(std::filesystem::current_path(ec) / L"Sys", ec) &&
+          std::filesystem::is_directory(dir / L"Sys", ec))
+        SetCurrentDirectoryW(dir.c_str());
+    }
+  }
 #ifdef MELEE_SOURCE_PORT
   // A plain double-click (no arguments at all): find the player's disc and start like MeleeUnlocked.bat.
   if (__argc == 1) return standalone_launch::run();

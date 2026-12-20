@@ -3,7 +3,11 @@
 #define MU_SHIM_H
 
 #include "mu_host.h"
+#ifdef _MSC_VER
+#define MU_HI 0   /* the host-side tests include this with a compiler that cannot read disc layouts */
+#else
 #include "mu_disc.h"   /* MU_HI: where console addresses sit in the host (0 on x86-64) */
+#endif
 #include <stddef.h>
 
 extern const MuHostApi* mu_host;

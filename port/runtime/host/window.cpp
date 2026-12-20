@@ -3449,6 +3449,7 @@ void input_debug_snapshot(InputDebugSnapshot& snapshot) {
     for (int idx = 0; idx < 4; ++idx) {
       if (!(hid_mask & (1u << idx))) { hid[idx] = {}; hid[idx].err = -1; continue; }
       snapshot.hid_connected[idx] = true;
+      snapshot.hid_buttons[idx] = buttons[idx];
       snapshot.hid_actions[idx] = hid_apply_bindings(idx, buttons[idx], hid[idx], g_box_hid[1][idx]);
     }
   }

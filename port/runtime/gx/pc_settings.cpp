@@ -5618,13 +5618,13 @@ static void draw_chat(RenderOptions& options) {
   f.many_doors = friends_lobby && !slippi::online::in_online_menus();
   f.six_doors = f.many_doors && slippi::online::friends_lobby_six();
   if (f.many_doors) slippi::online::friends_lobby_door_menu(&f.menu_door, &f.menu_row, &f.menu_host);
-  if (f.many_doors && host::lobby_beta()) {   // PZ2 and IV2
+  if (f.many_doors) {   // PZ2 and IV2; the room's own screen is everyone's since 12-20, the lobby beta or not
     f.own_door = slippi::online::friends_lobby_my_seat();
     unsigned taken = 0;
     for (const auto& m : slippi::online::friends_room_view().members) if (m.seat >= 0 && m.seat < 6) taken |= 1u << m.seat;
     f.open_doors = (unsigned char)(((f.six_doors ? 0x3Fu : 0x0Fu) & ~taken));
   }
-  if (f.many_doors && host::lobby_beta()) {   // "Ready" on the cards (owner 12-05, as Brawl Online shows it)
+  if (f.many_doors) {   // "Ready" on the cards (owner 12-05, as Brawl Online shows it)
     const auto room = slippi::online::friends_room_view();
     for (const auto& m : room.members) {
       if (m.seat < 0 || m.seat >= 6 || m.local_index != 0) continue;
@@ -5650,7 +5650,7 @@ static void draw_chat(RenderOptions& options) {
     return;
   }
   if (f.menu_door >= 0) { f.menu_kind = f.menu_row >> MU_LOBBY_MENU_KIND_SHIFT; f.menu_row &= 15; }
-  if (f.css && host::lobby_beta() && !f.settings_open && f.menu_door < 0 && yougame::session()) {
+  if (f.css && (host::lobby_beta() || friends_lobby) && !f.settings_open && f.menu_door < 0 && yougame::session()) {
     const auto arena = friends_lobby ? slippi::arena::View{} : slippi::arena::view();
     if (slippi::arena::waiting_select_card(arena)) {
       namespace ar = slippi::arena;
@@ -5694,7 +5694,7 @@ static void draw_chat(RenderOptions& options) {
     // Use the same room shape as the controller. A legacy host or a rules
     // snapshot still arriving shows locked choices rather than hiding rows.
     const auto own_room = slippi::online::friends_room_view();
-    f.own_room_options = host::lobby_beta() && own_room.active && own_room.mode != "squad" &&
+    f.own_room_options = own_room.active && own_room.mode != "squad" &&
                          own_room.native_mode != "squad" && own_room.native_mode != "doubles" &&
                          own_room.native_mode != "meleevs";
     if (!(f.room_modifiers & MU_ROOM_PERSONAL)) f.room_modifiers = 0;
@@ -5726,7 +5726,7 @@ static void draw_chat(RenderOptions& options) {
   const int board_first = ImGui::GetForegroundDrawList()->VtxBuffer.Size;
   chat_overlay::door_voice_icons(f);   // owner 12-04: VM1 (VM2 an option) on the Friends lobby's doors
   chat_overlay::own_door_mark(f);     // owner's pick PZ2
-  if (host::lobby_beta()) chat_overlay::select_top_buttons(f);   // Rules / Lobby (owner 12-08)
+  chat_overlay::select_top_buttons(f);   // Rules / Lobby (owner 12-08)
   chat_overlay::open_door_bars(f);    // owner's pick IV2
   chat_overlay::door_ready(f);         // owner 12-05: "Ready" on a locked-in player's card
   chat_overlay::room_select_status(f); // waiting and consent live in the select's right column, behind modal panels
@@ -6384,6 +6384,135 @@ static bool binding_level_slider(host::CaptureDevice kind, int index, int action
   return changed;
 }
 
+// ---- the test and step-by-step setup for a box or an Xbox-mode pad (12-19) ----
+// The adapter's Controller test reads adapter sockets only, so a Frame1 over USB had nothing that showed what the game
+// gets from it. While this section is listening the controller does not move the menu.
+static int g_pad_test_frame = -100;   // the last frame it was listening
+static bool pad_test_listening() { return ImGui::GetFrameCount() - g_pad_test_frame <= 2; }
+
+// `want_play`: the player asked for this controller to be player 1. Returns true when a binding changed.
+static bool draw_pad_test(host::CaptureDevice kind, int index, const host::PadState& pad, uint32_t live, uint32_t raw_buttons,
+                          bool connected, int player, bool rebinding, bool* want_play) {
+  using A = host::BindAction;
+  static const A kSteps[] = {A::A, A::B, A::X, A::Y, A::Z, A::Start, A::L, A::R, A::DUp, A::DDown, A::DLeft, A::DRight};
+  constexpr int kStepCount = (int)(sizeof kSteps / sizeof kSteps[0]);
+  static bool listening = false;
+  static int step = -1, kind_was = -1, index_was = -1;
+  static uint32_t got[kStepCount] = {};
+  static std::string note;
+  bool changed = false;
+  auto stop = [&] { if (step >= 0) host::input_cancel_capture(); step = -1; note.clear(); };
+  if (kind_was != (int)kind || index_was != index || !connected) { stop(); listening = false; kind_was = (int)kind; index_was = index; }
+  if (rebinding && step >= 0) { step = -1; note.clear(); }
+
+  if (!connected) { settings_hint("Plug the controller in to test it."); return false; }
+  if (player) ImGui::Text(settings_lang::text("The game reads this controller as player %d."), player);
+  else {
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.25f, 1.0f));
+    ImGui::TextWrapped("%s", settings_lang::text("This controller plays as nobody: it moves here, but the game gets nothing from it."));
+    ImGui::PopStyleColor();
+    if (settings_widgets::Button("Play as P1##padtest")) *want_play = true;
+  }
+  if (step < 0) {
+    settings_toggle("Test without moving this menu", &listening);
+    if (listening) settings_hint("Use the mouse to turn this off.");
+  }
+  if (listening || step >= 0) g_pad_test_frame = ImGui::GetFrameCount();
+
+  // What the game gets: the stick as whole GameCube units and as Melee's own number (80 units = 1.0).
+  ImGui::Text("%s  X %d (%.4f)   Y %d (%.4f)", settings_lang::text("Stick"), pad.stick_x, pad.stick_x / 80.0, pad.stick_y, pad.stick_y / 80.0);
+  ImGui::Text("%s  X %d (%.4f)   Y %d (%.4f)", settings_lang::text("C-stick"), pad.sub_x, pad.sub_x / 80.0, pad.sub_y, pad.sub_y / 80.0);
+  ImGui::Text("L %d   R %d", pad.trig_l, pad.trig_r);
+  std::string held;
+  for (int i = 0; i < (int)A::Count; ++i)
+    if ((live >> i) & 1u) held += (held.empty() ? "" : ", ") + std::string(settings_lang::text(kActionTitles[i]));
+  ImGui::TextWrapped("%s %s", settings_lang::text("Pressed:"), held.empty() ? "-" : held.c_str());
+  if (kind == host::CaptureDevice::HidPad) {
+    std::string sent;
+    for (uint32_t bit = 1; bit; bit <<= 1) if (raw_buttons & bit) sent += (sent.empty() ? "" : ", ") + hid_button_name(bit);
+    ImGui::TextWrapped("%s %s", settings_lang::text("The controller sends:"), sent.empty() ? "-" : sent.c_str());
+  }
+
+  // One source on two actions: one press does both (a Z that is also Up).
+  for (int i = 0; i < kStepCount; ++i)
+    for (int j = i + 1; j < kStepCount; ++j) {
+      const int a = (int)kSteps[i], b = (int)kSteps[j];
+      const uint32_t both = binding_get(kind, index, a) & binding_get(kind, index, b);
+      if (!both) continue;
+      ImGui::PushID(1000 + i * 16 + j);
+      ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.25f, 1.0f));
+      ImGui::TextWrapped(settings_lang::text("One button does two things: %s and %s."), settings_lang::text(kActionTitles[a]), settings_lang::text(kActionTitles[b]));
+      ImGui::PopStyleColor();
+      char keep[64];
+      std::snprintf(keep, sizeof keep, "%s##keep_a", kActionTitles[a]);
+      ImGui::TextUnformatted(settings_lang::text("Keep only:"));
+      ImGui::SameLine();
+      if (settings_widgets::SmallButton(keep)) { binding_set(kind, index, b, binding_get(kind, index, b) & ~both); changed = true; }
+      std::snprintf(keep, sizeof keep, "%s##keep_b", kActionTitles[b]);
+      ImGui::SameLine();
+      if (settings_widgets::SmallButton(keep)) { binding_set(kind, index, a, binding_get(kind, index, a) & ~both); changed = true; }
+      ImGui::PopID();
+    }
+
+  if (step < 0) {
+    if (!rebinding && settings_widgets::Button("Set up step by step")) {
+      std::fill(std::begin(got), std::end(got), 0u);
+      step = 0; note.clear();
+      host::input_begin_capture(kind, index);
+    }
+    ImGui::SameLine();
+    if (settings_widgets::Button("Put this controller's layout back")) {
+      const bool own = kind == host::CaptureDevice::HidPad && host::hidpad_frame1_dinput(index);
+      if (kind == host::CaptureDevice::XInputPad) { host::g_pad_bindings[index] = host::default_pad_bindings()[0]; host::g_xinput_stick_invert[index] = 0; }
+      else {
+        host::g_hid_bindings[index] = own ? host::frame1_dinput_bindings()
+            : host::hidpad_b0xx_firmware4(index) ? host::b0xx_firmware4_bindings()
+            : host::hidpad_haybox_dinput(index) ? host::haybox_dinput_bindings() : host::default_hid_bindings()[0];
+        host::g_hid_stick_invert[index] = 0;
+      }
+      changed = true;
+    }
+    return changed;
+  }
+
+  // The setup: one press a step, nothing changed until the last one.
+  host::CaptureDevice dev; int value = 0, from = 0;
+  if (host::input_poll_capture(dev, value, from)) {
+    if (dev == host::CaptureDevice::None) { stop(); return changed; }   // Escape
+    const bool stick_push = kind == host::CaptureDevice::XInputPad && (value & 0x10000);
+    const uint32_t source = kind == host::CaptureDevice::XInputPad ? (uint32_t)(value & 0xFFFF) : (uint32_t)value;
+    int used = -1;
+    for (int i = 0; i < step; ++i) if (got[i] & source) used = i;
+    if (dev == kind && from == index && !stick_push && used < 0) { got[step] = source; ++step; note.clear(); }
+    else if (used >= 0)
+      note = std::string(settings_lang::text("That button is already:")) + " " + settings_lang::text(kActionTitles[(int)kSteps[used]]);
+    if (step < kStepCount) host::input_begin_capture(kind, index);
+  }
+  if (step < kStepCount) {
+    ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.3f, 1.0f), settings_lang::text("Press %s (%d of %d)"),
+                       settings_lang::text(kActionTitles[(int)kSteps[step]]), step + 1, kStepCount);
+    if (!note.empty()) ImGui::TextWrapped("%s", note.c_str());
+    if (settings_widgets::Button("Skip")) {
+      note.clear();
+      if (++step < kStepCount) host::input_begin_capture(kind, index); else host::input_cancel_capture();
+    }
+    ImGui::SameLine();
+    if (settings_widgets::Button("Cancel##padtest")) { stop(); return changed; }
+  }
+  if (step >= kStepCount) {
+    uint32_t taken = 0;
+    for (uint32_t g : got) taken |= g;
+    // A skipped action keeps its button unless another step took it.
+    for (int i = 0; i < kStepCount; ++i) {
+      const int a = (int)kSteps[i];
+      binding_set(kind, index, a, got[i] ? got[i] : binding_get(kind, index, a) & ~taken);
+    }
+    if (taken) changed = true;
+    stop();
+  }
+  return changed;
+}
+
 // The same press point inside a row of the button list, as a percent of the travel. Only rows whose
 // source is analog get one; 0 is the default, so an untouched row stays exactly as it was.
 static bool binding_press_at_slider(host::CaptureDevice kind, int index, int action, float width) {
@@ -6911,13 +7040,13 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   // ...and after it, until the controller is let go (ZETETIK 12-15: the B just bound was still held, read as a fresh
   // press on the next frame, and closed the menu).
   static bool hold_after_rebind = false;
-  if (state.rebind_action >= 0) hold_after_rebind = true;
+  if (state.rebind_action >= 0 || pad_test_listening()) hold_after_rebind = true;
   else if (hold_after_rebind) {
     const auto& np = navigation_pads[nav_port & 3];
     if (!(np.button & 0x137F) && std::abs((int)np.stick_x) <= 40 && std::abs((int)np.stick_y) <= 40 && np.trig_l <= 170 && np.trig_r <= 170)
       hold_after_rebind = false;
   }
-  if (have_pad && nav_active && state.practice_pad_armed && (phob_native_open() || state.rebind_action >= 0 || hold_after_rebind)) {
+  if (have_pad && nav_active && state.practice_pad_armed && (phob_native_open() || state.rebind_action >= 0 || hold_after_rebind || pad_test_listening())) {
     auto& io = ImGui::GetIO();
     for (ImGuiKey k : {ImGuiKey_GamepadStart, ImGuiKey_GamepadBack, ImGuiKey_GamepadFaceDown, ImGuiKey_GamepadFaceRight,
                        ImGuiKey_GamepadDpadUp, ImGuiKey_GamepadDpadDown, ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight,
@@ -12912,7 +13041,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     }
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%s", settings_lang::text("Turn off vibration for GameCube adapters and Xbox controllers, including online play."));
-    if (host::lobby_beta()) {   // the mouse moves Melee's hand only in the lobby Beta
+    {   // the mouse moves Melee's hand in a Friends room, and in every menu with the lobby Beta
       bool mouse_menus = host::mouse_menu::enabled();
       if (settings_toggle("Mouse in menus", &mouse_menus)) { host::mouse_menu::set_enabled(mouse_menus); changed = true; }
       if (ImGui::IsItemHovered())
@@ -13562,6 +13691,19 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           draw_controller_test(tab_index);
           ImGui::PopID();
         }
+        if (tab_kind == host::CaptureDevice::HidPad || tab_kind == host::CaptureDevice::XInputPad) {
+          ImGui::Spacing();
+          if (settings_widgets::CollapsingHeader("Controller test and setup")) {
+            const bool hid = tab_kind == host::CaptureDevice::HidPad;
+            bool want_play = false;
+            ImGui::PushID("pad_test");
+            changed |= draw_pad_test(tab_kind, tab_index, hid ? snap.hid_pad[tab_index] : snap.xinput_pad[tab_index], live,
+                                     hid ? snap.hid_buttons[tab_index] : 0u, tab_connected(tab), port_of_tab(tab),
+                                     state.rebind_action >= 0, &want_play);
+            ImGui::PopID();
+            if (want_play) set_port_source(0, source_of_tab(tab));
+          }
+        }
         // An Xbox-mode pad's sticks have a PhobGCC slot too (4 + pad; owner 12-12, a HayBox with a PhobGCC stick).
         if ((tab_kind == host::CaptureDevice::GCAdapter || tab_kind == host::CaptureDevice::XInputPad) &&
             settings_widgets::CollapsingHeader("PhobGCC")) {
@@ -13575,6 +13717,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           if (settings_widgets::Button("B0XX (vJoy / b0xx-ahk)")) { host::g_hid_bindings[tab_index] = host::vjoy_b0xx_bindings(); changed = true; }
           ImGui::SameLine();
           if (settings_widgets::Button("B0XX-layout box (HayBox)")) { host::g_hid_bindings[tab_index] = host::haybox_dinput_bindings(); changed = true; }
+          ImGui::SameLine();
+          if (settings_widgets::Button("Frame1 (DInput)")) { host::g_hid_bindings[tab_index] = host::frame1_dinput_bindings(); changed = true; }
           ImGui::SameLine();
           if (settings_widgets::Button("Generic")) { host::g_hid_bindings[tab_index] = host::default_hid_bindings()[0]; changed = true; }
           settings_hint("vJoy and HayBox boxes in DInput mode get their layout automatically.");

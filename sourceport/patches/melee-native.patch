@@ -184787,8 +184787,8 @@ index d580c0aa41eb2db2190ac838661baf02671f3efd..8aa651723886d86d338b84f864a56f63
 -    if (mn_8022F218() != 0) {
 +    if (
 +#ifdef MU_NATIVE
-+        /* DisableLRSTART: no L+R+A+START reset on the online CSS. */
-+        !mu_slippi_css_online() &&
++        /* DisableLRSTART: no L+R+A+START reset on the online CSS, a Friends room's too. */
++        !mu_slippi_css_online() && !mu_lobby_css() &&
 +#endif
 +        mn_8022F218() != 0)
 +    {

@@ -459,6 +459,25 @@ inline json match_roster(const json& participants, const Plan& p) {
   return out;
 }
 
+// A Friends set (owner's pick E, 12-03: Ranked's own set flow, no second system): how many games this match's set has,
+// 0 for a single game. Two people on two machines, one against one; the room's rules carry the host's choice
+// (mu_lobby_wire.h MU_LOBBY_RX_SET_SHIFT). Any other match in the room plays as a single game.
+inline int set_games(const Plan& p) {
+  if (!p.ok || !p.rules_x_on || p.doubles || p.code_match || p.rules.teams || p.rules.squad || p.rules.meleevs ||
+      p.ports != 2 || p.humans != 2 || p.machines != 2) return 0;
+  return (int)mu_lobby_set_length(mu_lobby_rules_x_set(p.rules_x.data()));
+}
+// The bans and picks of the set's next game in place of the frozen setup's stage and fighters. The room froze the match
+// once; its later games differ only here, the same on both machines (the setup hash compares them before frame 1).
+struct SetPicks { int stage = 0; Pick port[2]; uint32_t game = 0; };
+inline Plan set_plan(const Plan& p, const SetPicks& picks) {
+  Plan out = p;
+  for (int i = 0; i < 2; ++i) { out.port[i].pick.ch = picks.port[i].ch; out.port[i].pick.color = picks.port[i].color; }
+  out.stage = picks.stage;
+  out.seed = p.seed ^ (picks.game * 0x9E3779B9u);
+  return out;
+}
+
 // How a lobby game ended for each port, as the game and the netcode decided it (host.cpp
 // publish_lobby_result fills it from the game's result record and the netplay session).
 struct Outcome {

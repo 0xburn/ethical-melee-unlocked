@@ -2357,6 +2357,8 @@ static struct {
 } g_display_keys;
 
 static void apply_practice_tools(RenderOptions& options);   // below, with the Practice page
+static int g_clock_size_percent = 100;
+
 // The Redesigned UI's side file, next to the settings file ("port-settings.redesigned-ui.ini" beside
 // "port-settings.ini"). It keeps the Redesigned UI choices for when a build without the Redesigned UI
 // rewrites the settings file and drops them (load_pc_settings reads it only then).
@@ -2382,6 +2384,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   options.hide_ko_explosions = false;
   options.hide_hud_emblems = false;
   options.hide_percents = false;
+  g_clock_size_percent = 100;
   blast_map::enabled = false;
   options.community_codes = 0;
   g_offline_movement_assists.store(0, std::memory_order_relaxed);
@@ -2518,6 +2521,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       continue;
     }
     if (value.empty()) continue;
+    if (key == "clocksize") { g_clock_size_percent = std::clamp(std::atoi(value.c_str()), 50, 250); continue; }
     if (key == "blast_zone_hud") { blast_map::enabled = value == "1"; continue; }
     if (source_port::mods::parse_choice(key, value, &options.mod_choices)) continue;
     if (load_rtx_key(key, value)) continue;
@@ -5836,6 +5840,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nshowfps " << (g_display_keys.yougame ? g_display_keys.show_fps : options.show_fps)
        << (g_display_keys.yougame ? std::string("\nshowfps_yougame2 ") + (options.show_fps ? "1" : "0")
            : g_display_keys.saved_showfps_yougame >= 0 ? "\nshowfps_yougame2 " + std::to_string(g_display_keys.saved_showfps_yougame) : std::string())
+       << "\nclocksize " << g_clock_size_percent
        << "\nshowvram " << (options.show_vram ? 1 : 0) << "\nshowping " << options.show_ping << "\nliveping " << (options.live_ping ? 1 : 0) << "\nshowclock " << (options.show_clock ? 1 : 0)
        << "\nnetoverlay " << (net_overlay::enabled() ? 1 : 0)
        << "\ndlss " << options.dlss_mode << "\nframegen " << options.frame_generation_mode
@@ -10025,7 +10030,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     ImGui::SameLine();
     if (settings_widgets::SmallButton("+ Add")) texpack::open_packs_folder();
     wrapped_tooltip(settings_lang::text("Opens TexturePacks. Drop a folder of replacement PNGs there; HUD, menus, and stages are supported."));
-    ImGui::TextWrapped("%s", settings_lang::text("Texture packs can replace the HUD, menu art, and stage textures. Put a pack folder in TexturePacks, then turn it on here."));
+    ImGui::TextWrapped("%s", settings_lang::text("Put packs in TexturePacks or Dolphin replacements in User/Load/Textures/GALE01 beside the game, then turn them on here."));
     if (installed.empty()) {
       ImGui::TextWrapped("%s", settings_lang::text("None installed. Press + Add and drop a pack folder in."));
     } else {
@@ -13750,6 +13755,8 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     changed |= settings_toggle("Clock (under the FPS)", &options.show_clock);
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("%s", settings_lang::text("The time of day in the top left corner, as Slippi Dolphin's clock shows it."));
+    if (options.show_clock)
+      changed |= settings_slider("Clock size", &g_clock_size_percent, 50, 250, "%d%%");
     // VRAM has its own line in the Video tab, right by the settings that move it; no overlay needed.
     {
       // One row (owner 11-24: no more rows): off, the ping held a second at a time, or every reading.
@@ -14426,6 +14433,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         else
           std::snprintf(lines[n++], sizeof lines[0], "FPS: %.0f", ImGui::GetIO().Framerate);
       }
+      const int clock_line = options.show_clock ? n : -1;
       if (options.show_clock) {
         // Slippi Dolphin's OSD clock (RenderBase.cpp, bShowOSDClock): std::put_time(localtime, "%X"), which in
         // the C locale is HH:MM:SS, on the cyan text right under the FPS.
@@ -14466,15 +14474,20 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       const OverlayBounds bounds = overlay_bounds();
       ImVec2 at(bounds.left + 10, bounds.top + 8);
       float wide = 0;
-      for (int i = 0; i < n; ++i) wide = std::max(wide, ImGui::CalcTextSize(settings_lang::text(lines[i])).x);
+      const float clock_scale = g_clock_size_percent * 0.01f;
+      const float height = line_h * n + (clock_line >= 0 ? ImGui::GetFontSize() * (clock_scale - 1.f) : 0.f);
+      for (int i = 0; i < n; ++i)
+        wide = std::max(wide, ImGui::CalcTextSize(settings_lang::text(lines[i])).x * (i == clock_line ? clock_scale : 1.f));
       const bool graph_there = options.performance_overlay && perf_max.x > perf_min.x &&
-                               at.x < perf_max.x && at.x + wide > perf_min.x && at.y < perf_max.y && at.y + line_h * n > perf_min.y;
+                               at.x < perf_max.x && at.x + wide > perf_min.x && at.y < perf_max.y && at.y + height > perf_min.y;
       if (graph_there) at.y = perf_max.y + 6;
       ImDrawList* fg = ImGui::GetForegroundDrawList();
       for (int i = 0; i < n; ++i) {
-        const ImVec2 p(at.x, at.y + line_h * i);
-        fg->AddText(ImVec2(p.x + 1, p.y + 1), IM_COL32(0, 0, 0, 200), settings_lang::text(lines[i]));
-        fg->AddText(p, IM_COL32(0, 255, 255, 255), settings_lang::text(lines[i]));
+        const ImVec2 p = at;
+        const float size = ImGui::GetFontSize() * (i == clock_line ? clock_scale : 1.f);
+        at.y += line_h + (size - ImGui::GetFontSize());
+        fg->AddText(ImGui::GetFont(), size, ImVec2(p.x + 1, p.y + 1), IM_COL32(0, 0, 0, 200), settings_lang::text(lines[i]));
+        fg->AddText(ImGui::GetFont(), size, p, IM_COL32(0, 255, 255, 255), settings_lang::text(lines[i]));
       }
     }
     if (options.performance_overlay && !clean_replay) {

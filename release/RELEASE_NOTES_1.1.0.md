@@ -1,22 +1,33 @@
-# Melee Unlocked 1.1.0
-
-## Melee Unlocked comes to Mac
-
-**[Download for Mac](https://github.com/Hero88go/melee-unlocked/releases/download/v1.1.0/MeleeUnlocked-1.1.0-macos-universal.zip)** (macOS 15 or later). It runs on Apple silicon and Intel Macs with AVX2 and FMA. Unzip the download, move MeleeUnlocked.app to Applications and open it. Choose your own Melee NTSC 1.02 ISO with **Browse**, then select **Play**. The launcher remembers your selection.
-
-- Offline play needs no account or YouGame app. To sign in from the Mac launcher without the app, choose **YouGame → Connect with a code** and approve in your browser. The YouGame extension is optional.
-- One native Swift launcher handles disc setup, online play, replays, mods and updates.
-- Play with unlocked rendering and 60 Hz game logic. Shader caches are included for 2×, 3× and 4×.
-- Manage mods and watch replays. Video export requires a separate FFmpeg installation.
-- The launcher checks for updates at startup. Turn on **Update automatically** to install verified releases once the game closes. Leave it off to choose **Not now** or install each update yourself.
+Official Mac support, with a new launcher written in Swift
+Melee Unlocked now runs natively on Mac, on both Apple silicon and Intel (macOS 15 or later; Intel Macs need AVX2 and FMA). **[Download for Mac](https://github.com/Hero88go/melee-unlocked/releases/download/v1.1.0/MeleeUnlocked-1.1.0-macos-universal.zip)**
+- One new launcher made for the Mac handles your disc, online play, friends, chat, replays, mods and updates.
+- Sign in to YouGame with a code in your browser. Offline play needs no account.
+- Unlocked frame rates and GameCube adapter support.
 
 ## Install
 
-**Mac** • Download `MeleeUnlocked-1.1.0-macos-universal.zip`, unzip it, and move MeleeUnlocked.app into Applications. Open the launcher and select your own disc image. If replacing an earlier test build, close the game and launcher first.
+Windows: download `MeleeUnlocked-1.1.0-win64.zip`, close the game and launcher, and extract it over your existing Melee Unlocked folder. Your settings, saves, mods, and replays stay in place. Use your own Melee NTSC 1.02 ISO.
 
-**Windows** • Download `MeleeUnlocked-1.1.0-win64.zip`, close the game and launcher, and extract over your existing folder.
+Mac: download `MeleeUnlocked-1.1.0-macos-universal.zip`, unzip it, and move MeleeUnlocked.app to Applications. Open it, choose your own disc with Browse, then press Play.
 
-**Linux** • Download `MeleeUnlocked-1.1.0-linux-x86_64.tar.gz`, extract it, and run `./MeleeUnlocked`.
+Linux: download `MeleeUnlocked-1.1.0-linux-x86_64.tar.gz`, extract it, and run `./MeleeUnlocked`.
 
-## Thanks
- **Thanks to towenaar.space ([@towenaarspace](https://github.com/towenaarspace))** for their Apple Silicon Mac work in [PR #170](https://github.com/Hero88go/melee-unlocked/pull/170). The Mac app's faster OpenGL drawing (each frame's draw data uploaded once), the 1.0.95 game's file and folder support on the Mac, and the Mac's video export, Finder, Trash and updater behaviour came from or were guided by their PR.
+## New
+
+- **Sets in Friends rooms:** pick Best of 3 or Best of 5 in Lobby Settings. Stage bans and counterpicks work as they do in Ranked. Both players need this update.
+- **Faster Friends rooms:** matches start right away, quitting a match returns to the room, and everyone can change fighter and rematch as often as they like.
+- **Bring your fighter's face to life** on the versus screen. The stick looks around, A or the triggers open the mouth, B shuts the eyes, X winks, and the C-stick makes faces: smile, surprised, angry, sad. Only you see it.
+- **Blast zone map:** a small map of the stage when a player goes off screen. Turn it on in Settings > Gecko Codes > Community codes.
+- **Controller test and setup:** step-by-step setup in Settings. Frame1 gets slider sides, rest position, rounding, and light and medium shield.
+- **Clock size** in Settings scales the time of day under the FPS.
+- **Dolphin texture packs** also load from User/Load/Textures/GALE01 beside the game.
+
+## Fixes
+
+- **Friends rooms:** other players' hands always show, a guest who comes back late joins the match, and a seat someone leaves no longer becomes a CPU.
+- **Main Stage HUD** fades when any fighter is behind a damage panel, and the window transparency option no longer fades the HUD.
+- **Sheik costumes** from modified discs animate correctly in replays and online.
+- **Linux on Steam:** starting with --play keeps you signed in to YouGame.
+- **Launcher chat:** the message buttons no longer cover the name and time.
+
+Thanks to towenaar.space for their Apple Silicon work, and to the players who sent reports.

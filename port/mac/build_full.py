@@ -69,7 +69,7 @@ def build_launcher(flags, version):
     # The Windows launcher's built-in mod catalog, read out of launcher_mods.inl (as the Linux build does).
     generate([sys.executable, '-I', f'{L}/extract_mod_catalog.py', 'port/app/launcher_mods.inl'], gen/'mod_catalog_builtin.inc')
     compat = [f'{L}/core/launcher_core.cpp', f'{L}/core/lobby_core.cpp', f'{L}/core/mods_core.cpp', f'{L}/core/lang_core.cpp',
-              f'{L}/core/links_core.cpp', 'port/app/launcher_melee_assets.cpp', 'port/app/launcher_replay_data.cpp',
+              f'{L}/core/links_core.cpp', f'{L}/core/lunar_core.cpp', 'port/app/launcher_melee_assets.cpp', 'port/app/launcher_replay_data.cpp',
               'port/app/launcher_lobby_p2p.cpp', 'port/app/launcher_yougame.cpp', 'port/runtime/host/updater.cpp',
               'port/linux/compat/compat.cpp', 'port/linux/compat/winhttp_ws.cpp', 'port/app/launcher_mod_catalog.cpp',
               'port/runtime/host/mod_scan.cpp', 'port/runtime/host/mod_profile.cpp', 'port/app/launcher_room.cpp']

@@ -231,6 +231,26 @@ void cancel_video_export();    // stop that game; the export ends as cancelled
 std::string video_folder();
 }  // namespace replays
 
+// Lunar Melee (lunarmelee.com) uploads (lunar_core.cpp, over port/app/lunar_upload.h): with auto-upload on (off by
+// default; launcher.ini lunarupload=1 turns it on) each match finished from then on goes to Lunar; earlier replays only
+// when the player picks one. With it off, upload() sends one replay the player picked. Nothing is sent until
+// the player gives their own upload key (made on their lunarmelee.com Account page, User/lunar-upload-key.txt).
+namespace lunar {
+enum class State { None, Queued, Uploading, Sent, InLunar, Rejected, Failed };
+bool auto_upload();
+void set_auto_upload(bool on);             // saves
+bool upload(const std::string& path);     // first in the queue; false when it is already in Lunar or queued
+State state(const std::string& path);
+std::string reason(const std::string& path);   // why Lunar refused it
+std::string status();                     // one line for the Replays page
+bool busy();
+bool has_key();                           // a key is set and Lunar has not refused it
+bool key_refused();                       // Lunar answered 401 to the key
+bool paused();                            // Lunar refused the uploads (403, 404, ...): waiting, or an upload by hand
+bool set_key(const std::string& text);    // pasted text; empty removes the key. False: it is not an upload key
+const char* key_page();                   // where the player makes a key
+}  // namespace lunar
+
 namespace crash {
 bool sending();
 void send_report(const std::string& note);

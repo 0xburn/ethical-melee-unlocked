@@ -2463,9 +2463,20 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
     // key's message but not its state, so the state read below still saw Enter go down and the menu
     // chose a row. A key pressed while Shift is held is not the game's until it is let go, even when
     // Shift is let go first.
+    // Only under the YouGame app, which owns those shortcuts, and never when the player put Shift on a button of the
+    // pad (Weatherman 12-20: L on Shift and START on Enter, so L+R+A+START never quit a match).
     static bool s_chord_down[256], s_chord_held[256];
+    const bool shift_is_a_button = [&] {
+      for (size_t i = 0; i < (size_t)BindAction::Count; ++i) {
+        const int vk = g_key_bindings.vk[i];
+        if (i != (size_t)BindAction::StickMod && (vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT)) return true;
+      }
+      return false;
+    }();
+    const bool youGame_shortcuts = yougame::active() && !shift_is_a_button;
     auto youGame_chord = [&](int vk) {
       if (vk != VK_TAB && vk != VK_RETURN && vk != VK_BACK && vk != VK_ESCAPE) return false;
+      if (!youGame_shortcuts) { s_chord_held[vk & 0xFF] = false; return false; }
       const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0 || g_keys[vk];
       if (!down) s_chord_held[vk] = false;
       else if (!s_chord_down[vk] && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) s_chord_held[vk] = true;

@@ -2686,6 +2686,15 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
       }
     }
 #endif
+    bool room_all_same = room_teams_known;
+    {
+      int first = -1;
+      for (auto* s : ordered) {
+        if (!s->is_character_selected) continue;
+        if (first < 0) first = room_teams[s->player_idx];
+        else if (room_teams[s->player_idx] != first) room_all_same = false;
+      }
+    }
     setup_inputs = setup_inputs_hash(sent_selections, room_teams.data(), room_teams_known, setup_squad);
     // MeleeVS (Tag Battle): a peer that would play the same block as a plain 2v2 refuses the match here.
     if (lobby_plan && lobby_plan->rules.meleevs) setup_inputs = mu_fnv64_u8(setup_inputs, 0x7A);
@@ -2702,8 +2711,10 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
     for (auto* s : ordered) {
       if (!s->is_character_selected) continue;
       uint8_t team = teams ? s->team_id : 0;
-      if (room_teams_known) team = (uint8_t)room_teams[s->player_idx];
-      else if (teams && all_same_team) team = team_assign[s->player_idx];
+      // Everyone on one team (all red, ImpX 12-20: "the random teams thing"): the teams are dealt from the
+      // match's seed, as in Melee, both from the room's own teams and from the picks.
+      if (room_teams_known && !room_all_same) team = (uint8_t)room_teams[s->player_idx];
+      else if (teams && (room_teams_known ? room_all_same : all_same_team)) team = team_assign[s->player_idx];
       block[0x60 + s->player_idx * 0x24] = s->character_id;
       block[0x63 + s->player_idx * 0x24] = s->character_color;
       // Direct against Slippi Dolphin plays the retail game (build_verdict), but the select showed the

@@ -122992,7 +122992,7 @@ index 61bebcfb0..75167d572 100644
 +        for (i = 0; i < 4; i++) {
 +            u32 held = (u32) gm_GetButtonsPressed((u8) i);
 +            if ((held & HSD_PAD_A) && (held & HSD_PAD_B)) {
-+                next = 2;
++                next = mu_online_codes() != 0 ? 0 : 2; /* online: character select, as Slippi (a room keeps going) */
 +                break;
 +            }
 +        }

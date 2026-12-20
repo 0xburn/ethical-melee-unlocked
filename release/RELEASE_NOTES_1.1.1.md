@@ -12,6 +12,9 @@ Linux: download `MeleeUnlocked-1.1.1-linux-x86_64.tar.gz`, extract it, and run `
 
 ## Fixes
 
+- **Friends rooms:** Salty Runback (A and B held as a match ends) goes back to character select, as on Slippi, instead of closing the room.
+- **Random teams:** with everyone on the same team colour, Teams matches in Friends rooms deal two random teams, as Melee does, instead of not starting.
+- **Triples:** Start no longer pauses a 5 or 6 player match.
 - **Live 3D fighters** now animate in the Character Select doors on every graphics setting: Direct3D 11, Vulkan, DLSS, DLAA, XeSS, FSR and frame generation included. No setting to change.
 - **Controller rebinding:** the button you pressed to start a rebind (A on most controllers) can now be bound, so B can be set to A.
 - **Processors without AVX2:** starting the game from RecompLauncher, Steam or a shortcut now uses the build for older processors. If it is not downloaded yet, the Melee Unlocked launcher opens to get it once.

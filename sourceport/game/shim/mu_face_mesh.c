@@ -1,11 +1,12 @@
-/* The versus screen's face, pulled about by the sticks like a rubber mask (owner 12-20: "the faces and eyes and mouth need to
+/* The versus screen's face: brows, cheeks and the corners of the mouth (owner 12-20: "the faces and eyes and mouth need to
  * move ... but don't break the graphics").
  *
- * The fighter on the versus screen is the intro's own model. Its head is part of one skinned mesh with no bones for a jaw, a
- * cheek or a brow, so the vertices themselves are moved. They are never moved in place: the mesh data belongs to the loaded
- * costume, which the match draws next. The head's pieces get their own copy of the positions (as floats, so nothing steps or
- * overflows) and draw from that copy; it goes away with this scene's models. Every point moves by one smooth function of
- * where it rests on the head, so pieces that meet stay together, and the neck's share fades out with its own bone weights.
+ * The fighter on the versus screen is the intro's own model. Its jaw, lips and lids have bones (mu_face_rig.c); its brows,
+ * cheeks and the corners of its mouth are part of one skinned mesh, so those vertices are moved. They are never moved in
+ * place: the mesh data belongs to the loaded costume, which the match draws next. The head's pieces get their own copy of the
+ * positions (as floats, so nothing steps or overflows) and draw from that copy; it goes away with this scene's models. Every
+ * point moves by one smooth function of where it rests on the head, so pieces that meet stay together, and the neck's share
+ * fades out with its own bone weights.
  *
  * Picture only, on this machine: no fighter state, no match data.
  * SPDX-License-Identifier: GPL-3.0-or-later */
@@ -94,6 +95,10 @@ static int read_layout(HSD_VtxDescList* list, FmAttr* a)
         else if (kind == GX_INDEX8) n = 1;
         else if (kind == GX_INDEX16) n = 2;
         else if (kind == GX_NONE) n = 0;
+        else if (kind == GX_DIRECT && (attr == GX_VA_CLR0 || attr == GX_VA_CLR1) && (unsigned) d->comp_type < 6) {   /* Captain Falcon's */
+            static const u8 bytes[6] = { 2, 3, 4, 2, 3, 4 };
+            n = bytes[(int) d->comp_type];
+        }
         else return 0;
         if (n == 0) continue;
         if (attr == GX_VA_PNMTXIDX) a->pnmtx = a->size;
@@ -207,7 +212,7 @@ static int invert3(const float a[3][3], float o[3][3])
 
 /* The face's right, up and forward as directions in the head joint's own space. Every fighter is modelled facing +Z, and a
  * skinned joint keeps the matrix that takes the model into its own space, so this needs no list of fighters. */
-static int face_axes(HSD_JObj* head, float axis[3][3])
+int mu_face_mesh_axes(HSD_JObj* head, float axis[3][3])
 {
     HSD_JObj* j = head;
     float m[3][3];
@@ -442,7 +447,7 @@ int mu_face_mesh_start(HSD_GObj* gobj, HSD_JObj* head)
 
     memset(&fm, 0, sizeof fm);
     /* Mr. Game & Watch is cut from a sheet, his mouth an opening in it: his whole head turns and stretches instead. */
-    if (fp == NULL || fp->kind == Ft_Kind_GameWatch || head == NULL || !face_axes(head, axis)) return 0;
+    if (fp == NULL || fp->kind == Ft_Kind_GameWatch || head == NULL || !mu_face_mesh_axes(head, axis)) return 0;
     HSD_JObjSetupMatrix(head);
     for (r = 0; r < 3; ++r) for (k = 0; k < 3; ++k) hm[r][k] = head->mtx[r][k];
     if (!invert3(hm, hinv)) return 0;
@@ -578,15 +583,14 @@ int mu_face_mesh_start(HSD_GObj* gobj, HSD_JObj* head)
     return 1;
 }
 
-/* This frame's face. `x`, `y`: where the stick pulls it (right, up), `cx`, `cy`: the C-stick's grab on the mouth and nose, all
- * about -1 to 1 with the springs' overshoot. */
-void mu_face_mesh_frame(float x, float y, float cx, float cy)
+/* This frame's face: brows, cheeks, the corners of the mouth, and the eyes' own height. The jaw, the lips, the lids and the
+ * pictures of the eyes are the model's own (mu_face_rig.c); this only adds what Melee's faces have no bone for. All 0 to 1. */
+void mu_face_mesh_frame(const MuFaceLook* look)
 {
     const float s = fm.size, er = fm.eye_r, eh = fm.eye_h;
-    const float up = y > 0 ? y : 0, down = y < 0 ? -y : 0, side = fabsf(x), grab = sqrtf(cx * cx + cy * cy);
-    const float open = up + (cy < 0 ? -cy * 0.7f : 0) + (cy > 0 ? cy * 0.25f : 0);   /* the mouth: surprised, or its jaw pulled down */
-    const float smile = side * 0.85f - down * 0.95f;                                   /* corners up to a side, down when sulking */
-    const float tall = up * 0.40f - down * 0.42f - side * 0.12f;                       /* the eyes: wide open, narrowed */
+    const float smile = look->smile - look->sad * 0.75f - look->angry * 0.35f;
+    const float tall = look->wide * 0.16f - look->angry * 0.16f - look->smile * 0.08f;
+    const float lift = look->wide * 0.13f + look->smile * 0.03f;
     int i, k, q;
     if (fm.verts == 0) return;
     for (i = 0; i < fm.verts; ++i) {
@@ -595,36 +599,23 @@ void mu_face_mesh_frame(float x, float y, float cx, float cy)
         const float front = FM_SMOOTH((f - (fm.eye_f - 1.5f * s)) / (1.5f * s)) * v->weight;   /* the back of the head stays */
         float d[3] = { 0, 0, 0 };
         if (front > 0.001f) {
-            const float mu = u - fm.mouth_u, mr = r / (er * 1.5f), away = fabsf(r) / er;
-            const float mouth = fade(mr * mr + mu * mu / (0.20f * s * s)) * front;
-            const float wide = fade(r * r / (4.4f * er * er) + mu * mu / (0.22f * s * s)) * front;
-            const float below = FM_SMOOTH(0.5f - mu / (0.30f * s));
+            const float mu = u - fm.mouth_u, away = fabsf(r) / er;
+            const float wide = fade(r * r / (4.4f * er * er) + mu * mu / (0.16f * s * s)) * front;
             const float corner = away > 1.2f ? 1.0f : away * away / 1.44f;
-            const float cheek_r = r - (x > 0 ? 1.6f : -1.6f) * er;
-            const float cheek = fade((cheek_r * cheek_r + mu * mu) / (0.42f * s * s)) * front;
-            const float bu = u - (fm.eye_u + eh * 1.7f), brow = fade(bu * bu / (0.10f * s * s + eh * eh)) * front;
-            const float gu = u - (fm.mouth_u * 0.6f + fm.nose_u * 0.4f), gf = f - fm.mouth_f;
-            const float hold = fade((r * r + gu * gu + gf * gf * 0.5f) / (0.72f * s * s)) * front;
+            const float bu = u - (fm.eye_u + eh * 1.7f), brow = fade(bu * bu / (0.07f * s * s + 0.7f * eh * eh)) * front * look->brow;
+            const float inner = away < 1.4f ? 1.4f - away : 0.0f, outer = away > 0.8f ? (away < 2.0f ? away - 0.8f : 1.2f) : 0.0f;
             const float er2 = fabsf(r) - er, eu = u - fm.eye_u;
             const float eye = fade((er2 * er2 + eu * eu) / (1.9f * eh * eh + 0.25f * er * er)) * front;
-            /* the whole face goes with the stick, its nose the furthest */
-            d[0] += x * s * 0.24f * front; d[1] += y * s * 0.16f * front;
-            /* the mouth opens: the jaw goes down, the lip up a little, the cheeks in */
-            d[1] += open * s * (0.10f * (1.0f - below) - 0.46f * below) * mouth;
-            d[0] -= open * r * 0.22f * mouth;
-            /* its corners: out and up to a side (more on that side), down when the stick is down */
-            d[1] += smile * s * 0.30f * corner * wide * (1.0f + (r * x > 0 ? 0.45f : -0.25f) * side);
-            d[0] += fabsf(smile) * r * 0.24f * wide;
-            /* the cheek that is pulled */
-            d[0] += x * s * 0.30f * cheek; d[1] += side * s * 0.10f * cheek; d[2] += side * s * 0.08f * cheek;
-            /* the brows: raised, or down to the middle */
-            d[1] += (up * 0.24f - down * 0.16f * (away < 1.4f ? 1.4f - away : 0.0f)) * s * brow;
-            /* the eyes: they slide to where the stick points, and open or narrow around their own middles */
-            d[0] += x * eh * 0.45f * eye; d[1] += y * eh * 0.25f * eye;
+            /* the corners of the mouth: up and out, or down; the cheeks go up with a smile */
+            d[1] += smile * s * look->mouth * 0.17f * corner * wide;
+            d[0] += fabsf(smile) * look->mouth * r * 0.10f * wide;
+            d[1] += look->smile * look->mouth * s * 0.05f * fade((er2 * er2) / (er * er) + (eu + eh * 1.6f) * (eu + eh * 1.6f) / (0.12f * s * s)) * front;
+            /* the brows: raised, pulled together and down, or up in the middle */
+            d[1] += (lift - look->angry * 0.15f * inner + look->sad * (0.09f * inner - 0.07f * outer)) * s * brow;
+            d[0] -= look->angry * 0.05f * r * brow;
             d[1] += eu * tall * eye;
-            d[0] += (r > 0 ? er2 : -er2) * up * 0.22f * eye;
-            /* the C-stick has hold of the mouth and the nose */
-            d[0] += cx * s * 0.78f * hold; d[1] += cy * s * 0.62f * hold; d[2] += grab * s * 0.40f * hold;
+            /* eyes that are a spot on the skin (Kirby, Ness, the Ice Climbers, Pikachu, Pichu) slide to where they look */
+            d[0] += look->x * look->slide * eh * 0.42f * eye; d[1] += look->y * look->slide * eh * 0.26f * eye;
         }
         for (k = 0; k < 3; ++k) {
             float p = v->base[k];

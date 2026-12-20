@@ -32,9 +32,9 @@
 #include <sysdolphin/baselib/sislib_font.h>
 #include <mu_native.h>
 #include <mu_ranked.h>
+#include "mu_face_mesh.h"
 #if MU_SQUAD
 #include "mu_squad.h"
-#include "mu_face_mesh.h"
 #endif
 
 /* MSRB game info (console StartMeleeData): rules 0x60 bytes, then 0x24 per player. */
@@ -128,204 +128,19 @@ static void splash_player(HSD_Text* t, const MuMatchState* ms, int p, float x, f
     }
 }
 
-/* ---- your own face on the versus screen (owner 12-20: "you can move the character's face around") ----
- * The stick turns this player's fighter's head and pulls its face along: eyes, brows, cheeks, nose and mouth
- * (mu_face_mesh.c). The C-stick grabs the mouth and nose, A shuts the eyes; let go and it all springs back. Picture only, on this machine: the fighters here are the intro's own models, gone before the match loads.
- * The turn is made about the screen's axes and then brought into each bone's own, so it needs no per-fighter tuning. */
-typedef struct MuFaceBone {
-    HSD_JObj* jobj;
-    Quaternion base, wrote;   /* the intro motion's own rotation, and what this left on the joint last frame */
-    int held;
-    float share;              /* of the whole turn */
-} MuFaceBone;
-static struct {
-    HSD_GObj* gobj;
-    MuFaceBone bone[2];       /* the neck, then the head */
-    Vec3 scale, scale_wrote;
-    float x[4], v[4];         /* turn right, look up, wider, taller: value and speed of each spring */
-    float pull[4], pull_v[4]; /* the face itself (stick, C-stick): looser springs, so it wobbles after the head */
-    int mesh, age;            /* its points follow (mu_face_mesh_start, once the model's pieces are out) */
-    int eyes;
-} mu_face;
-
-static void mu_face_axis(HSD_JObj* parent, int axis, Vec3* out)
-{
-    /* The screen's axis in the parent's own space: a row of its world rotation, its scale taken off. */
-    float c[3];
-    int i;
-    for (i = 0; i < 3; i++) {
-        const float len = sqrtf(parent->mtx[0][i] * parent->mtx[0][i] + parent->mtx[1][i] * parent->mtx[1][i] +
-                                parent->mtx[2][i] * parent->mtx[2][i]);
-        c[i] = len > 1e-6f ? parent->mtx[axis][i] / len : 0.0f;
-    }
-    out->x = c[0]; out->y = c[1]; out->z = c[2];
-}
-
-static void mu_face_spin(Quaternion* q, const Vec3* axis, float angle)   /* q = turn(axis, angle) * q */
-{
-    const float s = sinf(angle * 0.5f), w = cosf(angle * 0.5f), x = axis->x * s, y = axis->y * s, z = axis->z * s;
-    const Quaternion a = *q;
-    q->x = w * a.x + x * a.w + y * a.z - z * a.y;
-    q->y = w * a.y - x * a.z + y * a.w + z * a.x;
-    q->z = w * a.z + x * a.y - y * a.x + z * a.w;
-    q->w = w * a.w - x * a.x - y * a.y - z * a.z;
-}
-
-static void mu_face_from_euler(const Quaternion* r, Quaternion* q)
-{
-    static const Vec3 ax = { 1, 0, 0 }, ay = { 0, 1, 0 }, az = { 0, 0, 1 };
-    q->x = q->y = q->z = 0.0f; q->w = 1.0f;
-    mu_face_spin(q, &ax, r->x);
-    mu_face_spin(q, &ay, r->y);
-    mu_face_spin(q, &az, r->z);
-}
-
-static void mu_face_turn(MuFaceBone* b, float right, float up)
-{
-    HSD_JObj* j = b->jobj;
-    HSD_JObj* parent = j != NULL ? j->parent : NULL;
-    Quaternion q;
-    Vec3 axis;
-    const int quat = j != NULL && (j->flags & JOBJ_USE_QUATERNION) != 0;
-    if (parent == NULL) return;
-    /* The motion writes the joint only while it plays: what is still ours from last frame is not the pose. */
-    if (!b->held || memcmp(&j->rotate, &b->wrote, quat ? sizeof b->wrote : sizeof(Vec3)) != 0) b->base = j->rotate;
-    if (quat) q = b->base; else mu_face_from_euler(&b->base, &q);
-    HSD_JObjSetupMatrix(parent);
-    mu_face_axis(parent, 0, &axis);
-    mu_face_spin(&q, &axis, -up * b->share);
-    mu_face_axis(parent, 1, &axis);
-    mu_face_spin(&q, &axis, right * b->share);
-    if (quat) {
-        j->rotate = q;
-    } else {   /* back to the joint's own X, Y, Z angles */
-        const float s = 2.0f * (q.w * q.y - q.z * q.x);
-        j->rotate.x = atan2f(2.0f * (q.w * q.x + q.y * q.z), 1.0f - 2.0f * (q.x * q.x + q.y * q.y));
-        j->rotate.y = asinf(s > 1.0f ? 1.0f : s < -1.0f ? -1.0f : s);
-        j->rotate.z = atan2f(2.0f * (q.w * q.z + q.x * q.y), 1.0f - 2.0f * (q.y * q.y + q.z * q.z));
-    }
-    b->wrote = j->rotate;
-    b->held = 1;
-    HSD_JObjSetMtxDirty(j);
-}
-
-static void mu_face_proc(HSD_GObj* gobj)
-{
-    float want[4] = { 0, 0, 0, 0 };
-    HSD_JObj* head = mu_face.bone[1].jobj;
-    int i, k, a = 0;
-    if (gobj != mu_face.gobj || head == NULL || !mu_slippi_splash_active()) return;
-    for (i = 0; i < 4; i++) {   /* whichever controller is pushed furthest: one person plays this screen */
-        const HSD_PadStatus* p = &HSD_PadCopyStatus[i];
-        const float in[4] = { p->nml_stickX, p->nml_stickY, p->nml_subStickX, p->nml_subStickY };
-        if (p->err != 0) continue;
-        for (k = 0; k < 4; k++)
-            if (fabsf(in[k]) > 0.12f && fabsf(in[k]) > fabsf(want[k])) want[k] = in[k];
-        if (p->button & HSD_PAD_A) a = 1;
-    }
-    {   /* Tests only (MELEE_TEST_SPLASH_FACE=1): the stick goes round and the C-stick after it, so a picture shows each. */
-        extern const char* mu_test_getenv(const char* name);
-        static int t;
-        if (mu_test_getenv("MELEE_TEST_SPLASH_FACE") != NULL) {
-            const int at = t++ % 140;
-            const float turn = (float) at * (6.2831853f / 76.0f);
-            for (k = 0; k < 4; k++) want[k] = 0.0f;
-            if (at < 76) { want[0] = sinf(turn); want[1] = cosf(turn); }   /* the stick once round, from up */
-            else if (at < 124) {                                           /* the C-stick: right, up, left, down */
-                static const signed char pull[4][2] = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
-                want[2] = pull[(at - 76) / 12][0]; want[3] = pull[(at - 76) / 12][1];
-            } else a = at < 134;
-        }
-    }
-    if (++mu_face.age == 3) {
-        HSD_JObj* eyes = mu_face_mesh_head(gobj, head);
-        HSD_JObj* j = eyes;
-        while (j != NULL && j != head) j = j->parent;
-        if (eyes != NULL && j == NULL && eyes->parent != NULL) {   /* not on Melee's head joint: theirs is the head */
-            OSReport("online splash: this fighter's head is another joint\n");
-            memset(mu_face.bone, 0, sizeof mu_face.bone);
-            mu_face.bone[1].jobj = head = eyes;
-            mu_face.bone[1].share = 0.7f;
-            mu_face.bone[0].jobj = eyes->parent->parent != NULL ? eyes->parent : NULL;
-            mu_face.bone[0].share = 0.3f;
-            mu_face.scale = mu_face.scale_wrote = eyes->scale;
-        }
-        mu_face.mesh = mu_face_mesh_start(gobj, head);
-    }
-    if (mu_face.mesh) {
-        for (k = 0; k < 4; k++) {
-            mu_face.pull_v[k] = (mu_face.pull_v[k] + (want[k] - mu_face.pull[k]) * 0.26f) * 0.78f;
-            mu_face.pull[k] += mu_face.pull_v[k];
-        }
-        mu_face_mesh_frame(mu_face.pull[0], mu_face.pull[1], mu_face.pull[2], mu_face.pull[3]);
-    }
-    /* The head's own turn, and (without its mesh) the old stretch of the whole head. */
-    want[0] *= mu_face.mesh ? 0.70f : 0.95f; want[1] *= mu_face.mesh ? 0.45f : 0.65f;
-    want[2] *= mu_face.mesh ? 0.0f : 0.40f; want[3] *= mu_face.mesh ? 0.0f : 0.40f;
-    for (k = 0; k < 4; k++) {
-        mu_face.v[k] = (mu_face.v[k] + (want[k] - mu_face.x[k]) * 0.22f) * 0.70f;   /* a little bounce */
-        mu_face.x[k] += mu_face.v[k];
-    }
-    if (mu_face.bone[0].jobj != NULL) mu_face_turn(&mu_face.bone[0], mu_face.x[0], mu_face.x[1]);
-    mu_face_turn(&mu_face.bone[1], mu_face.x[0], mu_face.x[1]);
-    if (memcmp(&head->scale, &mu_face.scale_wrote, sizeof(Vec3)) != 0) mu_face.scale = head->scale;
-    {
-        const float wide = 1.0f + mu_face.x[2] - mu_face.x[3] * 0.5f, tall = 1.0f + mu_face.x[3] - mu_face.x[2] * 0.5f;
-        Vec3 up;
-        /* Taller goes along whichever of the head's own axes points up the screen; the others widen. */
-        HSD_JObjSetupMatrix(head);
-        mu_face_axis(head, 1, &up);
-        head->scale.x = mu_face.scale.x * (wide + (tall - wide) * up.x * up.x);
-        head->scale.y = mu_face.scale.y * (wide + (tall - wide) * up.y * up.y);
-        head->scale.z = mu_face.scale.z * (wide + (tall - wide) * up.z * up.z);
-        mu_face.scale_wrote = head->scale;
-        HSD_JObjSetMtxDirty(head);
-    }
-    {
-        Fighter* fp = gobj->user_data;
-        if (a != mu_face.eyes) {
-            mu_face.eyes = a;
-            for (i = 0; i < fp->tobj_list.n_costume_tobjs && i < 2; i++) ftAnim_800704F0(gobj, i, a ? 2.0f : 0.0f);
-        }
-    }
-}
-
-/* Once the intro's fighters stand: this player's is found as splash_prep placed it, left side first. */
+/* ---- your own face on the versus screen (mu_face_rig.c) ----
+ * Once the intro's fighters stand: this player's is found as splash_prep placed it, left side first. */
 static void mu_face_start(void)
 {
     const MuMatchState* ms = mu_slippi_match_state();
     const int local = ms->local_index % 6, teams = gi_u8(ms, GI_IS_TEAMS), team = gi_u8(ms, GI_PLAYER(local) + GP_TEAM);
-    static const Fighter_Part parts[] = { FtPart_HeadN, FtPart_NeckN, FtPart_BustN, FtPart_WaistN, FtPart_HipN };
     int i, place = 0;
-    Fighter* fp;
-    memset(&mu_face, 0, sizeof mu_face);
     for (i = 0; i < local; i++) {
         if (gi_u8(ms, GI_PLAYER(i) + GP_SLOT_TYPE) >= 3 || !teams || gi_u8(ms, GI_PLAYER(i) + GP_TEAM) != team) continue;
         if (!MU_AK_CKIND(gi_u8(ms, GI_PLAYER(i) + GP_CKIND))) place++;   /* an added fighter stands as no one */
     }
     if (place >= 3 || MU_AK_CKIND(gi_u8(ms, GI_PLAYER(local) + GP_CKIND))) return;
-    mu_face.gobj = Player_GetEntity(place);
-    if (mu_face.gobj == NULL || (fp = mu_face.gobj->user_data) == NULL) return;
-    for (i = 0; i < 5; i++) {
-        const unsigned at = (unsigned) ftParts_GetBoneIndex(fp, parts[i]);
-        HSD_JObj* j = at < 0x80 ? fp->parts[at].joint : NULL;
-        if (j == NULL || j->parent == NULL || j == mu_face.bone[1].jobj) continue;
-        if (mu_face.bone[1].jobj == NULL) {
-            mu_face.bone[1].jobj = j;
-            mu_face.bone[1].share = 1.0f;
-            if (i != 0) break;   /* no head of its own (Kirby, Jigglypuff): the whole body looks */
-        } else {
-            mu_face.bone[0].jobj = j;
-            mu_face.bone[0].share = 0.4f;
-            mu_face.bone[1].share = 0.6f;
-            break;
-        }
-    }
-    if (mu_face.bone[1].jobj == NULL) return;
-    mu_face.scale = mu_face.scale_wrote = mu_face.bone[1].jobj->scale;
-    HSD_GObj_SetupProc(mu_face.gobj, mu_face_proc, 0x17);   /* after the motion and the intro's own placing (0x16) */
-    OSReport("online splash: the stick moves this player's face (place %d, kind %d, neck %d)\n", place, (int) fp->kind,
-             mu_face.bone[0].jobj != NULL);
+    mu_face_rig_start(Player_GetEntity(place), place);
 }
 
 /* InitVsSplash: gm_Scene_IntroEasy_OnEnter, right after fn_80186634. */
@@ -487,7 +302,7 @@ static void splash_text(void)
 /* The versus screen is up: its words, then this player's face. */
 void mu_slippi_splash_text(void)
 {
-    mu_face.gobj = NULL;
+    mu_face_rig_stop();
     if (!mu_slippi_splash_active()) return;
     splash_text();
     mu_face_start();

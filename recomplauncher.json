@@ -31,7 +31,8 @@
   "start": {
     "program": [
       "melee_source.exe",
-      "melee_source"
+      "melee_source",
+      "MeleeUnlocked.app/Contents/MacOS/MeleeUnlocked"
     ],
     "args": [
       "--iso",
@@ -40,5 +41,13 @@
   },
   "saves": [
     "{install}/User/GC"
-  ]
+  ],
+  "system": {
+    "windows": {
+      "version": "10"
+    },
+    "macos": {
+      "version": "15"
+    }
+  }
 }

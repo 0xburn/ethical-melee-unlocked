@@ -1242,6 +1242,7 @@ void button_glyph(ImDrawList* dl, float x, float cy, float u, char which, float 
   switch (which) {
     case 'A': {
       const float r = 12.0f * u;
+      dl->AddCircleFilled(ImVec2(x + r + 2.0f * u, cy + 3.0f * u), r, with_alpha(IM_COL32(0, 0, 0, 200), a), 20);   // drop shadow, as the words'
       dl->AddCircleFilled(ImVec2(x + r, cy + 1.5f * u), r, with_alpha(IM_COL32(10, 77, 23, 255), a), 20);
       dl->AddCircleFilled(ImVec2(x + r, cy), r, with_alpha(IM_COL32(47, 170, 70, 255), a), 20);
       center_char(dl, x + r, cy, 13.0f * u, white, 'A');
@@ -1249,6 +1250,7 @@ void button_glyph(ImDrawList* dl, float x, float cy, float u, char which, float 
     }
     case 'B': {
       const float r = 9.5f * u;
+      dl->AddCircleFilled(ImVec2(x + r + 2.0f * u, cy + 3.0f * u), r, with_alpha(IM_COL32(0, 0, 0, 200), a), 20);
       dl->AddCircleFilled(ImVec2(x + r, cy + 1.5f * u), r, with_alpha(IM_COL32(92, 13, 8, 255), a), 20);
       dl->AddCircleFilled(ImVec2(x + r, cy), r, with_alpha(IM_COL32(214, 44, 34, 255), a), 20);
       center_char(dl, x + r, cy, 11.0f * u, white, 'B');
@@ -1256,6 +1258,8 @@ void button_glyph(ImDrawList* dl, float x, float cy, float u, char which, float 
     }
     case 'S': {
       const float w = glyph_width('S', u), h = 14.0f * u;
+      dl->AddRectFilled(ImVec2(x + 2.0f * u, cy - h * 0.5f + 2.0f * u), ImVec2(x + w + 2.0f * u, cy + h * 0.5f + 2.0f * u),
+                        with_alpha(IM_COL32(0, 0, 0, 200), a), h * 0.5f);
       dl->AddRectFilled(ImVec2(x, cy - h * 0.5f), ImVec2(x + w, cy + h * 0.5f), with_alpha(IM_COL32(190, 192, 202, 255), a), h * 0.5f);
       text(dl, x + (w - text_width(9.0f * u, "START")) * 0.5f, text_y_centered(cy, 9.0f * u), 9.0f * u, with_alpha(IM_COL32(30, 30, 36, 255), a), "START", 0, false);
       break;
@@ -1265,6 +1269,10 @@ void button_glyph(ImDrawList* dl, float x, float cy, float u, char which, float 
     case 'V': {   // the D-pad; U and V light its Up or Down arm
       const float s = 22.0f * u, t = s / 3.0f;
       const bool lit = which != 'D';
+      const ImU32 drop = with_alpha(IM_COL32(0, 0, 0, 200), a);
+      const float d = 2.0f * u;
+      dl->AddRectFilled(ImVec2(x + t + d, cy - s * 0.5f + d), ImVec2(x + 2 * t + d, cy + s * 0.5f + d), drop, 2.0f * u);
+      dl->AddRectFilled(ImVec2(x + d, cy - t * 0.5f + d), ImVec2(x + s + d, cy + t * 0.5f + d), drop, 2.0f * u);
       const ImU32 c = with_alpha(lit ? IM_COL32(120, 122, 132, 255) : IM_COL32(214, 216, 224, 255), a);
       dl->AddRectFilled(ImVec2(x + t, cy - s * 0.5f), ImVec2(x + 2 * t, cy + s * 0.5f), c, 2.0f * u);
       dl->AddRectFilled(ImVec2(x, cy - t * 0.5f), ImVec2(x + s, cy + t * 0.5f), c, 2.0f * u);
@@ -1428,7 +1436,9 @@ void draw_title(ImDrawList* dl, float x, float y, float u, const char* title, fl
   text(dl, x, y, px, with_alpha(IM_COL32(163, 168, 184, 255), a), title, 0.21f);
   float sx = x + text_width(px, title) + 16.0f * u;
   for (int i = 0; i < 5; ++i, sx += 9.5f * u) {   // the red slashes after the title
-    const float yt = y + 8.0f * u, yb = y + 26.0f * u;
+    const float yt = y + 8.0f * u, yb = y + 26.0f * u, d = 2.0f * u;   // d: the title text's hard drop shadow
+    dl->AddQuadFilled(ImVec2(sx + 7 * u + d, yt + d), ImVec2(sx + 11 * u + d, yt + d), ImVec2(sx + 4 * u + d, yb + d), ImVec2(sx + d, yb + d),
+                      with_alpha(IM_COL32(0, 0, 0, 200), a));
     dl->AddQuadFilled(ImVec2(sx + 7 * u, yt), ImVec2(sx + 11 * u, yt), ImVec2(sx + 4 * u, yb), ImVec2(sx, yb), with_alpha(IM_COL32(255, 74, 58, 255), a));
   }
 }

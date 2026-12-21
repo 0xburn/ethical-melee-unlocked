@@ -1561,17 +1561,8 @@ void draw_bars(ImDrawList* dl, const Frame& f, std::vector<Row>& rows, float a) 
   const float right = f.game_x1 - 46.0f * u;
   const float desc_h = 48.0f * u, bottom = f.game_y1 - 116.0f * u;
   const float block_top = bottom - desc_h - 22.0f * u - (shown - 1) * pitch - h;
-  // A soft shade behind the list, so the Training display under it does not show between the bars.
-  // No panel and no border: it fades out to the left, above and below.
-  {
-    const float x0 = right - w - 150.0f * u, x1 = f.game_x1, fade = 120.0f * u, vf = 46.0f * u;
-    const float y0 = block_top - 96.0f * u, y1 = block_top + (shown - 1) * pitch + h + 22.0f * u + 120.0f * u;
-    const ImU32 clear = IM_COL32(0, 0, 0, 0), dark = with_alpha(IM_COL32(4, 4, 12, 255), 0.55f * a);
-    dl->AddRectFilledMultiColor(ImVec2(x0, y0 + vf), ImVec2(x0 + fade, y1 - vf), clear, dark, dark, clear);
-    dl->AddRectFilled(ImVec2(x0 + fade, y0 + vf), ImVec2(x1, y1 - vf), dark);
-    dl->AddRectFilledMultiColor(ImVec2(x0 + fade, y0), ImVec2(x1, y0 + vf), clear, clear, dark, dark);
-    dl->AddRectFilledMultiColor(ImVec2(x0 + fade, y1 - vf), ImVec2(x1, y1), dark, dark, clear, clear);
-  }
+  // No shade behind the list (MicrowavedFurby 12-20: Main Stage cut it off): the bars and the description box
+  // carry their own drop shadows.
   // The bars step in and out like the Main Menu's.
   static const float kStagger[6] = {0.0f, -16.0f, -34.0f, -22.0f, -34.0f, -16.0f};
   g_bar_anim.resize((size_t)count);

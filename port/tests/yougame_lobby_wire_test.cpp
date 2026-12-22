@@ -65,6 +65,10 @@ int main() {
     auto two = view("newroom12345", "Fox", "ffa", "");
     two["rooms"].push_back({{"code", "otherroom123"}, {"host", "Fox"}, {"native_mode", "ffa"}});
     CHECK(f::listed_room_of_home(two, home).empty());                                             // two fit: no guess
+    auto told = view("newroom12345", "", "ffa", "");                                              // shared by its host's launcher
+    told["rooms"][0]["home"] = home;
+    CHECK(f::listed_room_of_home(told, home) == "newroom12345");
+    CHECK(f::listed_room_of_home(told, c::home_room("FOX#780")).empty());
     CHECK(f::listed_room_of_home(nlohmann::json(), home).empty());
   }
   CHECK(!f::lobby_v2_hold(key).count("public"));

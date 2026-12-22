@@ -215,7 +215,7 @@ std::string lobby_view_json() {
                      {"rules", utf8(r.rules)}, {"players", r.players}, {"size", r.size}, {"in_game", r.in_game},
                      {"native_mode", utf8(r.native_mode)}, {"supported", r.supported},
                      {"members", members}, {"room_attributes", r.attributes}, {"friend", by_friend},
-                     {"locked", yg::room_locked(utf8(r.code))}});
+                     {"home", utf8(r.home)}, {"locked", yg::room_locked(utf8(r.code))}});
   }
   json players = json::array();
   static const char* const kTiers[6] = {"Bronze", "Silver", "Gold", "Platinum", "Diamond", "Challenger"};
@@ -260,7 +260,7 @@ void yglobby_tick() {
     listing_at = now;
     for (const auto& note : yg::listing_notes()) {
       host::log("%s", note.log.c_str());
-      if (note.missing) say(L"YouGame is not showing your room in the list. Send friends its code: they can still join.");
+      if (note.missing) say(L"YouGame's own list leaves your room out, so your launcher shares it. Players see it on 1.1.6 or newer.");
     }
   }
   std::vector<RoomLaunch> due;

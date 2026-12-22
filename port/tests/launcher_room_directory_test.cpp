@@ -102,6 +102,29 @@ int main() {
     assert(!w.step("roombbbb1234", 240000, 227000, true, 4).log.empty());
     assert(w.step("", 250000, 249000, false, 3).log.empty() && w.code.empty());
   }
+  {   // a public room YouGame leaves out is told from launcher to launcher
+    namespace rs = launcher::room_sharing;
+    rs::ListingWatch w;
+    w.step("roomaaaa1234", 1000, 0, false, 0);
+    w.step("roomaaaa1234", 21000, 20000, false, 0);
+    assert(!w.share);                                   // YouGame may still be adding it
+    w.step("roomaaaa1234", 32000, 31000, false, 0);
+    assert(w.share);
+    w.step("roomaaaa1234", 62000, 61000, true, 1);
+    assert(!w.share);                                   // listed after all: taken back
+    const std::string home = ::yougame::friends_room_contract::home_room("FOX#779");
+    rs::OpenRoom r;
+    assert(rs::parse_open(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 1, home), 5100, &r) && r.size == 6 && r.players == 1 && r.home == home);
+    assert(rs::parse_open(rs::make_open("m0aaaaaa1234", 5000, "mu-launcher", 8, 3), 5010, &r) && r.home.empty());
+    assert(!rs::parse_open(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 1), 5150, &r));          // old
+    assert(!rs::parse_open(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 1), 4900, &r));          // from the future
+    assert(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 6).empty() && rs::make_open("bad code", 5000, "ffa", 6, 1).empty() &&
+           rs::make_open("roomaaaa1234", 5000, "ranked", 6, 1).empty());
+    assert(!rs::parse_open(json::parse(R"(["roomaaaa1234",1e300,"ffa",6,1,""])"), 5000, &r));
+    assert(!rs::parse_open(json::parse(R"(["roomaaaa1234",5000,"ffa",6,1,"not a home"])"), 5000, &r));
+    const auto rows = rs::unlisted({{"ROOMAAAA1234", "ffa", "", 6, 1}, {"roombbbb1234", "ffa", "", 6, 1}, {"roombbbb1234", "ffa", "", 6, 2}}, {"roomaaaa1234"});
+    assert(rows.size() == 1 && rows[0].code == "roombbbb1234");   // YouGame's row wins, and one row a room
+  }
   const auto public_room = launcher::room_sharing::make_entry(true, true, "public1234", 1000, 4, "singles");
   assert(public_room.size() == 5 && public_room[4] == true);
   assert(launcher::room_sharing::parse_entry(public_room, 1050, &shared));

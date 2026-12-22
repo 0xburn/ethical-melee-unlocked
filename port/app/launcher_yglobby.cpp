@@ -179,6 +179,9 @@ struct Snapshot {   // what the worker last learned
 };
 std::mutex g_live_mx;
 Snapshot g_live_state;
+std::mutex g_open_mx;
+std::vector<launcher::room_sharing::OpenRoom> g_open_rooms;   // open:<user>: public rooms YouGame's list leaves out
+json g_open_mine = json::array();                                // this PC's, [] none (listing_notes)
 std::mutex g_public_rooms_mx;
 std::set<std::string> g_public_room_codes;
 ULONGLONG g_public_rooms_at = 0;
@@ -284,6 +287,31 @@ int room_member_join_seats(const std::string& code) {
   return 0;
 }
 std::string g_my_username;              // YouGame's username for you ("friend": "you")
+void add_unlisted_rooms(Data& data) {   // after YouGame's own list, so its row wins
+  std::vector<launcher::room_sharing::OpenRoom> shared;
+  { std::lock_guard<std::mutex> lock(g_open_mx); shared = g_open_rooms; }
+  // Tests: the shared world's open: entries from a file, and this PC's own entry written beside it (never the live world).
+  if (std::getenv("MELEE_LAUNCHER_TEST")) if (const char* path = std::getenv("MELEE_LAUNCHER_TEST_OPEN_ROOMS")) {
+    std::ifstream in(path);
+    const json world = in ? json::parse(in, nullptr, false) : json();
+    launcher::room_sharing::OpenRoom room;
+    if (world.is_object()) for (const auto& e : world.items())
+      if (launcher::room_sharing::parse_open(e.value(), (long long)std::time(nullptr), &room)) shared.push_back(room);
+    json mine; { std::lock_guard<std::mutex> lock(g_open_mx); mine = g_open_mine; }
+    std::ofstream(std::string(path) + ".mine") << mine.dump();
+  }
+  data.rooms.erase(std::remove_if(data.rooms.begin(), data.rooms.end(), [](const Room& r) { return r.shared; }), data.rooms.end());
+  std::set<std::string> listed;
+  for (const auto& r : data.rooms) { std::string code; for (wchar_t c : r.code) code += c < 128 ? (char)c : '?'; listed.insert(code); }
+  for (const auto& entry : launcher::room_sharing::unlisted(shared, listed)) {
+    Room x; x.shared = true;
+    x.code = wide(entry.code); x.name = L"Friends room"; x.home = wide(entry.home); x.native_mode = wide(entry.mode);
+    x.size = entry.size; x.players = entry.players; x.supported = true;
+    x.mode = entry.mode == "squad" ? 1 : entry.mode == "singles" ? 0 : 2;
+    data.rooms.push_back(std::move(x));
+  }
+  trace("rooms: %d on YouGame's list, %d shared by launchers", (int)listed.size(), (int)(data.rooms.size() - listed.size()));
+}
 void add_shared_room_members(Data& data) {
   std::lock_guard<std::mutex> lock(g_mains_mx);
   std::map<std::string, std::wstring> names;
@@ -505,6 +533,26 @@ bool visit_mains_world(bool staging, const std::string& version) {
         }
         std::lock_guard<std::mutex> lock(g_mains_mx); g_member_lobby = std::move(in); g_member_lobby_size = std::move(seats); g_member_lobby_mode = std::move(modes);
         g_member_lobby_attributes = std::move(attributes);
+      }
+      {   // Public rooms YouGame's list leaves out (room_sharing::make_open).
+        const long long unix_s = (long long)std::time(nullptr);
+        json want; { std::lock_guard<std::mutex> lock(g_open_mx); want = g_open_mine; }
+        if (want.size() == 6) want[1] = unix_s;
+        const std::string key = "open:" + me;
+        std::vector<launcher::room_sharing::OpenRoom> open;
+        launcher::room_sharing::OpenRoom room;
+        if (st.is_object()) for (auto e = st.begin(); e != st.end(); ++e)
+          if (e.key().rfind("open:", 0) == 0 && e.key() != key && launcher::room_sharing::parse_open(e.value(), unix_s, &room)) open.push_back(room);
+        if (!me.empty()) {
+          const json have = st.is_object() && st.count(key) ? st[key] : json();
+          if (want.empty() ? have.is_array() && !have.empty() : true) {   // renewed every visit while it stands
+            const std::string text = json{{"t", "set"}, {"d", {{key, want}}}, {"id", 8}}.dump();
+            if (WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, (PVOID)text.data(), (DWORD)text.size()) == NO_ERROR)
+              for (int i = 0; i < 20 && receive(msg); ++i) { const json m = json::parse(msg, nullptr, false); if (m.is_object() && m.value("t", std::string()) == "ack") break; }
+          }
+          if (launcher::room_sharing::parse_open(want, unix_s, &room)) open.push_back(room);
+        }
+        std::lock_guard<std::mutex> lock(g_open_mx); g_open_rooms = std::move(open);
       }
       {   // Password rooms (owner 12-11: a lock, and the launcher asks before the game starts). lock:<user> = [room code,
           // unix s] while that player's game hosts a room with a password, renewed every visit, cleared when it ends. The
@@ -1530,6 +1578,7 @@ void work(std::string version) {
 #endif
     trace("round: publish lobby %d", l.lobby);
     maybe_visit_mains(staging, version);
+    add_unlisted_rooms(l.data);
     add_shared_room_members(l.data);
     publish(l);
     if (fetch_pictures(l.data.players, 8)) publish(l);   // pictures that just loaded
@@ -2869,6 +2918,23 @@ std::vector<ListingNote> listing_notes() {
   look(party_watch, party.hosting() && party.listed && party.members.size() < 8 ? party.code : std::string());
   look(game_watch, game.active && game.hosting && game.public_room && !game.in_match && !game.locked &&
                    (game.capacity <= 0 || (int)game.members.size() < game.capacity) ? game.code : std::string());
+  // One room each: the game's while it is open (the party's own room only leads there), else the party's.
+  json mine = json::array();
+  if (game_watch.share)
+    mine = launcher::room_sharing::make_open(game.code, 0, game.native_mode, game.capacity > 0 ? game.capacity : 6, std::max(1, (int)game.members.size()),
+                                              launcher::yougame::account().code.empty() ? std::string() : ::yougame::friends_room_contract::home_room(launcher::yougame::account().code));
+  else if (party_watch.share && !game_watch.listed)
+    mine = launcher::room_sharing::make_open(party.code, 0, "mu-launcher", 8, std::max(1, (int)party.members.size()));
+  bool changed;
+  {
+    std::lock_guard<std::mutex> lock(g_open_mx);
+    changed = mine != g_open_mine;
+    if (changed) g_open_mine = mine;
+  }
+  if (changed) {
+    g_mains_dirty = true;   // told, or taken back, on the next round
+    out.push_back({mine.empty() ? std::string("public room: no longer shared by the launcher") : "public room " + mine[0].get<std::string>() + ": shared by the launcher, YouGame's list leaves it out", false});
+  }
   return out;
 }
 bool game_running() { return g_game_running.load(); }

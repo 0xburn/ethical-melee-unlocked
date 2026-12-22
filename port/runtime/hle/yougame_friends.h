@@ -278,6 +278,9 @@ inline std::string listed_room_of_home(const json& view, const std::string& home
     return it != o.end() && it->is_string() ? it->get<std::string>() : std::string();
   };
   std::string found;
+  for (const auto& r : *rooms)   // a room its host's launcher shares says whose it is (launcher_room_sharing.h make_open)
+    if (text(r, "home") == home && friends_room_contract::valid_code(text(r, "code")) &&
+        friends_room_contract::declared_mode(text(r, "native_mode"))) return text(r, "code");
   for (const char* list : {"friends", "players"}) {
     const auto people = view.find(list);
     if (people == view.end() || !people->is_array()) continue;

@@ -2162,7 +2162,7 @@ std::string lobby_view_json() {
                      {"rules", narrow(r.rules)}, {"players", r.players}, {"size", r.size}, {"in_game", r.in_game},
                      {"native_mode", narrow(r.native_mode)}, {"supported", r.supported},
                      {"members", members}, {"room_attributes", r.attributes}, {"friend", by_friend},
-                     {"locked", launcher::yglobby::room_locked(narrow(r.code))}});
+                     {"home", narrow(r.home)}, {"locked", launcher::yglobby::room_locked(narrow(r.code))}});
   }
   // NC3: every player online, friends first, with where they are and their rank (the rail's list, at most 200)
   nlohmann::json players = nlohmann::json::array();
@@ -4176,7 +4176,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       }
       for (const auto& note : launcher::yglobby::listing_notes()) {
         log_line("%s", note.log.c_str());
-        if (note.missing) launcher::skin::toast_text(L"YouGame is not showing your room in the list. Send friends its code: they can still join.");
+        if (note.missing) launcher::skin::toast_text(L"YouGame's own list leaves your room out, so your launcher shares it. Players see it on 1.1.6 or newer.");
       }
       replay_live_tick();   // "Watch live": opens a new broadcast game as it appears
       if (g_launcher_test && std::getenv("MELEE_LAUNCHER_TEST_ROOM")) {

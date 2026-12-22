@@ -81,7 +81,6 @@ int g_app_choice = -1;
 
 std::mutex g_mutex;
 std::vector<std::string> g_public_notes;   // take_public_notes
-bool test_notes() { static const bool on = std::getenv("MELEE_TEST_ROOM_NOTES") != nullptr; return on; }   // tests: private rooms too
 // Production (owner 11-20: YouGame moved Melee Unlocked to production; staging had no test build of a new
 // release, so its searches said "Test build not available"). launcher.ini yougame_env=staging switches back.
 Env g_env = kProduction;
@@ -1702,7 +1701,7 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
       // the game to the other seats (its word), so every seat of its match connects over direct UDP.
       body["links"] = false;
       const json said = parse_or_empty(backend.ticket(body.dump()));
-      if (body.value("public", false) || test_notes()) note_public(said, code);
+      if (body.value("public", false)) note_public(said, code);
       json result = ticket_result(said);
       if (!result.count("room") || !result["room"].is_string()) result["room"] = code;
       return reply(200, {{"ok", true}, {"result", result}});
@@ -1753,7 +1752,7 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
       if (!q.count("mode")) body.erase("mode");
 
       const json answer = parse_or_empty(backend.ticket(body.dump()));
-      if (body.value("public", false) || (test_notes() && body.count("room"))) note_public(answer, body.value("room", std::string()));
+      if (body.value("public", false)) note_public(answer, body.value("room", std::string()));
       json result = json::object();
       for (const char* key : {"url", "ticket", "room", "queue", "rating", "rank", "ice", "server", "direct", "player",
                               "bestOf", "winsRequired", "rulesVersion", "reason"})

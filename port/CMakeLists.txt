@@ -1332,8 +1332,13 @@ foreach(rtx_exe melee_port melee_source)
             "$<TARGET_FILE_DIR:${rtx_exe}>/dxr_pathtrace.dxil"
     VERBATIM)
 endforeach()
+# Both games: the check and the hand-off to the compatibility build were in melee_port alone, so melee_source (the one
+# RecompLauncher and a shortcut start) still ended with 0xC000001D on a processor without AVX2 (GitHub 178 to 183).
 if(MELEE_CPU_BASELINE STREQUAL "AVX2")
   target_compile_definitions(melee_port PRIVATE MELEE_NEEDS_AVX2)
+  if(TARGET melee_source)
+    target_compile_definitions(melee_source PRIVATE MELEE_NEEDS_AVX2)
+  endif()
 endif()
 
 # Melee Unlocked client: Win32 launcher (Play page, Build tab, self-update). No runtime dependency.

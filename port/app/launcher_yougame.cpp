@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "launcher_yougame.h"
+#include "launcher_room_sharing.h"
 #include "launcher_yougame_app.h"
 #include "launcher_yougame_web.h"
 #include "../runtime/hle/yougame_friends_room_contract.h"
@@ -211,7 +212,7 @@ Reply http(const std::string& method, const std::string& url, const std::vector<
     const std::wstring wh = wide(h);
     ok = WinHttpSendRequest(req, wh.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : wh.c_str(), wh.empty() ? 0 : (DWORD)-1,
                             (LPVOID)(body.empty() ? nullptr : body.data()), (DWORD)body.size(), (DWORD)body.size(), 0) &&
-         WinHttpReceiveResponse(req, nullptr);
+         WinHttpReceiveResponse(req, nullptr); note_server_time(req);
     if (ok) {
       DWORD status = 0, size = sizeof status;
       WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
@@ -922,6 +923,20 @@ bool resume_web(std::string* why) {
 }
 
 // A read with the launcher's own YouGame sign-in (its web view), for the Multiplayer Lobby page. Never throws.
+static std::atomic<long long> g_clock_skew{0};
+static long long pc_now() {   // MELEE_LAUNCHER_TEST_CLOCK=<seconds> (tests only): this PC's clock is that far ahead
+  static const long long off = [] { const char* v = std::getenv("MELEE_LAUNCHER_TEST") ? std::getenv("MELEE_LAUNCHER_TEST_CLOCK") : nullptr; return v ? std::atoll(v) : 0; }();
+  return (long long)std::time(nullptr) + off;
+}
+long long server_now() { return pc_now() + g_clock_skew.load(std::memory_order_relaxed); }
+void note_server_time(void* request) {
+  SYSTEMTIME st{}; DWORD len = sizeof st;
+  if (!request || !WinHttpQueryHeaders((HINTERNET)request, WINHTTP_QUERY_DATE | WINHTTP_QUERY_FLAG_SYSTEMTIME, WINHTTP_HEADER_NAME_BY_INDEX, &st, &len, WINHTTP_NO_HEADER_INDEX)) return;
+  FILETIME ft{};
+  if (!SystemTimeToFileTime(&st, &ft)) return;
+  const long long server = (long long)((((ULONGLONG)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 10000000ull);
+  g_clock_skew.store(launcher::room_sharing::clock_skew(server, pc_now()), std::memory_order_relaxed);
+}
 int site_get(const std::string& path, std::string* body) {
   try { const Reply r = site("GET", path, ""); if (body) *body = r.body; return r.status; } catch (...) { return 0; }
 }

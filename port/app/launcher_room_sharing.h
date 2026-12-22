@@ -109,6 +109,26 @@ inline bool parse_open(const json& value, int64_t now, OpenRoom* out) {
   *out = room;
   return true;
 }
+// The launcher's own room (8 seats) whose game opened a public room: both are on YouGame's list, two rows for one lobby (TheOP
+// 12-22). The host adds the launcher room's code to its lobby:<user> entry; a launcher that knows it shows the game's row
+// only. Versions before 1.1.8 ignore the extra field. attributes keep their place (-1: none).
+inline json with_party(json entry, const std::string& party) {
+  if (!entry.is_array() || entry.size() < 5 || !valid_code(party) || (entry[0].is_string() && lobby_code::fold(entry[0].get<std::string>()) == lobby_code::fold(party))) return entry;
+  if (entry.size() == 5) entry.push_back(-1);
+  entry.push_back(party);
+  return entry;
+}
+inline std::string party_of(const json& entry) {
+  return entry.is_array() && entry.size() >= 7 && entry[6].is_string() && valid_code(entry[6].get<std::string>()) ? entry[6].get<std::string>() : std::string();
+}
+
+// This PC's clock against YouGame's (a virtual machine 16 hours ahead threw every shared room away as old, 12-22). Under 30 s
+// is a clock that is right enough, and the answer's own trip.
+inline int64_t clock_skew(int64_t server, int64_t local) {
+  const int64_t off = server - local;
+  return server <= 0 || (off < 30 && off > -30) ? 0 : off;
+}
+
 // The shared rooms YouGame's own list does not have, one per code, at most 50: never two rows for one room.
 inline std::vector<OpenRoom> unlisted(const std::vector<OpenRoom>& shared, const std::set<std::string>& listed) {
   std::vector<OpenRoom> out;
@@ -123,19 +143,18 @@ inline std::vector<OpenRoom> unlisted(const std::vector<OpenRoom>& shared, const
 // log said otherwise, so three player reports could not be told apart. A fresh list decides; one read too early does not.
 struct ListingWatch {
   static constexpr uint64_t kPatienceMs = 75000;   // the list is read every 30 s and YouGame takes a moment
-  static constexpr uint64_t kShareMs = 25000;      // a list this much newer than the room (YouGame keeps an answer 20 s)
   std::string code;
   uint64_t since = 0;
   bool listed = false, told = false;
-  bool share = false;   // YouGame leaves this room out: the launchers tell each other about it (make_open)
+  bool share = false;   // not on YouGame's list (yet): the launchers tell each other about it at once (make_open)
   struct Event { std::string log; bool missing = false; };
   // room: the hosted public room, "" none (or full, in a match, or behind a password: YouGame lists none of those).
   // list_at: when the last good list was read, 0 never.
   Event step(const std::string& room, uint64_t now, uint64_t list_at, bool on_list, size_t list_size) {
     if (room != code) { *this = {}; code = room; since = now; }
+    share = !code.empty() && !(on_list && list_at > since);
     if (code.empty() || list_at <= since) return {};
     const std::string after = " after " + std::to_string((list_at - since) / 1000) + " s";
-    share = !on_list && list_at - since >= kShareMs;
     if (on_list) {
       const bool first = !listed;
       listed = true;

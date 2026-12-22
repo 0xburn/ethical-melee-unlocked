@@ -106,12 +106,25 @@ int main() {
     namespace rs = launcher::room_sharing;
     rs::ListingWatch w;
     w.step("roomaaaa1234", 1000, 0, false, 0);
-    w.step("roomaaaa1234", 21000, 20000, false, 0);
-    assert(!w.share);                                   // YouGame may still be adding it
+    assert(w.share);                                    // told at once: YouGame's own row wins once it has one (unlisted)
     w.step("roomaaaa1234", 32000, 31000, false, 0);
     assert(w.share);
     w.step("roomaaaa1234", 62000, 61000, true, 1);
     assert(!w.share);                                   // listed after all: taken back
+    w.step("", 63000, 61000, false, 0);
+    assert(!w.share);
+    // a PC whose clock is wrong reads the room by YouGame's time
+    assert(rs::clock_skew(1000000, 1000000) == 0 && rs::clock_skew(1000010, 1000000) == 0 && rs::clock_skew(0, 1000000) == 0);
+    const int64_t wrong = 1000000 + 16 * 3600, right = wrong + rs::clock_skew(1000000, wrong);
+    rs::OpenRoom seen;
+    assert(right == 1000000 && !rs::parse_open(rs::make_open("roomaaaa1234", 1000000, "ffa", 6, 1), wrong, &seen) &&
+           rs::parse_open(rs::make_open("roomaaaa1234", 1000000, "ffa", 6, 1), right, &seen));
+    // the launcher's room and its game's room are one lobby
+    rs::Room both;
+    const json entry = rs::with_party(rs::make_entry(true, true, "public1234", 1000, 6, "ffa"), "m0aaaaaa1234");
+    assert(entry.size() == 7 && rs::party_of(entry) == "m0aaaaaa1234" && rs::parse_entry(entry, 1010, &both) && both.code == "public1234" && both.attributes == -1);
+    assert(rs::with_party(json::array(), "m0aaaaaa1234").empty() && rs::with_party(rs::make_entry(true, true, "public1234", 1000, 6, "ffa"), "").size() == 5 &&
+           rs::with_party(rs::make_entry(true, true, "public1234", 1000, 6, "ffa"), "PUBLIC1234").size() == 5 && rs::party_of(json::array({1, 2})).empty());
     const std::string home = ::yougame::friends_room_contract::home_room("FOX#779");
     rs::OpenRoom r;
     assert(rs::parse_open(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 1, home), 5100, &r) && r.size == 6 && r.players == 1 && r.home == home);

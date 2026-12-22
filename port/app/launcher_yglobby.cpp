@@ -181,6 +181,9 @@ std::mutex g_live_mx;
 Snapshot g_live_state;
 std::mutex g_open_mx;
 std::vector<launcher::room_sharing::OpenRoom> g_open_rooms;   // open:<user>: public rooms YouGame's list leaves out
+long long world_now() { return launcher::yougame::server_now(); }   // every mark in the shared world is judged by YouGame's clock
+// The launcher rooms whose game has a public room open: folded launcher room code -> folded game room code (with_party).
+std::map<std::string, std::string> g_party_rooms;   // under g_open_mx
 json g_open_mine = json::array();                                // this PC's, [] none (listing_notes)
 std::mutex g_public_rooms_mx;
 std::set<std::string> g_public_room_codes;
@@ -296,7 +299,14 @@ void add_unlisted_rooms(Data& data) {   // after YouGame's own list, so its row 
     const json world = in ? json::parse(in, nullptr, false) : json();
     launcher::room_sharing::OpenRoom room;
     if (world.is_object()) for (const auto& e : world.items())
-      if (launcher::room_sharing::parse_open(e.value(), (long long)std::time(nullptr), &room)) shared.push_back(room);
+      if (launcher::room_sharing::parse_open(e.value(), (long long)world_now(), &room)) shared.push_back(room);
+    if (world.is_object() && world.count("lobby:other")) {   // another player's lobby entry: its launcher room and its game's room
+      launcher::room_sharing::Room theirs;
+      const std::string party = launcher::room_sharing::party_of(world["lobby:other"]);
+      if (!party.empty() && launcher::room_sharing::parse_entry(world["lobby:other"], world_now(), &theirs)) {
+        std::lock_guard<std::mutex> lock(g_open_mx); g_party_rooms[lobby_code::fold(party)] = lobby_code::fold(theirs.code);
+      }
+    }
     json mine; { std::lock_guard<std::mutex> lock(g_open_mx); mine = g_open_mine; }
     std::ofstream(std::string(path) + ".mine") << mine.dump();
   }
@@ -311,6 +321,18 @@ void add_unlisted_rooms(Data& data) {   // after YouGame's own list, so its row 
     data.rooms.push_back(std::move(x));
   }
   trace("rooms: %d on YouGame's list, %d shared by launchers", (int)listed.size(), (int)(data.rooms.size() - listed.size()));
+  // One row a lobby: the launcher's room goes while the public room its game opened is in the list (with_party).
+  std::map<std::string, std::string> parties;
+  { std::lock_guard<std::mutex> lock(g_open_mx); parties = g_party_rooms; }
+  if (parties.empty()) return;
+  std::set<std::string> here;
+  const auto folded = [](const Room& r) { std::string code; for (wchar_t c : r.code) code += c < 128 ? (char)c : '?'; return lobby_code::fold(code); };
+  for (const auto& r : data.rooms) here.insert(folded(r));
+  data.rooms.erase(std::remove_if(data.rooms.begin(), data.rooms.end(), [&](const Room& r) {
+    const auto it = parties.find(folded(r));
+    return it != parties.end() && here.count(it->second) != 0;
+  }), data.rooms.end());
+  trace("rooms: %d shown, one row a lobby", (int)data.rooms.size());
 }
 void add_shared_room_members(Data& data) {
   std::lock_guard<std::mutex> lock(g_mains_mx);
@@ -346,7 +368,7 @@ void add_shared_room_members(Data& data) {
         const auto shared = g_member_lobby_attributes.find(account);
         if (shared != g_member_lobby_attributes.end() &&
             lobby_code::fold(shared->second.code) == folded_code &&
-            std::time(nullptr) - shared->second.updated < 180 &&
+            world_now() - shared->second.updated < 180 &&
             public_room_listed(code))
           room.attributes = shared->second.attributes;
       }
@@ -414,6 +436,7 @@ bool visit_mains_world(bool staging, const std::string& version) {
     ws = WinHttpWebSocketCompleteUpgrade(r, 0);
   { DWORD code = 0, len = sizeof code; if (r) WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &len, WINHTTP_NO_HEADER_INDEX);
     trace("mains: upgrade status %d socket %d error %d", (int)code, ws != nullptr, (int)GetLastError()); }
+  launcher::yougame::note_server_time(r);
   if (r) WinHttpCloseHandle(r);
   // The next whole message (text frames joined), or false when the link closed.
   auto receive = [&](std::string& msg) {
@@ -460,7 +483,7 @@ bool visit_mains_world(bool staging, const std::string& version) {
       // Searching now (owner 12-01): search:<user> = [what, unix seconds], fresh for 2 minutes; this player's own from
       // the bridge's tickets (searching_now), written when it changes.
       {
-        const long long unix_s = (long long)std::time(nullptr);
+        const long long unix_s = (long long)world_now();
         std::map<std::string, std::string> found;
         if (st.is_object()) for (auto e = st.begin(); e != st.end(); ++e) {
           if (e.key().rfind("search:", 0) != 0 || !e.value().is_array() || e.value().size() < 2) continue;
@@ -490,15 +513,17 @@ bool visit_mains_world(bool staging, const std::string& version) {
       }
       // Public room only: [Friends room code, unix seconds, native seat count, mode, true].
       {
-        const long long unix_s = (long long)std::time(nullptr);
+        const long long unix_s = (long long)world_now();
         std::map<std::string, std::string> in;
         std::map<std::string, int> seats;
         std::map<std::string, std::string> modes;
         std::map<std::string, launcher::room_sharing::Room> attributes;
+        std::map<std::string, std::string> parties;
         if (st.is_object()) for (auto e = st.begin(); e != st.end(); ++e) {
           if (e.key().rfind("lobby:", 0) != 0) continue;
           launcher::room_sharing::Room shared;
           if (!launcher::room_sharing::parse_entry(e.value(), unix_s, &shared) || !public_room_listed(shared.code)) continue;
+          if (const std::string party = launcher::room_sharing::party_of(e.value()); !party.empty()) parties[lobby_code::fold(party)] = lobby_code::fold(shared.code);
           const std::string user = lobby_code::fold(e.key().substr(6));
           in[user] = shared.code;
           seats[user] = shared.size;
@@ -510,12 +535,15 @@ bool visit_mains_world(bool staging, const std::string& version) {
           const int size = lobby_now_size();
           const std::string mode = lobby_now_mode();
           const int options = lobby_now_attributes(room);
-          const json want = launcher::room_sharing::make_entry(!room.empty(), lobby_now_public(room), room, unix_s, size, mode, options);
+          const auto party = launcher::room::current();
+          const json want = launcher::room_sharing::with_party(
+              launcher::room_sharing::make_entry(!room.empty(), lobby_now_public(room), room, unix_s, size, mode, options), party.hosting() && party.listed ? party.code : std::string());
+          if (const std::string own = launcher::room_sharing::party_of(want); !own.empty()) parties[lobby_code::fold(own)] = lobby_code::fold(room);
           const json have = st.is_object() && st.count(key) ? st[key] : json();
           const bool stale = have.is_array() && have.size() >= 2 && have[1].is_number_integer() && unix_s - have[1].get<long long>() > 60;
           const bool same = have.is_array() && have.size() >= 5 && have.size() == want.size() &&
               have[0] == want[0] && have[2] == want[2] && have[3] == want[3] && have[4] == true &&
-              (want.size() == 5 || want[5] == have[5]);
+              (want.size() == 5 || want[5] == have[5]) && launcher::room_sharing::party_of(want) == launcher::room_sharing::party_of(have);
           if (want.empty() ? have.is_array() && !have.empty() : !same || stale) {
             const std::string out = json{{"t", "set"}, {"d", {{key, want}}}, {"id", 6}}.dump();
             if (WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, (PVOID)out.data(), (DWORD)out.size()) == NO_ERROR)
@@ -531,11 +559,12 @@ bool visit_mains_world(bool staging, const std::string& version) {
               attributes[owner] = std::move(shared);
           }
         }
+        { std::lock_guard<std::mutex> lock(g_open_mx); g_party_rooms = std::move(parties); }
         std::lock_guard<std::mutex> lock(g_mains_mx); g_member_lobby = std::move(in); g_member_lobby_size = std::move(seats); g_member_lobby_mode = std::move(modes);
         g_member_lobby_attributes = std::move(attributes);
       }
       {   // Public rooms YouGame's list leaves out (room_sharing::make_open).
-        const long long unix_s = (long long)std::time(nullptr);
+        const long long unix_s = (long long)world_now();
         json want; { std::lock_guard<std::mutex> lock(g_open_mx); want = g_open_mine; }
         if (want.size() == 6) want[1] = unix_s;
         const std::string key = "open:" + me;
@@ -557,7 +586,7 @@ bool visit_mains_world(bool staging, const std::string& version) {
       {   // Password rooms (owner 12-11: a lock, and the launcher asks before the game starts). lock:<user> = [room code,
           // unix s] while that player's game hosts a room with a password, renewed every visit, cleared when it ends. The
           // code only: never the password. A mark that is not theirs only makes a join ask for a password.
-        const long long unix_s = (long long)std::time(nullptr);
+        const long long unix_s = (long long)world_now();
         std::set<std::string> locked;
         if (st.is_object()) for (auto e = st.begin(); e != st.end(); ++e) {
           if (e.key().rfind("lock:", 0) != 0 || !e.value().is_array() || e.value().size() < 2) continue;
@@ -589,7 +618,7 @@ bool visit_mains_world(bool staging, const std::string& version) {
       }
       {   // Reactions on public chat lines (owner 12-13, as Discord): react:<message id>:<user> = [emoji..., unix s], each
           // player's own key (at most 3 emoji a message, their 20 newest messages kept). Everyone's are read into counts.
-        const long long unix_s = (long long)std::time(nullptr);
+        const long long unix_s = (long long)world_now();
         std::vector<std::pair<std::string, std::string>> ops;
         { std::lock_guard<std::mutex> lock(g_mains_mx); ops.swap(g_react_ops); }
         std::map<std::string, std::vector<std::string>> mine;   // message id -> my emoji, as stored
@@ -641,7 +670,7 @@ bool visit_mains_world(bool staging, const std::string& version) {
         std::lock_guard<std::mutex> lock(g_mains_mx); g_reactions = std::move(all);
       }
       {   // Edits and replies (see g_edits): read everyone's, write mine, keep my 20 newest of each.
-        const long long unix_s = (long long)std::time(nullptr);
+        const long long unix_s = (long long)world_now();
         std::vector<std::pair<std::string, std::string>> eops, rops;
         { std::lock_guard<std::mutex> lock(g_mains_mx); eops.swap(g_edit_ops); rops.swap(g_reply_ops); }
         auto write = [&](const std::string& key, const json& value) {
@@ -684,7 +713,7 @@ bool visit_mains_world(bool staging, const std::string& version) {
       if (me.empty()) me = lower(launcher::yougame::account().code);
       // Playing now: playing:<user> = [character, unix seconds], fresh for 15 minutes (a match is shorter).
       std::map<std::string, int> playing;
-      const long long unix_now = (long long)std::time(nullptr);
+      const long long unix_now = (long long)world_now();
       if (st.is_object()) for (auto e = st.begin(); e != st.end(); ++e) {
         if (e.key().rfind("playing:", 0) != 0 || !e.value().is_array() || e.value().size() < 2) continue;
         if (!e.value()[0].is_number_integer() || !e.value()[1].is_number_integer()) continue;
@@ -1189,6 +1218,7 @@ int https_req(const wchar_t* method, const std::wstring& host, const std::wstrin
         DWORD code = 0, len = sizeof code;
         WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &len, WINHTTP_NO_HEADER_INDEX);
         status = (int)code;
+        launcher::yougame::note_server_time(r);
         if (retry_after) { DWORD ra = 0, rl = sizeof ra; *retry_after = WinHttpQueryHeaders(r, WINHTTP_QUERY_RETRY_AFTER | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &ra, &rl, WINHTTP_NO_HEADER_INDEX) ? (int)ra : 0; }
         std::string out; DWORD avail = 0;
         while (WinHttpQueryDataAvailable(r, &avail) && avail && out.size() < 4 * 1024 * 1024) {
@@ -2933,7 +2963,7 @@ std::vector<ListingNote> listing_notes() {
   }
   if (changed) {
     g_mains_dirty = true;   // told, or taken back, on the next round
-    out.push_back({mine.empty() ? std::string("public room: no longer shared by the launcher") : "public room " + mine[0].get<std::string>() + ": shared by the launcher, YouGame's list leaves it out", false});
+    out.push_back({mine.empty() ? std::string("public room: no longer shown by the launcher itself") : "public room " + mine[0].get<std::string>() + ": shown to other launchers until YouGame's list has it", false});
   }
   return out;
 }
@@ -3010,7 +3040,7 @@ void edit_message(const std::string& id, const std::wstring& body) {
   std::lock_guard<std::mutex> lock(g_mains_mx);
   const std::string me = lower(!g_my_username.empty() ? g_my_username : launcher::yougame::account().code);
   g_edit_ops.push_back({id, utf8});
-  g_edits[id] = {me, utf8, (long long)std::time(nullptr)};   // shown at once
+  g_edits[id] = {me, utf8, (long long)world_now()};   // shown at once
 }
 void toggle_reaction(const std::string& message_id, const std::string& emoji) {
   if (message_id.empty() || message_id.size() > 64 || emoji.empty() || emoji.size() > 32) return;
@@ -4097,7 +4127,7 @@ void public_chat_send(const std::wstring& text, const std::string& reply_to) {
         if (!nid.empty() && nid.size() <= 64) {
           std::lock_guard<std::mutex> lock(g_mains_mx);
           g_reply_ops.push_back({nid, reply_to});
-          g_replies[nid] = {lower(!g_my_username.empty() ? g_my_username : launcher::yougame::account().code), reply_to, (long long)std::time(nullptr)};
+          g_replies[nid] = {lower(!g_my_username.empty() ? g_my_username : launcher::yougame::account().code), reply_to, (long long)world_now()};
         }
       }
     } else { std::lock_guard<std::mutex> lock(pubchat::g_mx); pubchat::g_chat.note = pubchat::refusal(ok ? status : 0, body); }
@@ -4133,7 +4163,7 @@ std::vector<GameInboxLine> dm_take_inbox() {
   std::vector<GameInboxLine> recent;
   {
     std::lock_guard<std::mutex> lock(pubchat::g_mx);
-    if (first || !pubchat::g_game_from) pubchat::g_game_from = (long long)std::time(nullptr) * 1000 - 2000;
+    if (first || !pubchat::g_game_from) pubchat::g_game_from = (long long)world_now() * 1000 - 2000;
     if (first) {
       const auto& lines = pubchat::g_chat.lines;
       for (size_t i = lines.size() > 5 ? lines.size() - 5 : 0; i < lines.size(); ++i)

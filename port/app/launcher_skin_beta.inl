@@ -1204,6 +1204,9 @@ double beta_party(HDC dc, const launcher::yglobby::Data& d, double x0, double y)
         launcher::yglobby::join_text(w(room.code), toast);
       } else toast(w(room.error));
     }
+  } else if (!room.error.empty()) {   // still in the party: why this Start did not happen, or who is not ready
+    const auto error = std::make_pair(room.code, room.error);
+    if (g_party_error_shown != error) { g_party_error_shown = error; toast(w(room.error)); }
   } else g_party_error_shown = {};
   const auto lobby = party_lobby();
   if (!lobby.active) {
@@ -1324,6 +1327,7 @@ void beta_create_go() {
   // only invited players; the password is asked of anyone joining. The game room at Start gets the same rules.
   launcher::yglobby::set_room_settings_want(g_create.privacy, g_create.size, p8);
   launcher::room::open(std::string(), 0, g_create.privacy == 0, g_create.privacy, p8);
+  launcher::yglobby::bind_room_options(launcher::room::current().code);
   toast(g_create.privacy == 0 ? L"Room created and listed. Press Start when everyone is in."
                                : g_create.privacy == 1 ? L"Friends-only room created. Invite friends, then press Start."
                                                        : L"Private room created. Invite players, then press Start.");

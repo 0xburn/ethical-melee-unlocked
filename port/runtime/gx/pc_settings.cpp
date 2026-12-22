@@ -3236,7 +3236,7 @@ static float game_ui_scale(float client_height) {
 static int test_menu_style() {
   static const int forced = [] {
     const char* v = host::test_env::getenv("MELEE_TEST_MENU_STYLE");
-    return v ? std::clamp(std::atoi(v), 0, 5) : -1;
+    return v ? std::clamp(std::atoi(v), 0, 8) : -1;
   }();
   return forced;
 }
@@ -8007,17 +8007,21 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     if (clean_home) {
       settings_clean_home(state);
       settings_home_quit(state, 0);
+      settings_logs_entry(state, 0);
       confirm_popup();
     } else if (dashboard_home) {
       settings_dashboard_home(state);
       settings_home_quit(state, 1);
+      settings_logs_entry(state, 1);
       confirm_popup();
     } else if (gd_home) {
       settings_gd_home(state);
       settings_home_quit(state, 2);
+      settings_logs_entry(state, 2);
       confirm_popup();
     } else if (radial_home) {
       settings_home_quit(state, 3);
+      settings_logs_entry(state, 3);
       confirm_popup();
       ImDrawList* draw = ImGui::GetWindowDrawList();
       const ImVec2 window_pos = ImGui::GetWindowPos();
@@ -8177,6 +8181,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         }
     }
     ImGui::BeginDisabled(!state.open);
+    if (options.overlay_style == 4 || options.overlay_style == 5 || options.overlay_style == 8) settings_logs_entry(state, options.overlay_style);
     if ((options.overlay_style != 2 || state.fill_window) && !clean_detail_theme &&
         !redesigned_detail_theme &&
         !(options.overlay_style == 3 && !state.fill_window) &&

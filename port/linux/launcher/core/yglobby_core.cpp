@@ -255,6 +255,14 @@ void yglobby_tick() {
   // Beside lobby-now.json, the room this PC's game is in. The folder can be chosen after start-up.
   if (static std::string dir; dir != g_dir) { dir = g_dir; yg::set_board_file(wide(g_dir + "/User/lobby-board.txt")); }
 #endif
+  static auto listing_at = std::chrono::steady_clock::now();
+  if (const auto now = std::chrono::steady_clock::now(); now - listing_at >= std::chrono::seconds(2)) {
+    listing_at = now;
+    for (const auto& note : yg::listing_notes()) {
+      log("%s", note.log.c_str());
+      if (note.missing) say(L"YouGame is not showing your room in the list. Send friends its code: they can still join.");
+    }
+  }
   std::vector<RoomLaunch> due;
   { std::lock_guard<std::mutex> lock(g_room_mutex); due.swap(g_room_launches); }
   for (const auto& l : due) room_launch_now(l.variant, l.code, l.host, l.ready);

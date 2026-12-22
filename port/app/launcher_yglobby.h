@@ -119,6 +119,10 @@ std::string take_challenge();
 using GameLobbyMember = launcher::room_snapshot::Member;
 using GameLobby = launcher::room_snapshot::Lobby;
 GameLobby game_lobby();
+// Called on the UI timer: each new thing to log about the public rooms this PC hosts (YouGame lists it, or does not).
+// missing: the host should hear it.
+struct ListingNote { std::string log; bool missing = false; };
+std::vector<ListingNote> listing_notes();
 room::State game_party();
 bool game_party_send(const std::string& session, const std::string& body);
 int take_public_want();   // play(6): 1 public, 0 private

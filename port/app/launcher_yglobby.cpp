@@ -2850,6 +2850,27 @@ int main_of_user(const std::wstring& username) {
   if (const auto it = g_seen_mains.find(u); it != g_seen_mains.end()) return it->second;
   return -1;
 }
+std::vector<ListingNote> listing_notes() {
+  static launcher::room_sharing::ListingWatch party_watch, game_watch;
+  std::vector<ListingNote> out;
+  const auto party = launcher::room::current();
+  const auto game = game_lobby();
+  ULONGLONG at = 0; size_t size = 0;
+  { std::lock_guard<std::mutex> lock(g_public_rooms_mx); at = g_public_rooms_at; size = g_public_room_codes.size(); }
+  const auto look = [&](launcher::room_sharing::ListingWatch& watch, const std::string& code) {
+    bool on = false;
+    if (!code.empty()) {
+      std::lock_guard<std::mutex> lock(g_public_rooms_mx);
+      on = launcher::room_sharing::directory_confirms_public(code, g_public_room_codes, true);
+    }
+    auto event = watch.step(code, GetTickCount64(), at, on, size);
+    if (!event.log.empty()) out.push_back({std::move(event.log), event.missing});
+  };
+  look(party_watch, party.hosting() && party.listed && party.members.size() < 8 ? party.code : std::string());
+  look(game_watch, game.active && game.hosting && game.public_room && !game.in_match && !game.locked &&
+                   (game.capacity <= 0 || (int)game.members.size() < game.capacity) ? game.code : std::string());
+  return out;
+}
 bool game_running() { return g_game_running.load(); }
 // The game closed: the room it wrote (lobby-now.json, trusted for ten seconds) went with it. A Start pressed at once read
 // that old room and sent the whole party into it.

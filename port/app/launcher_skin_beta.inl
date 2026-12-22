@@ -1328,7 +1328,7 @@ void beta_create_go() {
   launcher::yglobby::set_room_settings_want(g_create.privacy, g_create.size, p8);
   launcher::room::open(std::string(), 0, g_create.privacy == 0, g_create.privacy, p8);
   launcher::yglobby::bind_room_options(launcher::room::current().code);
-  toast(g_create.privacy == 0 ? L"Room created and listed. Press Start when everyone is in."
+  toast(g_create.privacy == 0 ? L"Public room created. Press Start when everyone is in."
                                : g_create.privacy == 1 ? L"Friends-only room created. Invite friends, then press Start."
                                                        : L"Private room created. Invite players, then press Start.");
 }

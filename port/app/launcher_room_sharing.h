@@ -84,4 +84,31 @@ inline bool parse_entry(const json& value, int64_t now, Room* out) {
   *out = std::move(room);
   return true;
 }
+
+// Whether YouGame really lists a public room this PC hosts. The launcher used to say "listed" the moment it asked, and no
+// log said otherwise, so three player reports could not be told apart. A fresh list decides; one read too early does not.
+struct ListingWatch {
+  static constexpr uint64_t kPatienceMs = 75000;   // the list is read every 30 s and YouGame takes a moment
+  std::string code;
+  uint64_t since = 0;
+  bool listed = false, told = false;
+  struct Event { std::string log; bool missing = false; };
+  // room: the hosted public room, "" none (or full, in a match, or behind a password: YouGame lists none of those).
+  // list_at: when the last good list was read, 0 never.
+  Event step(const std::string& room, uint64_t now, uint64_t list_at, bool on_list, size_t list_size) {
+    if (room != code) { *this = {}; code = room; since = now; }
+    if (code.empty() || list_at <= since) return {};
+    const std::string after = " after " + std::to_string((list_at - since) / 1000) + " s";
+    if (on_list) {
+      const bool first = !listed;
+      listed = true;
+      if (first) return {"public room " + code + " is on YouGame's list" + after, false};
+      return {};
+    }
+    if (listed) { listed = false; told = true; return {"public room " + code + " left YouGame's list" + after, false}; }
+    if (told || list_at - since < kPatienceMs) return {};
+    told = true;
+    return {"public room " + code + " is NOT on YouGame's list" + after + " (the list has " + std::to_string(list_size) + " rooms)", true};
+  }
+};
 }  // namespace launcher::room_sharing

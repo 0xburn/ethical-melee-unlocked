@@ -87,6 +87,21 @@ int main() {
   assert(recovered != ::yougame::friends_room_contract::keyed_home_room(home, key));
   using launcher::room_sharing::Room;
   Room shared;
+  {   // whether YouGame lists a hosted public room: only a list read after the room opened counts
+    launcher::room_sharing::ListingWatch w;
+    assert(w.step("roomaaaa1234", 1000, 500, false, 3).log.empty());       // read before the room
+    assert(w.step("roomaaaa1234", 32000, 31000, false, 3).log.empty());    // too early to say
+    const auto missing = w.step("roomaaaa1234", 80000, 77000, false, 3);
+    assert(missing.missing && missing.log.find("NOT on YouGame's list after 76 s (the list has 3 rooms)") != std::string::npos);
+    assert(w.step("roomaaaa1234", 110000, 107000, false, 3).log.empty());  // once
+    const auto late = w.step("roomaaaa1234", 140000, 137000, true, 4);
+    assert(!late.missing && late.log.find("is on YouGame's list after 136 s") != std::string::npos);
+    assert(w.step("roomaaaa1234", 170000, 167000, true, 4).log.empty());
+    assert(w.step("roomaaaa1234", 200000, 197000, false, 3).log.find("left YouGame's list") != std::string::npos);
+    assert(w.step("roombbbb1234", 210000, 197000, false, 3).log.empty());  // another room starts over
+    assert(!w.step("roombbbb1234", 240000, 227000, true, 4).log.empty());
+    assert(w.step("", 250000, 249000, false, 3).log.empty() && w.code.empty());
+  }
   const auto public_room = launcher::room_sharing::make_entry(true, true, "public1234", 1000, 4, "singles");
   assert(public_room.size() == 5 && public_room[4] == true);
   assert(launcher::room_sharing::parse_entry(public_room, 1050, &shared));

@@ -395,6 +395,7 @@ std::string g_app_player_id;
 std::atomic<int> g_online_mode_arg{0};          // --online-mode: 1 ranked, 2 direct, taken once
 std::atomic<bool> g_launcher_session{false};    // under the launcher: the online menu's last pick was a YouGame row
 std::atomic<int> g_next_friends_visibility{-1}; // explicit launcher room creation: 0 invite-only, 1 public
+std::atomic<int> g_create_privacy{-1};   // the Create room dialog's own choice for the next Create (0 public, 1 friends, 2 private), -1 none
 std::atomic<int> g_friends_lobby_visibility{-1}; // visibility accepted for the current native Friends hold
 std::mutex g_link_mutex;
 std::map<unsigned, int> g_link_events;
@@ -4121,7 +4122,12 @@ void set_launcher_session(bool yougame) {
   if (g_launcher_session.exchange(yougame) != yougame)
     host::log("yougame: %s row chosen", yougame ? "a YouGame" : "a Slippi");
 }
-void set_friends_lobby_public(bool public_room) { g_next_friends_visibility = public_room ? 1 : 0; }
+// The Create action knows only public or not. The dialog's own choice, when there is one, stands: a Friends room went
+// out as invite-only, because this ran after the dialog's settings and read "not public" as private.
+void set_friends_lobby_public(bool public_room) {
+  const int chosen = g_create_privacy.exchange(-1);
+  g_next_friends_visibility = friends::create_visibility(chosen, public_room);
+}
 // Create room's privacy (0 public, 1 friends: YouGame's default, 2 private: invite only), size and password.
 std::mutex g_create_settings_mutex;
 int g_create_size = 0;
@@ -4136,13 +4142,15 @@ void set_next_join_password(const std::string& pass) {
   g_next_join_until = now_ms() + 180000;
 }
 void set_friends_room_settings(int privacy, int size, const std::string& password) {
-  g_next_friends_visibility = privacy == 0 ? 1 : privacy == 2 ? 0 : -1;
+  g_create_privacy = privacy >= 0 && privacy <= 2 ? privacy : -1;
+  g_next_friends_visibility = friends::create_visibility(privacy, false);
   std::lock_guard<std::mutex> lock(g_create_settings_mutex);
   g_create_size = size >= 2 && size <= 6 ? size : 0;
   g_create_password = password.substr(0, 24);
   host::log("friends lobby: Create room's settings: %s, %d players, %s", privacy == 0 ? "public" : privacy == 2 ? "private" : "friends",
             g_create_size, g_create_password.empty() ? "no password" : "a password");
 }
+// Runs as a Create starts too (the old lobby is disarmed first), so it leaves the dialog's choice for that Create.
 void reset_friends_lobby_visibility() { g_next_friends_visibility = -1; g_friends_lobby_visibility = -1; }
 bool friends_lobby_public() { return g_friends_lobby_visibility.load() == 1; }
 uintptr_t pad_mirror_handle() { return g_pad_mirror.load(); }
@@ -5475,7 +5483,12 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
         }
         g_friends_lobby_visibility = visibility;
         std::string home;
-        if (!friends_flow()) {
+        // A public room is a new room every time. The player's own room (and its keyed copies) has the same code for
+        // good, so each later public room was the same room again, with whatever that code was set up with before (12-21,
+        // a player's first lobby showed in the list and the next did not). Which kind a Create got depended on whether
+        // the app's channel was up yet. A friend who types the host's code finds the room through the public list
+        // (friends::listed_room_of_home).
+        if (visibility != 1 && !friends_flow()) {
           const Identity me = identity();
           if (me.ok && !me.code.empty()) home = friends_room_contract::home_room(me.code);
         }
@@ -5486,6 +5499,15 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
         if (held.empty()) throw std::runtime_error("YouGame did not return a Friends lobby room");
         request = friends::lobby_v2_ticket(lobby_key, held, mode);
       } else {
+        // A player's code is their own room's; when they host a public room, that is where they are.
+        if (friends_room_contract::is_home_room(lobby_room)) {
+          const std::string listed = friends::listed_room_of_home(json::parse(lobby_view_json(), nullptr, false), lobby_room);
+          if (cancelled()) throw std::runtime_error("Cancelled");
+          if (!listed.empty()) {
+            host::log("friends lobby: the host of %s has the public room %s; joining it", lobby_room.c_str(), listed.c_str());
+            lobby_room = listed;
+          }
+        }
         // The same mode the host's hold named: the mode this lobby was armed with (Teams for a Teams code).
         request = friends::lobby_v2_ticket(lobby_key, lobby_room,
                                            team_code ? "teams" : search.lobby_control ? search.lobby_control->mode() : "ffa");
@@ -5764,16 +5786,11 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
     // join ticket's 1. Some of their keyed copies are also pinned to the old profile.
     // Both the host and guest compute the same copy for the corrected admission profile.
     std::string keyed = friends_room_contract::admission_home(room_code, lobby_key);
-    // 12-21 (TheOP: "no one can see my public lobby"): the keyed copy's code is the same every time, and YouGame keeps
-    // the visibility a room was first opened with: his public room was the keyed copy he had made private on 12-14,
-    // never listed. A public room has a keyed copy of its own (also the same every time, so a friend who types the
-    // host's code still finds it): the host holds it for a public Create room, and a friend goes there when the
-    // public list has it, else to the usual copy.
+    // A 1.1.3 or 1.1.4 host holds a public room as this second copy (later hosts open a new room each time): a friend
+    // goes there when the public list has it, else to the usual copy.
     const std::string public_keyed = friends_room_contract::admission_home(room_code, lobby_key + ":public");
     if (!keyed.empty() && !public_keyed.empty()) {
-      if (search.lobby_room.empty()) {
-        if (g_friends_lobby_visibility.load() == 1) keyed = public_keyed;
-      } else {
+      if (!search.lobby_room.empty()) {
         const json view = json::parse(lobby_view_json(), nullptr, false);
         if (view.is_object() && view.count("rooms") && view["rooms"].is_array())
           for (const auto& r : view["rooms"])

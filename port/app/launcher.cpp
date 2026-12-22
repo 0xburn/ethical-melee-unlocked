@@ -4174,6 +4174,10 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           PostMessageW(g_main, WM_APP_YOUGAME, 0, 0);
         }).detach();
       }
+      for (const auto& note : launcher::yglobby::listing_notes()) {
+        log_line("%s", note.log.c_str());
+        if (note.missing) launcher::skin::toast_text(L"YouGame is not showing your room in the list. Send friends its code: they can still join.");
+      }
       replay_live_tick();   // "Watch live": opens a new broadcast game as it appears
       if (g_launcher_test && std::getenv("MELEE_LAUNCHER_TEST_ROOM")) {
         static bool opened = false;

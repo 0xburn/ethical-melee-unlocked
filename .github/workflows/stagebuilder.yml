@@ -382,7 +382,7 @@ jobs:
           gcc -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -Werror -o /tmp/merge \
             port/tests/sb_base_merge_test.c sourceport/game/mexstages/stagebuilder_fork/sb_base_merge.c
           h="dotnet /tmp/hsdtool/hsdtool.dll"
-          for host in battlefield finaldestination; do
+          for host in battlefield finaldestination dreamland yoshistory fountain; do
             for kind in plain rich; do
               $h synth-base /tmp/host.dat $host $kind
               /tmp/merge /tmp/host.dat kit/StageBuilder/base_$host.overlay.dat /tmp/joined.dat

@@ -404,7 +404,7 @@ void toast(const std::wstring& s);
 namespace ctext { void draw_emote(HDC dc, int which, int x, int y, int px); }   // defined with the chat text below
 // Walter's YouGame account (owner 12-14: Walter in the lobby chat, BOT tag, his picture). Only this exact username gets
 // the tag, so a player named "walter" cannot pass as him. Empty until the account exists (bugwatch/walter/lobby_walter.py).
-const wchar_t* const kWalterUsernames[] = {L""};
+const wchar_t* const kWalterUsernames[] = {L"retrokoala-6530"};
 bool is_walter_account(const std::wstring& username) {
   if (username.empty()) return false;
   for (const wchar_t* w : kWalterUsernames) if (*w && _wcsicmp(w, username.c_str()) == 0) return true;

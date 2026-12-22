@@ -5488,7 +5488,11 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
         // a player's first lobby showed in the list and the next did not). Which kind a Create got depended on whether
         // the app's channel was up yet. A friend who types the host's code finds the room through the public list
         // (friends::listed_room_of_home).
-        if (visibility != 1 && !friends_flow()) {
+        // A password stays on a room's code after everyone left it (12-22: a password room, then one without: the host's own
+        // room asked them for the old password), so a password room is a new one too.
+        bool with_password;
+        { std::lock_guard<std::mutex> lock(g_create_settings_mutex); with_password = !g_create_password.empty(); }
+        if (visibility != 1 && !with_password && !search.fresh_room && !friends_flow()) {
           const Identity me = identity();
           if (me.ok && !me.code.empty()) home = friends_room_contract::home_room(me.code);
         }
@@ -6380,7 +6384,19 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
       if (seats_full()) return fail_room_full(room_code);
       // A password room closes the socket after letting it in (production 12-11, code 4003 "locked"): the player is
       // told and the Join box asks for the password, as a refusal at the door does (it said "Lost the connection").
-      if (room->socket->room_locked()) return fail_room_locked(room_code);
+      if (room->socket->room_locked()) {
+        if (lobby_route && lobby_profile == lobby::Profile::FriendsV2 && search.lobby_room.empty() && !search.fresh_room && !queued_room &&
+            !friends_flow() && !cancelled()) {
+          host::log("friends lobby: this player's own room %s is still locked by an old password; holding a new one", room_code.c_str());
+          Search next = search;
+          next.epoch = epoch;
+          next.fresh_room = true;
+          g_next_friends_visibility = g_friends_lobby_visibility.load();
+          friends_setup.keep = true;
+          return find_match(next, cancel_requested);
+        }
+        return fail_room_locked(room_code);
+      }
       // The game's own room socket (no launcher broker) reconnects too: a dropped connection (receive error, no close
       // frame from the room) ended the Friends room for everyone at once (player reports 12-04, 1.0.59: "The lobby
       // closed" a minute or two after connecting, receive error 12030 on every seat). A close the room sent stays final.

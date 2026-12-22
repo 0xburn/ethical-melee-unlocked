@@ -756,7 +756,14 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
                          line_ms > 0 && older_ms > 0 && line_ms - older_ms < 5 * 60 * 1000;
     const auto* sender = public_chat_player(*it, d);
     const int main = it->main >= 0 ? it->main : sender && sender->main >= 0 ? sender->main : it->mine && d.me.main >= 0 ? d.me.main : launcher::yglobby::main_of_user(it->sender);
-    const double body_h = chat_body_h(it->body, content_w);
+    // "(translated)" / "(edited)" after the last word, or on a line of its own when that line is full (it was drawn over
+    // the words, 12-22).
+    const bool was_edited = edited_ids.count(it->id) != 0, was_translated = translated_ids.count(it->id) != 0;
+    const std::wstring note = was_translated ? (was_edited ? L"(edited, translated)" : L"(translated)") : was_edited ? L"(edited)" : L"";
+    const double note_w = note.empty() ? 0 : text_w(dc, g_f11, note) * 96.0 / dpi() + 2;
+    const std::pair<double, double> body_end = note.empty() ? std::pair<double, double>{} : chat_body_end(it->body, content_w);
+    const bool note_wraps = !note.empty() && body_end.first + 5 + note_w > content_w;
+    const double text_h = chat_body_h(it->body, content_w), body_h = text_h + (note_wraps ? 15 : 0);
     const auto reacts = launcher::yglobby::reactions(it->id);
     const double chips_h = reacts.empty() ? 0 : 28;   // a row of reaction chips under the message
     const double head_h = grouped ? 0 : 21 + ry, h = head_h + body_h + (grouped ? 2 : 9) + chips_h;
@@ -836,13 +843,8 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
         if (t1 > t0) hit(R(x - 6, t0, right - x + 12, t1 - t0), A_REACT_LINE, line_i);
       }
       chat_body_draw(dc, it->body, content_x, by, content_w);
-      if (edited_ids.count(it->id) || translated_ids.count(it->id)) {   // as Discord: small and dim after the last word
-        const std::wstring note = translated_ids.count(it->id) ? (edited_ids.count(it->id) ? L"(edited, translated)" : L"(translated)") : L"(edited)";
-        const auto [ex, ey] = chat_body_end(it->body, content_w);
-        const double nw2 = text_w(dc, g_f11, note) * 96.0 / dpi() + 2;
-        const bool wrap = ex + 5 + nw2 > content_w;
-        tx(dc, note, wrap ? content_x + content_w - nw2 : content_x + ex + 5, by + ey + 2, g_f11, P.dim, nw2);
-      }
+      if (!note.empty())   // as Discord: small and dim
+        tx(dc, note, note_wraps ? content_x : content_x + body_end.first + 5, note_wraps ? by + text_h : by + body_end.second + 2, g_f11, P.dim, note_w);
       if (!reacts.empty()) {   // the chips: emoji and count, yours outlined; click toggles yours, hover names who reacted
         double cx = content_x; const double cy = by + body_h + 3;
         for (const auto& rx : reacts) {

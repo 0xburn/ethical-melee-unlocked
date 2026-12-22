@@ -119,6 +119,7 @@ class Session {
       local_hover_sent_ = local_hover_; local_hover_has_sent_ = true;
       local_hover_pending_ = false; local_hover_sent_at_ = now;
     }
+    if (rules_x_want_ok_ && is_host() && lobby_open() && !rules_x_frozen_ok_) set_rules_x(rules_x_want_);
     // The host's items and damage go before anything queued with them (a Start right after a change), and
     // again every few seconds so a player who joins later has them before the next Start.
     if (!doubles() && is_host() && rules_x_mine_ok_ && lobby_open() && (rules_x_sent_at_ == 0 || now >= rules_x_sent_at_ + kRulesXMs)) {
@@ -148,7 +149,7 @@ class Session {
     host_connection_ = connection;
     rules_x_ok_ = false;
     rules_x_revision_ = 0;
-    rules_x_mine_ok_ = false;
+    rules_x_mine_ok_ = rules_x_want_ok_ = false;
     rules_x_acks_.clear();
     rules_x_frozen_ok_ = false;
     rules_x_from_.clear();
@@ -324,7 +325,11 @@ class Session {
   struct RoomParticipant { std::string connection, id; };
   static bool rules_x_valid(const RulesX& x) { return mu_lobby_rules_x_ok(x.data()); }
   bool set_rules_x(const RulesX& x) {
-    if (doubles() || !is_host() || !lobby_open() || rules_x_frozen_ok_ || !rules_x_valid(x)) return false;
+    if (doubles() || !is_host() || !rules_x_valid(x)) return false;
+    // A match still on in the room (also a leftover one being ended): kept, and set when the lobby is open again (due).
+    // The select says each setting once; one refused here was lost, and Start waited on RulesSync for good (12-22).
+    rules_x_want_ok_ = !lobby_open() || rules_x_frozen_ok_;
+    if (rules_x_want_ok_) { rules_x_want_ = x; return false; }
     if (rules_x_mine_ok_ && x == rules_x_mine_) return true;
     rules_x_mine_ = x;
     rules_x_mine_ok_ = true;
@@ -992,6 +997,8 @@ class Session {
   std::vector<RoomParticipant> room_participants_;
   RulesX rules_x_{}, rules_x_mine_{};
   RulesX rules_x_frozen_{};
+  RulesX rules_x_want_{};
+  bool rules_x_want_ok_ = false;
   bool rules_x_ok_ = false, rules_x_mine_ok_ = false, rules_x_frozen_ok_ = false;
   int64_t rules_x_revision_ = 0, rules_x_frozen_revision_ = 0;
   std::map<std::string, RulesXAck> rules_x_acks_;

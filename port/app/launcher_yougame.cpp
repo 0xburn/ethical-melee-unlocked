@@ -930,12 +930,16 @@ static long long pc_now() {   // MELEE_LAUNCHER_TEST_CLOCK=<seconds> (tests only
 }
 long long server_now() { return pc_now() + g_clock_skew.load(std::memory_order_relaxed); }
 void note_server_time(void* request) {
+#ifdef _WIN32
   SYSTEMTIME st{}; DWORD len = sizeof st;
   if (!request || !WinHttpQueryHeaders((HINTERNET)request, WINHTTP_QUERY_DATE | WINHTTP_QUERY_FLAG_SYSTEMTIME, WINHTTP_HEADER_NAME_BY_INDEX, &st, &len, WINHTTP_NO_HEADER_INDEX)) return;
   FILETIME ft{};
   if (!SystemTimeToFileTime(&st, &ft)) return;
   const long long server = (long long)((((ULONGLONG)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 10000000ull);
   g_clock_skew.store(launcher::room_sharing::clock_skew(server, pc_now()), std::memory_order_relaxed);
+#else
+  (void)request;   // the Linux and Mac launchers read no marks from the shared world
+#endif
 }
 int site_get(const std::string& path, std::string* body) {
   try { const Reply r = site("GET", path, ""); if (body) *body = r.body; return r.status; } catch (...) { return 0; }

@@ -3,6 +3,7 @@
 // receiving side predicts from. Header only, no host services: the unit test includes it alone.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -20,14 +21,19 @@ constexpr int kMaxEntries = 8;
 constexpr int kMessageBytes = 4 + 1 + kPadBytes;
 
 // Sticks cleaned as the online pad code cleans them before a pad is used and sent (mu_online.c
-// clean_stick): a resting stick reads as exactly zero, and inside the radius-80 circle an axis inside
+// clean_stick, the same float steps): the game's clamp to the radius-80 circle, then each axis inside
 // Melee's deadzone (22 or less) reads as zero, so a change the game ignores never counts as one.
 inline void clean_stick(uint8_t* px, uint8_t* py) {
-  const int x = (int8_t)*px, y = (int8_t)*py;
-  if (x >= -2 && x <= 2 && y >= -2 && y <= 2) { *px = *py = 0; return; }
-  if (x * x + y * y > 80 * 80) return;
-  if (x >= -22 && x <= 22) *px = 0;
-  if (y >= -22 && y <= 22) *py = 0;
+  int8_t x = (int8_t)*px, y = (int8_t)*py;
+  const float r = std::sqrt(((float)x * (float)x) + ((float)y * (float)y));
+  if (r > 80.0f) {
+    const float nx = ((float)x * 80.0f) / r, ny = ((float)y * 80.0f) / r;
+    x = (int8_t)nx;
+    y = (int8_t)ny;
+  }
+  if (x >= -22 && x <= 22) x = 0;
+  if (y >= -22 && y <= 22) y = 0;
+  *px = (uint8_t)x; *py = (uint8_t)y;
 }
 inline void clamp_rest(uint8_t pad[kPadBytes]) {
   clean_stick(&pad[2], &pad[3]);

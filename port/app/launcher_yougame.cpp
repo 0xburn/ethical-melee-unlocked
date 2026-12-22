@@ -936,10 +936,11 @@ void note_server_time(void* request) {
   FILETIME ft{};
   if (!SystemTimeToFileTime(&st, &ft)) return;
   const long long server = (long long)((((ULONGLONG)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 10000000ull);
-  g_clock_skew.store(launcher::room_sharing::clock_skew(server, pc_now()), std::memory_order_relaxed);
 #else
-  (void)request;   // the Linux and Mac launchers read no marks from the shared world
+  const long long server = request ? WinHttpServerDate((HINTERNET)request) : 0;   // port/linux/compat, the Mac's too
+  if (server <= 0) return;
 #endif
+  g_clock_skew.store(launcher::room_sharing::clock_skew(server, pc_now()), std::memory_order_relaxed);
 }
 int site_get(const std::string& path, std::string* body) {
   try { const Reply r = site("GET", path, ""); if (body) *body = r.body; return r.status; } catch (...) { return 0; }

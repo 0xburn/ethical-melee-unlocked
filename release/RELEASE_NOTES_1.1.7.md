@@ -6,4 +6,4 @@ Linux: download `MeleeUnlocked-1.1.7-linux-x86_64.tar.gz`, extract it, and run `
 
 ## Fixes
 
-- **Akaneia and ACE in friends rooms:** the fighters a mod adds, like Wolf, Diddy Kong and Charizard, now work in friends rooms. Before, picking one left the room waiting and Start never worked. Everyone in the room needs the same mod and 1.1.7.
+- **Akaneia in friends rooms:** the fighters Akaneia adds, like Wolf, Diddy Kong and Charizard, now work in friends rooms. Before, picking one left the room waiting and Start never worked. Everyone in the room needs Akaneia on and 1.1.7.

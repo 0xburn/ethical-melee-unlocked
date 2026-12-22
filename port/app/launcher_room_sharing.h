@@ -97,13 +97,14 @@ inline json make_open(const std::string& code, int64_t now, const std::string& m
       players < 1 || players >= size) return json::array();
   return json::array({code, now, mode, size, players, ::yougame::friends_room_contract::is_home_room(home) ? home : std::string()});
 }
-struct OpenRoom { std::string code, mode, home; int size = 0, players = 0; };
+// user: whose entry it was read from (open:<user>), the room's host.
+struct OpenRoom { std::string code, mode, home; int size = 0, players = 0; std::string user; };
 inline bool parse_open(const json& value, int64_t now, OpenRoom* out) {
   if (!out || !value.is_array() || value.size() != 6 || !value[5].is_string() || !value[0].is_string() || !value[1].is_number_integer() ||
       !value[2].is_string() || !value[3].is_number_integer() || !value[4].is_number_integer()) return false;
   const double at = value[1].get<double>(), size = value[3].get<double>(), players = value[4].get<double>();
   if (at < 0 || (double)now - at >= 150 || at - (double)now >= 60 || size < 2 || size > 8 || players < 1 || players >= size) return false;
-  const OpenRoom room{value[0].get<std::string>(), value[2].get<std::string>(), value[5].get<std::string>(), (int)size, (int)players};
+  const OpenRoom room{value[0].get<std::string>(), value[2].get<std::string>(), value[5].get<std::string>(), (int)size, (int)players, {}};
   if (make_open(room.code, now, room.mode, room.size, room.players).empty() ||
       (!room.home.empty() && !::yougame::friends_room_contract::is_home_room(room.home))) return false;
   *out = room;

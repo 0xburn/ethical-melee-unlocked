@@ -519,6 +519,7 @@ lobby.alone = Suche nach Spielern. Andere erscheinen, wenn sie ebenfalls auf Onl
 @Play Melee = Melee spielen
 @Play {} = {} spielen
 @Play starts = Der Spielen-Knopf startet
+@Public room open = Öffentlicher Raum offen
 @All mods... = Alle Mods...
 @Play unranked = Ungewertet spielen
 @Play ranked = Gewertet spielen

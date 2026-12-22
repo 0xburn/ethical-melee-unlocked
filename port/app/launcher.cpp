@@ -4187,6 +4187,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           PostMessageW(g_main, WM_APP_YOUGAME, 0, 0);
         }).detach();
       }
+      for (const auto& note : launcher::yougame::take_public_notes()) log_line("yougame: %s", note.c_str());
       for (const auto& note : launcher::yglobby::listing_notes()) {
         log_line("%s", note.log.c_str());
         if (note.missing) launcher::skin::toast_text(L"YouGame's own list leaves your room out, so your launcher shares it. Players see it on 1.1.6 or newer.");

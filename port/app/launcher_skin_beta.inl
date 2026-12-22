@@ -317,9 +317,11 @@ double join_card(HDC dc, const launcher::yglobby::Data& d, const SeenRoom& seen,
   rs7_join_face(dc, x, y, w, kJoinCardH + extra);
   double hx = x + 10;
   if (g_chat_times) hx += tx(dc, clock_text(seen.at), hx, y + 8, g_f12, P.dim) * 96.0 / dpi() + 6;
-  const std::wstring host = r->host.empty() ? r->name : r->host;
-  hx += tx(dc, host, hx, y + 8, g_f13b, RGB(255, 255, 255), x + w - 10 - hx) * 96.0 / dpi();
-  tx(dc, L" is hosting", hx, y + 8, g_f13, P.text2, std::max(1.0, x + w - 10 - hx));
+  if (r->host.empty()) tx(dc, L10(L"Public room open"), hx, y + 8, g_f13b, RGB(255, 255, 255), x + w - 10 - hx);   // YouGame names no host
+  else {
+    hx += tx(dc, r->host, hx, y + 8, g_f13b, RGB(255, 255, 255), x + w - 10 - hx) * 96.0 / dpi();
+    tx(dc, L" is hosting", hx, y + 8, g_f13, P.text2, std::max(1.0, x + w - 10 - hx));
+  }
   tx(dc, r->name, x + 10, y + 26, g_f13b, RGB(255, 255, 255), w - 20);
   for (size_t i = 0; i < rows.size(); ++i) words_line(dc, rows[i], x + 10, y + 45 + 16 * i, x + w - 10);
   double dx = x + 12;

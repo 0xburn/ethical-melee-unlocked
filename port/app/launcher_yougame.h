@@ -134,6 +134,7 @@ int site_get(const std::string& path, std::string* body);
 // 30 s or more off. A virtual machine 16 hours ahead threw every shared room away as old (12-22).
 void note_server_time(void* request);
 long long server_now();
+std::vector<std::string> take_public_notes();   // what YouGame answered about each public room asked for, for the log
 // A public YouGame endpoint that does not need a player session. Never throws; 0 means no response.
 int site_public_get(const std::string& path, std::string* body);
 // The bridge: started once, it answers until the launcher exits. A new launch token per game start;

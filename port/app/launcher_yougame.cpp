@@ -80,6 +80,8 @@ std::wstring g_web_base;   // the browser view's folder; each YouGame site has i
 int g_app_choice = -1;
 
 std::mutex g_mutex;
+std::vector<std::string> g_public_notes;   // take_public_notes
+bool test_notes() { static const bool on = std::getenv("MELEE_TEST_ROOM_NOTES") != nullptr; return on; }   // tests: private rooms too
 // Production (owner 11-20: YouGame moved Melee Unlocked to production; staging had no test build of a new
 // release, so its searches said "Test build not available"). launcher.ini yougame_env=staging switches back.
 Env g_env = kProduction;
@@ -923,6 +925,7 @@ bool resume_web(std::string* why) {
 }
 
 // A read with the launcher's own YouGame sign-in (its web view), for the Multiplayer Lobby page. Never throws.
+std::vector<std::string> take_public_notes() { std::lock_guard<std::mutex> lock(g_mutex); return std::exchange(g_public_notes, {}); }
 static std::atomic<long long> g_clock_skew{0};
 static long long pc_now() {   // MELEE_LAUNCHER_TEST_CLOCK=<seconds> (tests only): this PC's clock is that far ahead
   static const long long off = [] { const char* v = std::getenv("MELEE_LAUNCHER_TEST") ? std::getenv("MELEE_LAUNCHER_TEST_CLOCK") : nullptr; return v ? std::atoll(v) : 0; }();
@@ -1636,6 +1639,20 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
         if (answer.is_object() && answer.count(key)) result[key] = answer[key];
       return result;
     };
+    // What YouGame said about a public room beside the ticket itself (TheOP 12-22: one account's public rooms are left out of
+    // the list and nothing anywhere said why). Names and short plain values only: never the ticket, addresses or the player.
+    const auto note_public = [](const json& answer, const std::string& code) {
+      if (!answer.is_object()) return;
+      std::string said;
+      for (const auto& field : answer.items()) {
+        const std::string& key = field.key(); const json& v = field.value();
+        if (key == "ticket" || key == "url" || key == "ice" || key == "player" || key == "name" || key == "server" || key == "direct" || key == "room") continue;
+        said += (said.empty() ? "" : ", ") + key + "=" + (v.is_boolean() || v.is_number() || v.is_null() ? v.dump() : v.is_string() && v.get<std::string>().size() <= 24 ? v.get<std::string>() : v.is_object() ? "{..}" : v.is_array() ? "[..]" : "(text)");
+      }
+      std::lock_guard<std::mutex> lock(g_mutex);
+      g_public_notes.push_back("public room " + code + ": YouGame answered " + (said.empty() ? "nothing more" : said));
+      if (g_public_notes.size() > 20) g_public_notes.erase(g_public_notes.begin());
+    };
     // Watching a friend's Friends room match (sdk.md "Watch a live match"): the site's watch ticket for that room.
     if (type == "liveWatch") {
       const std::string room = q.count("room") && q["room"].is_string() ? q["room"].get<std::string>() : std::string();
@@ -1684,7 +1701,9 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
       // Launcher copies have no YouGame links of their own (the app's): said on the ticket for YouGame, and by
       // the game to the other seats (its word), so every seat of its match connects over direct UDP.
       body["links"] = false;
-      json result = ticket_result(parse_or_empty(backend.ticket(body.dump())));
+      const json said = parse_or_empty(backend.ticket(body.dump()));
+      if (body.value("public", false) || test_notes()) note_public(said, code);
+      json result = ticket_result(said);
       if (!result.count("room") || !result["room"].is_string()) result["room"] = code;
       return reply(200, {{"ok", true}, {"result", result}});
     }
@@ -1734,6 +1753,7 @@ BridgeReply handle(const HttpRequest& request, const std::vector<std::string>& t
       if (!q.count("mode")) body.erase("mode");
 
       const json answer = parse_or_empty(backend.ticket(body.dump()));
+      if (body.value("public", false) || (test_notes() && body.count("room"))) note_public(answer, body.value("room", std::string()));
       json result = json::object();
       for (const char* key : {"url", "ticket", "room", "queue", "rating", "rank", "ice", "server", "direct", "player",
                               "bestOf", "winsRequired", "rulesVersion", "reason"})

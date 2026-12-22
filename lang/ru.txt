@@ -519,6 +519,7 @@ lobby.alone = Поиск игроков. Другие появятся, когд
 @Play Melee = Играть в Melee
 @Play {} = Играть в {}
 @Play starts = Кнопка «Играть» запускает
+@Public room open = Открыта общая комната
 @All mods... = Все моды...
 @Play unranked = Играть без рейтинга
 @Play ranked = Играть рейтинговый

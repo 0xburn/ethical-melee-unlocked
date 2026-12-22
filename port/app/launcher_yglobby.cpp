@@ -299,7 +299,10 @@ void add_unlisted_rooms(Data& data) {   // after YouGame's own list, so its row 
     const json world = in ? json::parse(in, nullptr, false) : json();
     launcher::room_sharing::OpenRoom room;
     if (world.is_object()) for (const auto& e : world.items())
-      if (launcher::room_sharing::parse_open(e.value(), (long long)world_now(), &room)) shared.push_back(room);
+      if (launcher::room_sharing::parse_open(e.value(), (long long)world_now(), &room)) {
+        room.user = e.key().rfind("open:", 0) == 0 ? e.key().substr(5) : std::string();
+        shared.push_back(room);
+      }
     if (world.is_object() && world.count("lobby:other")) {   // another player's lobby entry: its launcher room and its game's room
       launcher::room_sharing::Room theirs;
       const std::string party = launcher::room_sharing::party_of(world["lobby:other"]);
@@ -315,7 +318,7 @@ void add_unlisted_rooms(Data& data) {   // after YouGame's own list, so its row 
   for (const auto& r : data.rooms) { std::string code; for (wchar_t c : r.code) code += c < 128 ? (char)c : '?'; listed.insert(code); }
   for (const auto& entry : launcher::room_sharing::unlisted(shared, listed)) {
     Room x; x.shared = true;
-    x.code = wide(entry.code); x.name = L"Friends room"; x.home = wide(entry.home); x.native_mode = wide(entry.mode);
+    x.code = wide(entry.code); x.name = L"Friends room"; x.home = wide(entry.home); x.owner = entry.user; x.native_mode = wide(entry.mode);
     x.size = entry.size; x.players = entry.players; x.supported = true;
     x.mode = entry.mode == "squad" ? 1 : entry.mode == "singles" ? 0 : 2;
     data.rooms.push_back(std::move(x));
@@ -349,6 +352,10 @@ void add_shared_room_members(Data& data) {
     const std::string folded_code = lobby_code::fold(code);
     std::set<std::string> seen;
     room.member_names.clear();
+    if (room.shared && room.host.empty() && !room.owner.empty()) {   // TheOP 12-22: "Friends room is hosting Friends room"
+      const auto name = names.find(lobby_code::fold(room.owner));
+      room.host = name == names.end() ? wide(room.owner) : name->second;
+    }
     if (!room.host.empty()) {
       std::string host;
       for (wchar_t c : room.host) host += c < 128 ? (char)c : '?';
@@ -571,7 +578,7 @@ bool visit_mains_world(bool staging, const std::string& version) {
         std::vector<launcher::room_sharing::OpenRoom> open;
         launcher::room_sharing::OpenRoom room;
         if (st.is_object()) for (auto e = st.begin(); e != st.end(); ++e)
-          if (e.key().rfind("open:", 0) == 0 && e.key() != key && launcher::room_sharing::parse_open(e.value(), unix_s, &room)) open.push_back(room);
+          if (e.key().rfind("open:", 0) == 0 && e.key() != key && launcher::room_sharing::parse_open(e.value(), unix_s, &room)) { room.user = e.key().substr(5); open.push_back(room); }
         if (!me.empty()) {
           const json have = st.is_object() && st.count(key) ? st[key] : json();
           if (want.empty() ? have.is_array() && !have.empty() : true) {   // renewed every visit while it stands
@@ -579,7 +586,7 @@ bool visit_mains_world(bool staging, const std::string& version) {
             if (WinHttpWebSocketSend(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, (PVOID)text.data(), (DWORD)text.size()) == NO_ERROR)
               for (int i = 0; i < 20 && receive(msg); ++i) { const json m = json::parse(msg, nullptr, false); if (m.is_object() && m.value("t", std::string()) == "ack") break; }
           }
-          if (launcher::room_sharing::parse_open(want, unix_s, &room)) open.push_back(room);
+          if (launcher::room_sharing::parse_open(want, unix_s, &room)) { room.user = me; open.push_back(room); }
         }
         std::lock_guard<std::mutex> lock(g_open_mx); g_open_rooms = std::move(open);
       }

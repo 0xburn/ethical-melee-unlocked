@@ -519,6 +519,7 @@ lobby.alone = プレイヤーを検索中です。相手もオンラインにす
 @Play Melee = Meleeをプレイ
 @Play {} = {}をプレイ
 @Play starts = プレイボタンで起動
+@Public room open = 公開部屋が開いています
 @All mods... = すべてのMod...
 @Play unranked = カジュアルでプレイ
 @Play ranked = ランクマッチでプレイ

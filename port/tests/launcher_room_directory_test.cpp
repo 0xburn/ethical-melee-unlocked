@@ -129,6 +129,7 @@ int main() {
     rs::OpenRoom r;
     assert(rs::parse_open(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 1, home), 5100, &r) && r.size == 6 && r.players == 1 && r.home == home);
     assert(rs::parse_open(rs::make_open("m0aaaaaa1234", 5000, "mu-launcher", 8, 3), 5010, &r) && r.home.empty());
+    assert(r.user.empty());   // the host is the entry's own key (open:<user>), never something the entry says
     assert(!rs::parse_open(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 1), 5150, &r));          // old
     assert(!rs::parse_open(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 1), 4900, &r));          // from the future
     assert(rs::make_open("roomaaaa1234", 5000, "ffa", 6, 6).empty() && rs::make_open("bad code", 5000, "ffa", 6, 1).empty() &&

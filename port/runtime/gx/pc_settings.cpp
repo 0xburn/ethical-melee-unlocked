@@ -3121,6 +3121,12 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   // of key order, then save separate values so future online changes leave offline play alone.
   if (!offline_delay_frames_seen) options.offline_delay_frames = slippi::online::config().delay;
   RenderOptions::live_offline_delay_frames() = options.offline_delay_frames;
+  // The lag test measures the game itself: the player's added delay read as the game being slower than Slippi, whose
+  // delay the Lossless Adapter Manager turns off for its test. This launch only; the saved choice stays.
+  if (options.lossless_lag_test || std::getenv("MELEE_LAG_TEST")) {
+    if (options.offline_delay) host::log("lag test: the offline input delay of %d frames is off for this launch", options.offline_delay_frames);
+    RenderOptions::live_offline_delay() = false;
+  } else if (options.offline_delay) host::log("input delay: %d frames added offline", options.offline_delay_frames);
   host::early_input::set_enabled(options.early_inputs);
   slippi::online::set_skip_wii_matches(options.skip_wii_matches);
   host::late_read::set_enabled(options.online_late_read);

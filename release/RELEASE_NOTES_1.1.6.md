@@ -6,6 +6,8 @@ Linux: download `MeleeUnlocked-1.1.6-linux-x86_64.tar.gz`, extract it, and run `
 
 ## Fixes
 
+- **Friends rooms, can't connect:** after an update, YouGame could refuse your room, so you couldn't create one and a friend who typed your code couldn't join. The game now finds a room that works for both of you.
 - **Public rooms:** some players' public rooms never appeared in YouGame's list. When that happens, your launcher now shows your room to everyone else on 1.1.6 or newer, and friends can still type your player code.
 - **GameCube adapter:** the game no longer crashes after an adapter is unplugged, reset or loses its connection.
 - **Match start:** a player whose character the game has no data for no longer crashes the match. That port plays empty.
+- **Chat:** "(translated)" no longer covers the message.

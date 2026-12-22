@@ -251,6 +251,10 @@ void party_game_closed() {
   launcher::room::game_ended();
 }
 void yglobby_tick() {
+#ifndef __APPLE__
+  // Beside lobby-now.json, the room this PC's game is in. The folder can be chosen after start-up.
+  if (static std::string dir; dir != g_dir) { dir = g_dir; yg::set_board_file(wide(g_dir + "/User/lobby-board.txt")); }
+#endif
   std::vector<RoomLaunch> due;
   { std::lock_guard<std::mutex> lock(g_room_mutex); due.swap(g_room_launches); }
   for (const auto& l : due) room_launch_now(l.variant, l.code, l.host, l.ready);
@@ -260,7 +264,6 @@ void yglobby_init() {
 #ifdef __APPLE__
   launcher::room::init({room_available, room_launch, [] { core::wake(); }, MELEE_PORT_VERSION, g_dir});
 #else
-  yg::set_board_file(wide(g_dir + "/User/lobby-board.txt"));   // beside lobby-now.json, the room this PC's game is in
   launcher::room::init({room_available, room_launch, [] { core::wake(); }, MELEE_PORT_VERSION, g_dir,
                         [] { return yg::hosted_friends_room(); }, {}});
 #endif

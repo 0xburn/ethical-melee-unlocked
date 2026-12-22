@@ -159,7 +159,7 @@ void run(bool public_room, bool creating) {
     HINTERNET socket = WinHttpWebSocketCompleteUpgrade(upgrade.handle, 0);
     if (!socket) throw std::runtime_error("YouGame refused the room connection.");
     live_socket = socket;
-#ifdef __APPLE__
+#ifndef _WIN32
     // The upgrade's one-second read timeout would disconnect a quiet party.
     // Closing the handle on leave wakes the receiver even when nobody sends.
     DWORD idle_timeout = 0;

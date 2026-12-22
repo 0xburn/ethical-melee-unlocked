@@ -1008,14 +1008,30 @@ static const u8* early_pad(int count, int frame, int latest)
 
 #include "mu_online_prediction.inc"
 
+/* One stick's axes inside Melee's deadzone read as zero (12-21, Devenjuice at 100 ms: one stick change in six
+ * moved only inside it, and each still cost a rollback). Fighters zero any axis at or under 0.2875 of the game's
+ * 80-unit scale (fighter.c, ftCommonData's stick deadzones) after HSD_PadClamp, which rescales a stick outside
+ * its radius-80 circle; inside the circle the clamp leaves both axes as they are, so an axis of 22 or less is
+ * zeroed only there and fighters see the same input. Both machines play the cleaned pad: the sender cleans
+ * it before using and sending it (early_input_rules.h clamp_rest does the same). */
+static void clean_stick(s8* x, s8* y)
+{
+    const int ax = *x, ay = *y;
+    if (ax >= -2 && ax <= 2 && ay >= -2 && ay <= 2) {
+        *x = *y = 0;
+        return;
+    }
+    if (ax * ax + ay * ay > 80 * 80) {
+        return;
+    }
+    if (ax >= -22 && ax <= 22) *x = 0;
+    if (ay >= -22 && ay <= 22) *y = 0;
+}
+
 static void clamp_stick_at_rest(PADStatus* pad)
 {
-    if (pad->stickX >= -2 && pad->stickX <= 2 && pad->stickY >= -2 && pad->stickY <= 2) {
-        pad->stickX = pad->stickY = 0;
-    }
-    if (pad->substickX >= -2 && pad->substickX <= 2 && pad->substickY >= -2 && pad->substickY <= 2) {
-        pad->substickX = pad->substickY = 0;
-    }
+    clean_stick(&pad->stickX, &pad->stickY);
+    clean_stick(&pad->substickX, &pad->substickY);
 }
 
 int mu_online_pad_renew(PADStatus* stat)

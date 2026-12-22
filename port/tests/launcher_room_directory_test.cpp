@@ -79,7 +79,7 @@ int main() {
   const auto home = ::yougame::friends_room_contract::home_room("FOX#779");
   const std::string key = "friends-lobby-2:test";
   const auto recovered = ::yougame::friends_room_contract::admission_home(home, key);
-  const auto same = ::yougame::friends_room_contract::same_admission_home;
+  const auto same = [](const std::string& actual, const std::string& requested, const std::string& k) { return ::yougame::friends_room_contract::same_admission_home(actual, requested, k); };
   assert(!recovered.empty() && recovered != home);
   assert(same(home, home, key) && same(recovered, home, key));
   assert(!same(recovered, home, key + "other") && !same(recovered, "", key));
@@ -124,6 +124,18 @@ int main() {
     assert(!rs::parse_open(json::parse(R"(["roomaaaa1234",5000,"ffa",6,1,"not a home"])"), 5000, &r));
     const auto rows = rs::unlisted({{"ROOMAAAA1234", "ffa", "", 6, 1}, {"roombbbb1234", "ffa", "", 6, 1}, {"roombbbb1234", "ffa", "", 6, 2}}, {"roomaaaa1234"});
     assert(rows.size() == 1 && rows[0].code == "roombbbb1234");   // YouGame's row wins, and one row a room
+  }
+  {   // the codes a player's room is held under when YouGame refuses the first: host and friend agree, none repeats
+    namespace c = ::yougame::friends_room_contract;
+    const std::string mine = c::home_room("FOX#779"), k = "friends-lobby-2:mu-any-p2";
+    const auto copies = c::admission_copies(mine, k, "1.1.6");
+    assert(copies.size() == 4 && copies[0] == c::admission_home(mine, k) && copies == c::admission_copies(mine, k, "1.1.6"));
+    assert(std::set<std::string>(copies.begin(), copies.end()).size() == 4);
+    const auto later = c::admission_copies(mine, k, "1.1.7");
+    assert(later[2] == copies[2] && later[3] != copies[3]);       // versions of one kind meet; the last is one version's own
+    for (const auto& copy : copies) assert(c::valid_code(copy) && c::same_admission_home(copy, mine, k, "1.1.6"));
+    assert(!c::same_admission_home(copies[1], c::home_room("FOX#780"), k, "1.1.6"));
+    assert(c::admission_copies("notahome1234", k, "1.1.6").empty());   // a room's own code has no other
   }
   const auto public_room = launcher::room_sharing::make_entry(true, true, "public1234", 1000, 4, "singles");
   assert(public_room.size() == 5 && public_room[4] == true);

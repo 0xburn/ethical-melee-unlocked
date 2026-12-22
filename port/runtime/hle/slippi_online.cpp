@@ -4463,7 +4463,7 @@ void typed_join_tick() {
   std::string here = !view.room.empty() ? view.room : !lobby.room.empty() ? lobby.room : yougame::friends::lobby.room();
   for (char& c : here) c = (char)std::tolower((unsigned char)c);
   const std::string expected = t.at_home ? home : t.room;
-  if (!yougame::friends_room_contract::same_admission_home(here, expected, yougame::friends_lobby_compatibility())) {
+  if (!yougame::friends_room_contract::same_admission_home(here, expected, yougame::friends_lobby_compatibility(), yougame::build_version())) {
     // Somewhere else on the player's own choice (they left, joined another): this entry is done.
     if (!here.empty() && t.since) stop();
     return;

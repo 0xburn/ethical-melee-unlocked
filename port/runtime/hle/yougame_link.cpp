@@ -5396,7 +5396,7 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
     {
       std::lock_guard<std::mutex> lock(g_mutex);
       if (g_parked_lobby && (lobby_room.empty() ||
-          friends_room_contract::same_admission_home(g_parked_lobby->code, lobby_room, lobby_key)))
+          friends_room_contract::same_admission_home(g_parked_lobby->code, lobby_room, lobby_key, build_version())))
         parked = std::move(g_parked_lobby);
       else other = std::move(g_parked_lobby);
     }
@@ -5785,44 +5785,47 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
     // Old launcher holds advertised maxLocalPlayers=2 rather than the Friends v2
     // join ticket's 1. Some of their keyed copies are also pinned to the old profile.
     // Both the host and guest compute the same copy for the corrected admission profile.
-    std::string keyed = friends_room_contract::admission_home(room_code, lobby_key);
-    // A 1.1.3 or 1.1.4 host holds a public room as this second copy (later hosts open a new room each time): a friend
-    // goes there when the public list has it, else to the usual copy.
-    const std::string public_keyed = friends_room_contract::admission_home(room_code, lobby_key + ":public");
-    if (!keyed.empty() && !public_keyed.empty()) {
-      if (!search.lobby_room.empty()) {
-        const json view = json::parse(lobby_view_json(), nullptr, false);
-        if (view.is_object() && view.count("rooms") && view["rooms"].is_array())
-          for (const auto& r : view["rooms"])
-            if (r.is_object()) {
-              std::string c = r.value("code", std::string());
-              for (char& ch : c) ch = (char)std::tolower((unsigned char)ch);
-              std::string want = public_keyed;
-              for (char& ch : want) ch = (char)std::tolower((unsigned char)ch);
-              if (c == want) { keyed = public_keyed; break; }
-            }
-      }
+    std::vector<std::string> copies = friends_room_contract::admission_copies(room_code, lobby_key, build_version());
+    const std::string own_room = room_code;
+    const bool own = search.lobby_room.empty();
+    if (!own && !copies.empty()) {
+      // A 1.1.3 or 1.1.4 host holds a public room as a copy of its own (later hosts open a new room each time): a friend
+      // goes there when the public list has it, else through the usual copies.
+      const std::string public_keyed = friends_room_contract::admission_home(room_code, lobby_key + ":public");
+      const json view = json::parse(lobby_view_json(), nullptr, false);
+      if (view.is_object() && view.count("rooms") && view["rooms"].is_array())
+        for (const auto& r : view["rooms"])
+          if (r.is_object() && lobby_code::fold(r.value("code", std::string())) == lobby_code::fold(public_keyed)) {
+            copies.insert(copies.begin(), public_keyed);
+            break;
+          }
     }
-    if (!keyed.empty()) {
-      const bool own = search.lobby_room.empty();
+    // Owner 12-12 ("The lobby closed" on Create room; it should always open at once): last, the host holds a fresh room
+    // of this session's own (no other build ever set it up), so Create room always opens. Invites carry its code. (Made
+    // from the refused copy's code instead of the player's own, it was never tried: 12-22.)
+    const std::string fresh = own ? friends_room_contract::keyed_home_room(own_room, lobby_key + ":fresh:" + std::to_string(now_ms())) : std::string();
+    if (!fresh.empty()) copies.push_back(fresh);
+    if (!copies.empty()) {
       const std::string first_error = error;
-      host::log("friends lobby: room %s is set up for another configuration (lobby_mismatch); %s %s%s", room_code.c_str(),
-                own ? "holding this player's room as" : "trying its keyed copy", keyed.c_str(),
-                keyed == public_keyed ? " (the public copy)" : "");
-      try {
-        json again;
-        if (own) {
-          again = ticket_bridge(friends::lobby_v2_hold(lobby_key, g_friends_lobby_visibility, keyed,
-                                                       search.lobby_control ? search.lobby_control->mode() : "ffa"), 30000);
-          const std::string held = again.is_object() && again.count("room") && again["room"].is_string() ? again["room"].get<std::string>() : std::string();
-          if (held.empty()) throw std::runtime_error("YouGame did not return a Friends lobby room");
-          request = friends::lobby_v2_ticket(lobby_key, held);
-        } else {
-          request = friends::lobby_v2_ticket(lobby_key, keyed, (team_code || (search.lobby_control && search.lobby_control->mode() == "teams")) ? "teams" : "");
-          again = ticket_bridge(request, 30000);
-        }
-        const std::string next_url = again.value("url", ""), next_pass = again.value("ticket", "");
-        if ((g_broker || !next_url.empty()) && !next_pass.empty()) {
+      const std::string mode = search.lobby_control ? search.lobby_control->mode() : "ffa";
+      host::log("friends lobby: room %s is set up for another configuration (lobby_mismatch); %s", own_room.c_str(),
+                own ? "holding this player's room under another code" : "trying its other codes");
+      for (const std::string& copy : copies) {
+        if (opened || cancelled()) break;
+        const char* kind = copy == fresh ? "fresh" : "keyed";
+        try {
+          json again;
+          if (own) {
+            again = ticket_bridge(friends::lobby_v2_hold(lobby_key, g_friends_lobby_visibility, copy, mode), 30000);
+            const std::string held = again.is_object() && again.count("room") && again["room"].is_string() ? again["room"].get<std::string>() : std::string();
+            if (held.empty()) throw std::runtime_error("YouGame did not return a Friends lobby room");
+            request = friends::lobby_v2_ticket(lobby_key, held);
+          } else {
+            request = friends::lobby_v2_ticket(lobby_key, copy, (team_code || (search.lobby_control && mode == "teams")) ? "teams" : "");
+            again = ticket_bridge(request, 30000);
+          }
+          const std::string next_url = again.value("url", ""), next_pass = again.value("ticket", "");
+          if ((!g_broker && next_url.empty()) || next_pass.empty()) throw std::runtime_error("no ticket");
           url = next_url; pass = next_pass; pass_at = now_ms();
           room_code = friends::room(request);
           {
@@ -5833,38 +5836,10 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
           room->url = url; room->ticket = pass; room->code = room_code; room->ticket_request = request;
           error.clear();
           opened = room->socket->open_session(url, pass, room_code, &error, 10000, cancelled);
-          host::log("friends lobby: keyed room %s %s", room_code.c_str(), opened ? "opened" : "refused too");
-        }
-      } catch (const std::exception& e) {
-        host::log("friends lobby: keyed room %s not reached (%.120s)", keyed.c_str(), e.what());
-      }
-      // Owner 12-12 ("The lobby closed" on Create room; it should always open at once): the keyed copy can be held
-      // for another configuration too. The host then holds a fresh room of this session's own (no other build ever
-      // set it up), so Create room always opens. Invites carry its code; only finding this home by name waits.
-      if (!opened && own && !cancelled()) {
-        const std::string fresh = friends_room_contract::keyed_home_room(room_code, lobby_key + ":fresh:" + std::to_string(now_ms()));
-        try {
-          if (!fresh.empty()) {
-            json again = ticket_bridge(friends::lobby_v2_hold(lobby_key, g_friends_lobby_visibility, fresh,
-                                                              search.lobby_control ? search.lobby_control->mode() : "ffa"), 30000);
-            const std::string held = again.is_object() && again.count("room") && again["room"].is_string() ? again["room"].get<std::string>() : std::string();
-            if (!held.empty()) {
-              request = friends::lobby_v2_ticket(lobby_key, held);
-              const std::string next_url = again.value("url", ""), next_pass = again.value("ticket", "");
-              if ((g_broker || !next_url.empty()) && !next_pass.empty()) {
-                url = next_url; pass = next_pass; pass_at = now_ms();
-                room_code = friends::room(request);
-                { std::lock_guard<std::mutex> lock(g_mutex); friends::events.current_room(room_code); }
-                room->socket = std::make_unique<Socket>();
-                room->url = url; room->ticket = pass; room->code = room_code; room->ticket_request = request;
-                error.clear();
-                opened = room->socket->open_session(url, pass, room_code, &error, 10000, cancelled);
-                host::log("friends lobby: fresh room %s %s", room_code.c_str(), opened ? "opened" : "refused too");
-              }
-            }
-          }
+          host::log("friends lobby: %s room %s %s", kind, room_code.c_str(), opened ? "opened" : "refused too");
+          if (!opened && !room->socket->lobby_mismatch() && !own) break;   // full, locked or gone: that is the friend's room, and its answer
         } catch (const std::exception& e) {
-          host::log("friends lobby: fresh room not reached (%.120s)", e.what());
+          host::log("friends lobby: %s room %s not reached (%.120s)", kind, copy.c_str(), e.what());
         }
       }
       if (!opened && error.empty()) error = first_error;

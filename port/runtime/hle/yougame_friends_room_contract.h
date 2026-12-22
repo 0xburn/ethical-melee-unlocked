@@ -3,6 +3,7 @@
 #pragma once
 
 #include <cstdint>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "yougame_lobby_wire.h"
@@ -110,6 +111,17 @@ inline std::vector<std::string> admission_copies(const std::string& home, const 
   for (const std::string& key : {lobby_key, lobby_key + ":2", lobby_key + ":3", lobby_key + ":v" + version})
     if (std::string room = lobby_key.empty() ? std::string() : admission_home(home, key); !room.empty()) out.push_back(std::move(room));
   return out;
+}
+
+// The first code of the player's room that is not one of `skip` (locked by an old password), "" when none is left. Host and
+// friend are refused by the same codes, so they skip to the same one.
+inline std::string open_admission_room(const std::string& home, const std::string& lobby_key, const std::string& version,
+                                       const std::vector<std::string>& skip) {
+  std::vector<std::string> all = admission_copies(home, lobby_key, version);
+  all.insert(all.begin(), home);
+  for (const std::string& room : all)
+    if (std::find(skip.begin(), skip.end(), room) == skip.end()) return room;
+  return {};
 }
 
 inline bool same_admission_home(const std::string& actual, const std::string& requested,

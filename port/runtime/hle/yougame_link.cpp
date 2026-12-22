@@ -5389,6 +5389,7 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
   // match's finish) goes out first. A parked room whose socket closed asks for the same room again.
   std::unique_ptr<Room> parked;
   std::string lobby_room = team_code ? team_room : search.lobby_room;
+  std::string base_home;   // the player's own room this search holds or joins: its other codes are made from it
   lobby::Session::CallOff carried_call_off;   // a closed parked room's setup that never began (Options::call_off_id)
   if (lobby_route && search.lobby_control) search.lobby_control->set_matched(false);   // back in the home
   if (lobby_route) {
@@ -5492,9 +5493,10 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
         // room asked them for the old password), so a password room is a new one too.
         bool with_password;
         { std::lock_guard<std::mutex> lock(g_create_settings_mutex); with_password = !g_create_password.empty(); }
-        if (visibility != 1 && !with_password && !search.fresh_room && !friends_flow()) {
+        if (visibility != 1 && !with_password && !friends_flow()) {
           const Identity me = identity();
-          if (me.ok && !me.code.empty()) home = friends_room_contract::home_room(me.code);
+          if (me.ok && !me.code.empty()) home = base_home = friends_room_contract::home_room(me.code);
+          if (!search.locked_rooms.empty()) home = friends_room_contract::open_admission_room(base_home, lobby_key, build_version(), search.locked_rooms);
         }
         if (!home.empty()) host::log("friends lobby: holding this player's own room %s (key %s)", home.c_str(), lobby_key.c_str());
         const std::string mode = search.lobby_control ? search.lobby_control->mode() : "ffa";
@@ -5510,6 +5512,10 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
           if (!listed.empty()) {
             host::log("friends lobby: the host of %s has the public room %s; joining it", lobby_room.c_str(), listed.c_str());
             lobby_room = listed;
+          } else {
+            base_home = lobby_room;
+            if (const std::string open = friends_room_contract::open_admission_room(base_home, lobby_key, build_version(), search.locked_rooms); !open.empty())
+              lobby_room = open;
           }
         }
         // The same mode the host's hold named: the mode this lobby was armed with (Teams for a Teams code).
@@ -5789,13 +5795,16 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
     // Old launcher holds advertised maxLocalPlayers=2 rather than the Friends v2
     // join ticket's 1. Some of their keyed copies are also pinned to the old profile.
     // Both the host and guest compute the same copy for the corrected admission profile.
-    std::vector<std::string> copies = friends_room_contract::admission_copies(room_code, lobby_key, build_version());
-    const std::string own_room = room_code;
+    const std::string own_room = base_home.empty() ? room_code : base_home;
+    std::vector<std::string> copies = friends_room_contract::admission_copies(own_room, lobby_key, build_version());
+    if (const auto here = std::find(copies.begin(), copies.end(), room_code); here != copies.end()) copies.erase(copies.begin(), here + 1);
+    copies.erase(std::remove_if(copies.begin(), copies.end(), [&](const std::string& c) {
+      return std::find(search.locked_rooms.begin(), search.locked_rooms.end(), c) != search.locked_rooms.end(); }), copies.end());
     const bool own = search.lobby_room.empty();
     if (!own && !copies.empty()) {
       // A 1.1.3 or 1.1.4 host holds a public room as a copy of its own (later hosts open a new room each time): a friend
       // goes there when the public list has it, else through the usual copies.
-      const std::string public_keyed = friends_room_contract::admission_home(room_code, lobby_key + ":public");
+      const std::string public_keyed = friends_room_contract::admission_home(own_room, lobby_key + ":public");
       const json view = json::parse(lobby_view_json(), nullptr, false);
       if (view.is_object() && view.count("rooms") && view["rooms"].is_array())
         for (const auto& r : view["rooms"])
@@ -6385,13 +6394,15 @@ Match find_match(const Search& search_in, const std::function<bool()>& cancel_re
       // A password room closes the socket after letting it in (production 12-11, code 4003 "locked"): the player is
       // told and the Join box asks for the password, as a refusal at the door does (it said "Lost the connection").
       if (room->socket->room_locked()) {
-        if (lobby_route && lobby_profile == lobby::Profile::FriendsV2 && search.lobby_room.empty() && !search.fresh_room && !queued_room &&
-            !friends_flow() && !cancelled()) {
-          host::log("friends lobby: this player's own room %s is still locked by an old password; holding a new one", room_code.c_str());
+        // The player's own room, or a friend's by their player code with no password given: an old one's lock, since a
+        // password room is never made on that code any more. Both go on to its next code.
+        if (lobby_route && lobby_profile == lobby::Profile::FriendsV2 && !base_home.empty() && !queued_room && !cancelled() &&
+            join_pass_for(room_code).empty() && search.locked_rooms.size() < 6) {
+          host::log("friends lobby: room %s is still locked by an old password; trying the next code", room_code.c_str());
           Search next = search;
           next.epoch = epoch;
-          next.fresh_room = true;
-          g_next_friends_visibility = g_friends_lobby_visibility.load();
+          next.locked_rooms.push_back(room_code);
+          if (search.lobby_room.empty()) g_next_friends_visibility = g_friends_lobby_visibility.load();
           friends_setup.keep = true;
           return find_match(next, cancel_requested);
         }

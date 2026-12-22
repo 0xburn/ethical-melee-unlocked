@@ -135,6 +135,9 @@ int main() {
     assert(later[2] == copies[2] && later[3] != copies[3]);       // versions of one kind meet; the last is one version's own
     for (const auto& copy : copies) assert(c::valid_code(copy) && c::same_admission_home(copy, mine, k, "1.1.6"));
     assert(!c::same_admission_home(copies[1], c::home_room("FOX#780"), k, "1.1.6"));
+    assert(c::open_admission_room(mine, k, "1.1.6", {}) == mine && c::open_admission_room(mine, k, "1.1.6", {mine}) == copies[0]);
+    assert(c::open_admission_room(mine, k, "1.1.6", {copies[0], mine}) == copies[1]);
+    assert(c::open_admission_room(mine, k, "1.1.6", {mine, copies[0], copies[1], copies[2], copies[3]}).empty());   // the host then holds a new room
     assert(c::admission_copies("notahome1234", k, "1.1.6").empty());   // a room's own code has no other
   }
   const auto public_room = launcher::room_sharing::make_entry(true, true, "public1234", 1000, 4, "singles");

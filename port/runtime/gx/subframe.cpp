@@ -567,7 +567,7 @@ void SubFrameSolver::set_frames(const Frame* prev, const Frame* cur) {
   // step before this frame's, so the unpaired draws move as on any other tick.
   rollback_continue_ = false;
   rollback_camera_prev_.reset();
-  static const bool continue_on = [] { const char* v = std::getenv("MELEE_ROLLBACK_CONTINUE"); return !(v && *v == '0'); }();
+  const bool continue_on = rollback_continue_enabled();
   if (!cur->discontinuous) {
     has_last_camera_step_ = false;
     if (camera_previous_ && camera_current_ && camera_previous_->has_view && camera_current_->has_view &&
@@ -917,6 +917,11 @@ void add_glide(float* pos, uint64_t rows, const float o[3], float w) {
 }
 }  // namespace
 
+bool rollback_continue_enabled() {
+  static const bool on = [] { const char* v = std::getenv("MELEE_ROLLBACK_CONTINUE"); return !(v && *v == '0'); }();
+  return on;
+}
+
 // Rollback continuation (subframe.h), once per tick: each draw's position rows, the fighter group it moves with, and each
 // group's motion over the last real tick (the game's own pose of its draws in the two ticks before, found by identity).
 void SubFrameSolver::rollback_prepare() const {
@@ -1035,6 +1040,11 @@ void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) con
   if (glide_sequence_ != cur_->sequence) {
     glide_sequence_ = cur_->sequence;
     glide_t0_ = t;
+    // A rollback's tick (rollback continuation): a fighter group glides the whole jump from where it was shown to where
+    // the corrected frame has it, over the rest of the tick, instead of popping by the correction; anything else, and a
+    // jump past the glide's limit (a teleport, a respawn), as before.
+    const bool correcting = rollback_continue_ && rb_group_.size() == n;
+    glide_span_ = correcting ? std::max(0.25, 1.0 - t) : kGlideTicks;
     glide_vec_.assign(n * 3, 0.0f);
     glide_has_.assign(n, 0);
     if (shown_sequence_ + 1 == cur_->sequence && !shown_.empty() && shown_game_.size() == shown_xyz_.size()) {
@@ -1056,11 +1066,16 @@ void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) con
         matched[i] = 1;
         const float* shown = &shown_xyz_[it->offset];
         const float* game = &shown_game_[it->offset];
-        const uint32_t key = GlideGroups::key(cur_->draws[i], i);
+        const bool whole = correcting && rb_group_[i] >= 0;
+        const uint32_t key = whole ? (uint32_t)rb_group_[i] : GlideGroups::key(cur_->draws[i], i);
         for (uint64_t r = rows; r; ) {
           unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
           float g[3];
-          for (int c = 0; c < 3; ++c, ++shown, ++game) g[c] = row_glide(*shown, *game, out[i].pos[(size_t)bit * 4 + (size_t)c * 4 + 3]);
+          for (int c = 0; c < 3; ++c, ++shown, ++game) {
+            const float now = out[i].pos[(size_t)bit * 4 + (size_t)c * 4 + 3];
+            const float jump = *shown - now;
+            g[c] = whole ? (std::isfinite(jump) && std::abs(jump) >= kGlideMin ? jump : 0.0f) : row_glide(*shown, *game, now);
+          }
           groups.add(key, g);
         }
       }
@@ -1068,9 +1083,10 @@ void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) con
       bool any = false;
       for (size_t i = 0; i < n; ++i) {
         // A fighter's draws all move with it, matched last tick or not; anything else only when matched.
-        if (!shown_rows(i) || (cur_->draws[i].owner_player >= 6 && !matched[i])) continue;
+        const bool whole = correcting && rb_group_[i] >= 0;
+        if (!shown_rows(i) || (cur_->draws[i].owner_player >= 6 && !whole && !matched[i])) continue;
         float o[3];
-        if (!groups.offset(GlideGroups::key(cur_->draws[i], i), o)) continue;
+        if (!groups.offset(whole ? (uint32_t)rb_group_[i] : GlideGroups::key(cur_->draws[i], i), o)) continue;
         std::memcpy(&glide_vec_[i * 3], o, sizeof o);
         glide_has_[i] = 1; any = true;
         ++g.draws;
@@ -1079,7 +1095,7 @@ void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) con
       if (any) ++g.ticks;
     }
   }
-  const float w = (float)std::clamp(1.0 - (t - glide_t0_) / kGlideTicks, 0.0, 1.0);
+  const float w = (float)std::clamp(1.0 - (t - glide_t0_) / glide_span_, 0.0, 1.0);
   pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear();
   for (size_t i = 0; i < n; ++i) {
     const uint64_t rows = shown_rows(i);
@@ -1174,6 +1190,7 @@ bool SubFrameSolver::arrival_glide(const Frame& f, std::vector<DrawMatrices>& ou
   // Keyed by draw index: the pairing that follows keeps this frame's draws in this order.
   glide_sequence_ = f.sequence;
   glide_t0_ = 0.0;
+  glide_span_ = kGlideTicks;
   glide_vec_.swap(vec);
   glide_has_.swap(has);
   return true;
@@ -1941,12 +1958,13 @@ bool SubFrameSolver::build(double t, bool interpolate, std::vector<DrawMatrices>
         }
         routes_[i] = 10;
       }
-      if (const char* path = std::getenv("MELEE_SUBFRAME_TRACE"); path && *path) rollback_trace(path, t, out, true);
-    } else if (const char* path = std::getenv("MELEE_SUBFRAME_TRACE"); path && *path && !menus) rollback_trace(path, t, out, false);
+    }
     // Predict only: glide a reversed or stopped draw back from where the last presented frame put
     // it (MELEE_SUBFRAME_DIAG bit 256 turns this off for an A/B comparison).
     if (!interpolate && !menus && !(diag & 256)) predict_glide(t, out);
-    else { shown_.clear(); shown_xyz_.clear(); shown_game_.clear(); pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); shown_sequence_ = pending_sequence_ = 0; glide_sequence_ = 0; }
+    else { shown_.clear(); shown_xyz_.clear(); shown_game_.clear(); pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); shown_sequence_ = pending_sequence_ = 0; glide_sequence_ = 0; before_.clear(); before_game_.clear(); before_sequence_ = 0; }
+    // MELEE_SUBFRAME_TRACE (tests): the frame as it goes out, glide included.
+    if (const char* path = std::getenv("MELEE_SUBFRAME_TRACE"); path && *path && !menus) rollback_trace(path, t, out, continuing);
     if (dump_sequence() && cur_->sequence == dump_sequence() && pair_reason_.size() == n) {
       if (FILE* f = std::fopen("subframe_dump.txt", "a")) {
         std::fprintf(f, "# sequence %llu phase %.3f interpolate %d camera_holds %d stage_carry %d: i identity gen verts posmtxidx reason route dist(out,prev) dist(out,cur) dist(prev,cur) tex0\n", (unsigned long long)cur_->sequence, t, (int)interpolate, (int)camera_holds, (int)have_stage_carry);

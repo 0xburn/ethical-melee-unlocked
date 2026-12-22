@@ -600,10 +600,18 @@ int main() {
       gx::SubFrameSolver rb; rb.max_rotation = 3.0f;
       rb.set_frames(&r1, &r2); rb.build(.5, false, mats, true); rb.present_shown();
       rb.set_frames(&r2, &r3); rb.build(.5, false, mats, true); rb.present_shown();
-      rb.set_frames(&r3, &r4); rb.build(.5, false, mats, true);
+      const float shown_world = mats.size() == 3 ? mats[1].pos[3] : 0, shown_arm = mats.size() == 3 ? mats[2].pos[3] : 0;
+      rb.set_frames(&r3, &r4); rb.build(.2, false, mats, true);
+      const float first_world = mats.size() == 3 ? mats[1].pos[3] : 0, first_arm = mats.size() == 3 ? mats[2].pos[3] : 0;
+      // The correction (frame 3 shown at 1.25, the corrected frame has it at 3) glides from where it was shown: no pop.
+      std::printf("rollback continuation: shown %g / %g, first present %g / %g\n", shown_world, shown_arm, first_world, first_arm);
+      // At phase 0.2 the corrected, continued fighter is at 3.1 (world) and 9.1 (arm): one offset moves both.
+      check(near(first_world, shown_world) && near(first_arm - 9.1f, first_world - 3.1f),
+            "a rollback's correction starts from where the fighter was shown, every draw of it by one offset");
+      rb.build(1.0, false, mats, true);
       const float world = mats.size() == 3 ? mats[1].pos[3] : 0, arm = mats.size() == 3 ? mats[2].pos[3] : 0;
-      std::printf("rollback continuation: world %g (frame 3), arm %g (frame 9)\n", world, arm);
-      check(near(world, 3.25f) && near(arm, 9.25f), "a fighter moves on through a rollback by its last real tick, as one piece");
+      std::printf("rollback continuation: end of tick world %g (frame 3), arm %g (frame 9)\n", world, arm);
+      check(near(world, 3.5f) && near(arm, 9.5f), "by the tick's end a fighter is at its corrected pose moved on by its last real tick");
       check(mats.size() == 3 && mats[2].pos[30 * 4 + 3] == 7.0f, "rollback continuation never moves a texture matrix");
       // A hard cut (a Training Lab load, a replay seek) still holds.
       gx::Frame r5 = fighter_at(4, 3.0f); r5.discontinuous = r5.hard_cut = true;

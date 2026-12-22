@@ -78,6 +78,8 @@ uint64_t& subframe_fighter_joined();
 uint64_t& subframe_fighter_rejected();   // bones whose move stretched: lent to no part
 StageSplitAudit& subframe_stage_split_audit();
 
+// Rollback continuation (SubFrameSolver, below) is on: MELEE_ROLLBACK_CONTINUE=0 turns it off for A/B comparison.
+bool rollback_continue_enabled();
 class SubFrameSolver {
  public:
   // Thresholds for treating a per-frame delta as a discontinuity (world units / radians).
@@ -162,6 +164,7 @@ class SubFrameSolver {
   mutable std::vector<float> shown_game_, pending_game_;   // beside *_xyz_: the game's own pose of that draw in that tick
   mutable uint64_t shown_sequence_ = 0, pending_sequence_ = 0, glide_sequence_ = 0;
   mutable double glide_t0_ = 0;
+  mutable double glide_span_ = 0.5;          // ticks the glide fades over: half a tick, a rollback's correction the rest of its tick
   mutable std::vector<float> glide_vec_;      // per draw: the rigid offset (x, y, z) at full strength
   mutable std::vector<uint8_t> glide_has_;    // per draw: 1 when it glides this tick
   uint64_t glide_rows(size_t i) const;

@@ -216,9 +216,9 @@ export function crashMarkdown(input, version = "", engine = "", where = "") {
 // Lines that repeat every few seconds and say nothing about what went wrong.
 const NOISE = new RegExp("^(?:pacing|render loop|gpu|render cost|display|reflex|vram|netplay summary|slippi: (?:served|exi)|audio: shared format"
   + "|\\[Privacy|\\[\\d+ lines omitted|\\[frame \\d+\\]|gecko: .* cannot run here|streamline:|authored:|renderer: \\d+ simulation"
-  + "|pair rejection:|phase flips:|d3d1[12]: pipelines|window: |textures: \\d+ of \\d+|slippi: search failed: Matchmaking shut down"
+  + "|pair rejection:|phase flips:|endpoint check:|memory: game|\\[game\\] css-state|mouse \\(beta\\)|d3d1[12]: pipelines|window: |textures: \\d+ of \\d+|slippi: search failed: Matchmaking shut down"
   + "|\\d{4}-\\d\\d-\\d\\d [\\d:]+ slippi: search failed: Matchmaking shut down)", "i");
-const TROUBLE = /\b(?:fatal|crash(?:ed)?|panic|assert(?:ion)?|exception|error|failed|fail|could not|cannot|timed? ?out|desync|disconnect(?:ed)?|lost|stuck|hang|not respond|took \d{3,}(?:\.\d+)? ms)/i;
+const TROUBLE = /\b(?:fatal|crash(?:ed)?|panic|assert(?:ion)?|exception|error|failed|fail|could not|cannot|timed? ?out|desync|disconnect(?:ed)?|lost|stuck|hang|not respond|took [5-9]\d\d(?:\.\d+)? ms|took \d{4,}(?:\.\d+)? ms)/i;
 // Only the scene numbers that are certain (Melee's major scenes, and the one Slippi online uses).
 const SCENES = { 0x00: "on the title screen", 0x01: "in the menus", 0x02: "in VS Mode", 0x08: "online", 0x1C: "in Training Mode" };
 
@@ -281,21 +281,23 @@ export function reportSummary(texts, { kind = "crash", where = "", note = "", la
 
 function fence(rows) { return "```text\n" + rows.join("\n").replace(/``/g, "``\u200b") + "\n```"; }
 
-// The Discord message: 2000 characters at most, the most useful parts first.
+// The Discord message: 2000 characters at most, the most useful parts first. Log lines are short bullets (a code
+// block wraps a long line across the narrow channel); the whole log is in the attached file.
+function bullet(line) { return "- `" + short(line, 110).replace(/`/g, "'") + "`"; }
 export function discordContent(s, extras = []) {
   const parts = [s.head + (extras.length ? " · " + extras.join(" · ") : "")];
-  if (s.where) parts.push("`" + short(s.where, 250).replace(/`/g, "'") + "`");
+  if (s.where) parts.push("`" + short(s.where, 200).replace(/`/g, "'") + "`");
   if (s.note && s.note.trim()) parts.push("> " + short(s.note.replace(/^\[Beta: new lobby system\]\s*/, ""), 400));
   for (const [k, v] of s.facts) parts.push(`**${k}:** ${v}`);
-  const tryAdd = (title, rows) => {
+  const tryAdd = (title, rows, most, first = false) => {
     if (!rows || !rows.length) return;
-    const piece = `**${title}**\n` + fence(rows);
+    const piece = `**${title}**\n` + (first ? rows.slice(0, most) : rows.slice(-most)).map(bullet).join("\n");
     if (parts.join("\n").length + piece.length + 1 <= 1990) parts.push(piece);
   };
-  tryAdd("Crash", s.crash.slice(0, 6));
-  tryAdd("Problems in the log", s.trouble);
-  if (!s.crash.length) tryAdd("Last lines", s.tail.slice(-6));
-  tryAdd("Launcher", s.launcher);
+  tryAdd("Crash", s.crash, 6, true);
+  tryAdd("Problems in the log", s.trouble, 5);
+  if (!s.crash.length && !s.trouble.length) tryAdd("Last lines", s.tail, 3);
+  tryAdd("Launcher", s.launcher, 3);
   let out = parts.join("\n");
   if (out.length > 2000) out = out.slice(0, 1999) + "…";
   return out;

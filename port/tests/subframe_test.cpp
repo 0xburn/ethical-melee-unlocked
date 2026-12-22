@@ -592,6 +592,27 @@ int main() {
     std::printf("rigid glide: world %g, arm %g\n", o_world, o_arm);
     check(rigid_glided && o_world > 0.01f && near(o_world, o_arm), "every draw of a fighter glides by the same offset");
     check(rigid_glided && on_arrival[2].pos[30 * 4 + 3] == 7.0f, "a glide never moves a texture matrix");
+    // Rollback continuation (12-21): on a rollback's frame a fighter moves on by its own motion over the last real tick
+    // (0.5 a tick: the median of its draws' steps), every draw of it by the same offset, instead of holding the tick.
+    {
+      gx::Frame r1 = fighter_at(1, 0), r2 = fighter_at(2, 0.5f), r3 = fighter_at(3, 1.0f), r4 = fighter_at(4, 3.0f);
+      r4.discontinuous = true;
+      gx::SubFrameSolver rb; rb.max_rotation = 3.0f;
+      rb.set_frames(&r1, &r2); rb.build(.5, false, mats, true); rb.present_shown();
+      rb.set_frames(&r2, &r3); rb.build(.5, false, mats, true); rb.present_shown();
+      rb.set_frames(&r3, &r4); rb.build(.5, false, mats, true);
+      const float world = mats.size() == 3 ? mats[1].pos[3] : 0, arm = mats.size() == 3 ? mats[2].pos[3] : 0;
+      std::printf("rollback continuation: world %g (frame 3), arm %g (frame 9)\n", world, arm);
+      check(near(world, 3.25f) && near(arm, 9.25f), "a fighter moves on through a rollback by its last real tick, as one piece");
+      check(mats.size() == 3 && mats[2].pos[30 * 4 + 3] == 7.0f, "rollback continuation never moves a texture matrix");
+      // A hard cut (a Training Lab load, a replay seek) still holds.
+      gx::Frame r5 = fighter_at(4, 3.0f); r5.discontinuous = r5.hard_cut = true;
+      gx::SubFrameSolver cut; cut.max_rotation = 3.0f;
+      cut.set_frames(&r1, &r2); cut.build(.5, false, mats, true); cut.present_shown();
+      cut.set_frames(&r2, &r3); cut.build(.5, false, mats, true); cut.present_shown();
+      cut.set_frames(&r3, &r5); cut.build(.5, false, mats, true);
+      check(mats.size() == 3 && near(mats[1].pos[3], 3.0f), "a hard cut is held, never continued");
+    }
   }
   std::puts("sub-frame rigid fractions, cuts, blends, pairing and model-shake isolation passed");
 }

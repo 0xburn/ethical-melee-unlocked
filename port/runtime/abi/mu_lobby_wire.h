@@ -202,7 +202,10 @@
 #define MU_LOBBY_HINT_RULES_SYNC 32     /* Friends host: waiting for every seated player to acknowledge item settings */
 #define MU_LOBBY_HINT_MELEEVS_TWO 33    /* MeleeVS: 2 people and 2 CPU assists, one of each per team */
 #define MU_LOBBY_HINT_MELEEVS_UNAVAILABLE 34   /* MeleeVS: this room or a player's game can't play it */
-#define MU_LOBBY_HINT_COUNT 35
+#define MU_LOBBY_HINT_REMOVED 35        /* the host kicked this player: B goes back */
+#define MU_LOBBY_HINT_COUNT 36          /* the view's reader refuses any hint from here on */
+/* The room is over for this player, whichever of the two says why. */
+#define MU_LOBBY_HINT_IS_OVER(h) ((h) == MU_LOBBY_HINT_CLOSED || (h) == MU_LOBBY_HINT_REMOVED)
 
 #define MU_LOBBY_RULES_SIZE 6
 #define MU_LOBBY_SEAT_SIZE (3 + 3 + 3 + 3 + MU_LOBBY_NAME + 9)
@@ -273,6 +276,7 @@ static inline const char* mu_lobby_hint_text(unsigned hint)
     case MU_LOBBY_HINT_IN_MATCH: return "A match is being set up";
     case MU_LOBBY_HINT_REFUSED: return "Could not do that. Try again";
     case MU_LOBBY_HINT_CLOSED: return "The lobby closed. Press B to go back";
+    case MU_LOBBY_HINT_REMOVED: return "The host removed you. Press B to go back";
     case MU_LOBBY_HINT_SEARCHING: return "Searching. Press B to cancel";
     case MU_LOBBY_HINT_START_SEARCH: return "Press START to find opponents";
     case MU_LOBBY_HINT_START_PARTNER: return "START finds a partner and opponents";

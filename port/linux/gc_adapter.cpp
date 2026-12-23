@@ -1,6 +1,7 @@
 // Wii U-mode adapters: original 37-byte reports and four independent rumble motors.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "gc_adapter.h"
+#include "early_input.h"
 #include <libusb.h>
 #include <array>
 #include <atomic>
@@ -150,9 +151,14 @@ void read_loop() {
           frequency.store(seconds > 0 ? samples / seconds : 0);
           samples = 0; window = now;
         }
-        std::lock_guard<std::mutex> lock(report_mutex);
-        std::memcpy(report.data(), raw, sizeof raw);
-        received = now; have_report = true;
+        bool changed;
+        {
+          std::lock_guard<std::mutex> lock(report_mutex);
+          changed = std::memcmp(report.data(), raw, sizeof raw) != 0;
+          std::memcpy(report.data(), raw, sizeof raw);
+          received = now; have_report = true;
+        }
+        if (changed) host::early_input::note_report();
       } else if (result != 0 && result != LIBUSB_ERROR_TIMEOUT) {
         break;
       }

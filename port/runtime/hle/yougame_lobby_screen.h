@@ -118,6 +118,7 @@ inline void screen_name(const std::string& in, char (&out)[MU_LOBBY_NAME]) { scr
 
 struct ScreenFlags {
   bool armed = false, guest = false, inviting = false;
+  bool removed = false;  // closed for this player only: the host kicked them
   bool closed = false;   // the lobby's search failed or its room closed: only B (leave) is left
   unsigned char arm = 0;   // which arming this is (slippi_online.cpp): a select from an older one never leaves it
   std::string note;        // why the last match setup fell through, until the next match starts
@@ -146,7 +147,7 @@ inline MuLobbyView screen_view(const Control::View& v, const ScreenFlags& f) {
   out.seat_count = (unsigned char)seats;
   out.my_seat = v.my_seat >= 0 && v.my_seat < seats ? (unsigned char)v.my_seat : MU_LOBBY_NONE;
   out.host_seat = v.state.host >= 0 && v.state.host < seats ? (unsigned char)v.state.host : MU_LOBBY_NONE;
-  out.block_hint = (unsigned char)(f.armed && f.closed ? MU_LOBBY_HINT_CLOSED : block_hint(v, f.armed));
+  out.block_hint = (unsigned char)(f.armed && f.closed ? (f.removed ? MU_LOBBY_HINT_REMOVED : MU_LOBBY_HINT_CLOSED) : block_hint(v, f.armed));
   out.refusal_hint = (unsigned char)refusal_hint(v.refusal, v.refusal_action);
   if (v.state.rules.squad && v.refusal_action == "start" && v.refusal == "shape")
     out.refusal_hint = MU_LOBBY_HINT_REFUSED;

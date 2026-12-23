@@ -1295,6 +1295,22 @@ static int upstream_slippi_available(void)
            got == 1 && available != 0;
 }
 
+int mu_pad_last_used(void);   /* mu_pad.c */
+
+/* The player's controller when nothing was pressed to get here (a room or search the launcher opened): the one
+ * last used, else the first port with a real controller in it, as the host reads them (E6 value 18; the keyboard
+ * makes port 1 look connected, so the pads alone cannot say), else port 1. A player's controller in socket 4 did
+ * nothing in a room opened from the launcher: port 1 was taken (report 12-23). */
+static u8 unpressed_port(void)
+{
+    u8 query = 18, first = 0xFF;
+    unsigned int got = 0;
+    const int last = mu_pad_last_used();
+    if (last >= 0 && last < 4) return (u8) last;
+    if (mu_slippi_cmd(CMD_YOUGAME_FRIENDS_MENU, &query, 1, &first, 1, &got) == 0 && got == 1 && first < 4) return first;
+    return 0;
+}
+
 static u8 confirm_port(void)
 {
     int i;
@@ -1303,7 +1319,7 @@ static u8 confirm_port(void)
             return (u8) i;
         }
     }
-    return 0;
+    return unpressed_port();
 }
 
 /* These are the cached, mapped controller values used by mn_80229624, not PADRead.
@@ -1963,6 +1979,9 @@ static struct {
     int partner_source, partner_b_held;   /* Doubles: the controller that plays Player 2's door, its B */
     int partner_want;     /* Doubles: the partner door's tab, MU_LOBBY_WANT_* (this machine's own; FIND each home) */
     int partner_pro;      /* Doubles, the tab on Pro AI: which pro (mu_lobby_pros) */
+    int pad_known;        /* pad_used and pad_held have been read once */
+    int pad_used;         /* the controller driving this select was used on it (mu_lobby_take_pad) */
+    u16 pad_held[4];      /* each controller's buttons and stick last read there */
     u16 join_held[4];     /* Doubles: each other controller's A/START last read, for the first press that joins */
     int menu_door;        /* KP2: the door whose menu is open, plus 1 (0: none) */
     int menu_row;         /* 0 Message, 1 Kick (another's door); 0 tap jump, 1 rumble, 2 C-stick (this player's own) */
@@ -2186,7 +2205,7 @@ int mu_lobby_watch_pads(PADStatus* status)
     memset(status, 0, sizeof(PADStatus) * 4);
     v = mu_lobby_read();
     if (lobby.watching == 1 && (!v || !(v->mode & MU_LOBBY_M_STAGE_SELECT) || !(v->flags & MU_LOBBY_F_ARMED) ||
-                                v->block_hint == MU_LOBBY_HINT_CLOSED || (v->flags & MU_LOBBY_F_STARTED))) {
+                                MU_LOBBY_HINT_IS_OVER(v->block_hint) || (v->flags & MU_LOBBY_F_STARTED))) {
         OSReport("friends lobby: the stage select ended, back to the select\n");
         /* The host's pick started the match: the guests hear the pick as Melee plays it (sfxForward, the
          * host's own stage select sound), since their stage select takes no press of its own. */
@@ -2204,6 +2223,37 @@ int mu_lobby_watch_pads(PADStatus* status)
  * select is locked: this pad goes still too, and a B press cancels the search (Rooms refuses it with
  * match_active once the match is placed; the hint says so). That B stays off the select until it is let go,
  * so the press that cancelled the search never also takes back this player's pick. */
+/* The controller this player drives the select with. A room can open with nothing pressed (from the launcher), and the
+ * controller may be in any socket or be plugged in later, so one that is pressed or pushed while the current one rests
+ * takes over, for the match too (gm_801677F0). In Doubles a second controller joins as Player 2 instead: there it takes
+ * over only while the current one was never used here or is gone. */
+static int mu_lobby_take_pad(const PADStatus* status, int src)
+{
+    const int second = lobby.view_ok && ((lobby.view.mode & MU_LOBBY_M_DOUBLES) || mu_lobby_local_owned(&lobby.view));
+    u16 now[4], fresh[4];
+    int i;
+    for (i = 0; i < 4; ++i) {
+        const int push = status[i].stickX > 40 || status[i].stickX < -40 || status[i].stickY > 40 || status[i].stickY < -40;
+        now[i] = status[i].err == 0 ? (u16) ((status[i].button & 0x1FFF) | (push ? 0x2000 : 0)) : 0;
+        fresh[i] = lobby.pad_known ? (u16) (now[i] & ~lobby.pad_held[i]) : 0;   /* held since before the select: not a press */
+        lobby.pad_held[i] = now[i];
+    }
+    if (!lobby.pad_known) {
+        lobby.pad_known = 1;
+        lobby.pad_used = mu_pad_last_used() == src;   /* the menus were left with it */
+    }
+    if (fresh[src]) lobby.pad_used = 1;
+    if (now[src] || (second && lobby.pad_used && status[src].err == 0)) return src;
+    for (i = 0; i < 4; ++i) {
+        if (i == src || !fresh[i]) continue;
+        OSReport("friends lobby: controller %d plays here now (was %d)\n", i + 1, src + 1);
+        gm_801677E8((s8) i);
+        lobby.pad_used = 1;
+        return i;
+    }
+    return src;
+}
+
 static void mu_lobby_menu_think(PADStatus* mine);   /* below: the door menu (KP2) */
 static void mu_lobby_settings_think(PADStatus* mine);   /* below: the Lobby settings panel (LS2) */
 int mu_lobby_rules_tabs(void);   /* below: VR3 */
@@ -2212,7 +2262,7 @@ void mu_lobby_pads(PADStatus* status)
     PADStatus mine, partner;
     int src, seat, i;
     if (!mu_lobby_css()) return;
-    src = gm_801677F0() & 3;
+    src = mu_lobby_take_pad(status, gm_801677F0() & 3);
     seat = lobby.view_ok && lobby.view.my_seat < lobby.view.seat_count ? lobby.view.my_seat : src;
     mine = status[src];
     memset(&partner, 0, sizeof partner);
@@ -2611,7 +2661,7 @@ static void lobby_open(void)
     /* Quit marks the room closed and leaves it armed. That used to take the next Ranked or Unranked
      * select. Drop it here too, in case the menu leave was missed. A Doubles home that is still open
      * is not closed, so it still takes its own select. */
-    if (v.block_hint == MU_LOBBY_HINT_CLOSED && !(v.mode & MU_LOBBY_M_DOUBLES)) {
+    if (MU_LOBBY_HINT_IS_OVER(v.block_hint) && !(v.mode & MU_LOBBY_M_DOUBLES)) {
         unsigned char op = MU_LOBBY_OP_LEAVE, ok = 0;
         mu_slippi_cmd(MU_LOBBY_COMMAND, &op, 1, &ok, 1, NULL);
         OSReport("friends lobby: closed; not taking this select\n");
@@ -2804,6 +2854,14 @@ static int lobby_sss_decide(GameModeState* state)
 /* MajorSceneLoad. */
 static void online_on_load(void)
 {
+    /* Opened with nothing pressed anywhere yet: the launcher's room or search (unpressed_port). */
+    if (mu_pad_last_used() < 0 && !mu_online_p2p_menus()) {
+        const u8 port = unpressed_port();
+        if (port != gm_801677F0()) {
+            OSReport("online: nothing pressed yet, controller %d plays\n", port + 1);
+            gm_801677E8((s8) port);
+        }
+    }
     lobby_open();
     mu_ranked_set_reset();
     gmMainLib_804D3EE0->vs.unk_530.x6 = gm_801677F0();   /* the 1P port for the event CSS slot */

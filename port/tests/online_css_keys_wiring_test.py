@@ -196,7 +196,7 @@ class ClosedHomeBackTest(unittest.TestCase):
         screen = read("port/runtime/hle/yougame_lobby_screen.h")
         fn = body(screen, "inline MuLobbyView screen_view(const Control::View& v, const ScreenFlags& f)")
         self.assertIn("doubles && v.searching && !f.closed ? MU_LOBBY_M_SEARCHING : 0", fn)
-        self.assertIn("f.armed && f.closed ? MU_LOBBY_HINT_CLOSED", fn)
+        self.assertIn("f.armed && f.closed ? (f.removed ? MU_LOBBY_HINT_REMOVED : MU_LOBBY_HINT_CLOSED)", fn)
 
     def test_searching_takes_the_pad(self):
         # Why it mattered: the searching branch zeroes the player's pad, B included.

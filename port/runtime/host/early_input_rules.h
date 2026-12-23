@@ -3,6 +3,7 @@
 // receiving side predicts from. Header only, no host services: the unit test includes it alone.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -117,6 +118,7 @@ inline void decode(const uint8_t in[kMessageBytes], int32_t& target, uint8_t& po
 struct Entry {
   int32_t target = 0;          // the pad frame this change first appears in
   uint8_t pad[kPadBytes] = {};
+  uint32_t revision = 0;       // the sender's count of its early pads, 0 from a build that does not say
 };
 
 // The early pads held for one remote player, oldest target first, at most kMaxEntries. Only
@@ -125,25 +127,40 @@ class Buffer {
  public:
   // Adds or replaces (the newest word about one target frame stands). A full buffer drops its
   // oldest entry for a newer target and ignores a target older than everything it holds.
-  void add(int32_t target, const uint8_t pad[kPadBytes]) {
+  // These travel unordered. With a revision (the sender's own count, from 1), what the sender said last
+  // stands, whatever arrived last: a press and its release for one frame that change places on the way
+  // no longer predict the button held. What it said later about an earlier frame also replaces what it
+  // had said before about frames after it (a skipped frame moves the target back). Returns false when
+  // the pad was already out of date.
+  bool add(int32_t target, const uint8_t pad[kPadBytes], uint32_t revision = 0) {
+    if (revision) {
+      if (spent_ && !newer(revision, spent_)) return false;   // older than a pad for a frame already confirmed
+      for (const Entry& e : entries_)
+        if (e.revision && e.target <= target && !newer(revision, e.revision)) return false;
+      entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const Entry& e) {
+        return e.revision && e.target > target && newer(revision, e.revision); }), entries_.end());
+    }
     for (Entry& e : entries_) {
-      if (e.target == target) { std::memcpy(e.pad, pad, kPadBytes); return; }
+      if (e.target == target) { std::memcpy(e.pad, pad, kPadBytes); e.revision = revision; return true; }
     }
     if ((int)entries_.size() >= kMaxEntries) {
-      if (target < entries_.front().target) return;
+      if (target < entries_.front().target) return false;
       entries_.erase(entries_.begin());
     }
     size_t at = entries_.size();
     while (at > 0 && entries_[at - 1].target > target) --at;
     Entry e;
     e.target = target;
+    e.revision = revision;
     std::memcpy(e.pad, pad, kPadBytes);
     entries_.insert(entries_.begin() + (std::ptrdiff_t)at, e);
+    return true;
   }
   // The confirmed pads now reach `latest`: every early pad for a frame at or before it is spent.
   void drop_through(int32_t latest) {
     size_t n = 0;
-    while (n < entries_.size() && entries_[n].target <= latest) ++n;
+    for (; n < entries_.size() && entries_[n].target <= latest; ++n)
+      if (const uint32_t r = entries_[n].revision; r && (!spent_ || newer(r, spent_))) spent_ = r;
     if (n) entries_.erase(entries_.begin(), entries_.begin() + (std::ptrdiff_t)n);
   }
   // The pad to predict `frame` with when the confirmed pads only reach `latest` (latest < frame):
@@ -157,10 +174,12 @@ class Buffer {
     return found;
   }
   const std::vector<Entry>& entries() const { return entries_; }
-  void clear() { entries_.clear(); }
+  void clear() { entries_.clear(); spent_ = 0; }
 
  private:
+  static bool newer(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
   std::vector<Entry> entries_;
+  uint32_t spent_ = 0;   // the newest revision dropped as confirmed
 };
 
 }  // namespace host::early_input

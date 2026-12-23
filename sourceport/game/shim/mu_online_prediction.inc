@@ -354,6 +354,11 @@ static int check_predictions(int frame)
             mu_online.predictions++;
             if (mu_online.predicted_early[count][mu_online.predicted_read[count]]) {
                 mu_online.early_scored[count]++;
+                if (offset + 1 < RXB_INPUTS_COUNT) {   /* the pad of the frame before is still in the reply */
+                    const int before_wrong = pads_differ(actual, actual + PAD_SIZE);
+                    if (before_wrong && !differ) mu_online.early_gained++;
+                    if (!before_wrong && differ) mu_online.early_lost++;
+                }
                 if (differ) {
                     mu_online.early_missed[count]++;
                 }

@@ -202,6 +202,15 @@ int main() {
     f.closed = true;
     CHECK(!(screen_view(v, f).mode & MU_LOBBY_M_SEARCHING) && (screen_view(v, f).mode & MU_LOBBY_M_DOUBLES));
     CHECK(screen_view(v, f).block_hint == MU_LOBBY_HINT_CLOSED);
+    f.removed = true;
+    {   // and the game's reader takes it: a hint past the last one refused the whole view (12-23)
+      const MuLobbyView kicked = screen_view(v, f);
+      CHECK(kicked.block_hint == MU_LOBBY_HINT_REMOVED && MU_LOBBY_HINT_IS_OVER(kicked.block_hint) && MU_LOBBY_HINT_IS_OVER(MU_LOBBY_HINT_CLOSED));
+      unsigned char bytes[MU_LOBBY_VIEW_SIZE]; MuLobbyView back;
+      CHECK(mu_lobby_view_encode(&kicked, bytes, sizeof bytes) == MU_LOBBY_VIEW_SIZE);
+      CHECK(mu_lobby_view_decode(bytes, sizeof bytes, &back) && back.block_hint == MU_LOBBY_HINT_REMOVED);
+    }
+    f.removed = false;
   }
   // ---- the arming and the note: a select from another arming never leaves; why a setup fell through ----
   {

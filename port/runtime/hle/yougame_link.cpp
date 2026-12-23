@@ -317,6 +317,7 @@ const bool kNoApp = false;
 // The launcher found the extension's app running or installed (MELEE_YOUGAME_APP_EXPECTED=1): its channel is
 // expected, so the Friends row waits for it (extension_waiting) rather than opening the connect-code search.
 const bool kAppExpected = [] { const char* v = std::getenv("MELEE_YOUGAME_APP_EXPECTED"); return v && v[0] == '1'; }();
+std::atomic<bool> g_removed_from_room{false};        // removed_from_room()
 std::atomic<bool> g_channel_allowed{false};          // start(): nothing started this game
 std::mutex g_channel_mutex;
 std::shared_ptr<channel::Connection> g_channel;      // g_channel_mutex; set while probing and while up
@@ -1205,6 +1206,8 @@ class Socket {
     for (char c : code) slug = slug && ((c >= 'a' && c <= 'z') || c == '_');
     std::string reason = "the rooms server answered " + std::to_string((unsigned long)status) + (slug ? " [" + code + "]" : "") + ": " + clean;
     host::log("yougame: room refused the join: %s", reason.c_str());
+    // A kick keeps the account out of that room's code for good (sdk.md room.kick): coming back says so too, not "closed".
+    g_removed_from_room = clean.find("removed you from this room") != std::string::npos;
     json p = {{"code", 1006}, {"reason", reason}, {"message", reason}, {"words", clean}};
     if (slug) { p["errorCode"] = code; p["refused"] = code; }
     return p;
@@ -1283,6 +1286,7 @@ class Socket {
     if (cancelled && cancelled()) { if (ws_) { WinHttpCloseHandle(ws_); ws_ = nullptr; } return false; }
     if (!ws_) {
       const std::string words = refusal_.empty() ? std::string() : refusal_.value("words", std::string());
+      if (words.empty()) g_removed_from_room = false;
       if (!words.empty()) *error = "YouGame refused the join: " + words;
       else *error = status == 403 ? "YouGame refused the ticket" : status ? "YouGame refused the connection (HTTP " + std::to_string(status) + ")"
                                                                        : "Could not connect to YouGame";
@@ -1293,6 +1297,7 @@ class Socket {
       queue_.clear();
       closed_ = false;
     }
+    g_removed_from_room = false;
     close_code_ = 1006; closed_locked_ = false; stopping_ = false; heard_at_ = now_ms();
     {
       std::lock_guard<std::mutex> lock(join_mutex_);
@@ -1382,6 +1387,7 @@ class Socket {
           std::string why(reason, std::min<DWORD>(reason_len, sizeof reason - 1));
           for (char& c : why) if (c < 0x20 || c > 0x7e) c = '?';
           host::log("yougame: room socket closed by the room (code %u, %s)", (unsigned)status, why.empty() ? "no reason" : why.c_str());
+          if (why == "kicked") g_removed_from_room = true;
           if (why == "locked" || (status == 4003 && why.find("lock") != std::string::npos)) closed_locked_ = true;
         }
         break;
@@ -4153,6 +4159,7 @@ void set_friends_room_settings(int privacy, int size, const std::string& passwor
 // Runs as a Create starts too (the old lobby is disarmed first), so it leaves the dialog's choice for that Create.
 void reset_friends_lobby_visibility() { g_next_friends_visibility = -1; g_friends_lobby_visibility = -1; }
 bool friends_lobby_public() { return g_friends_lobby_visibility.load() == 1; }
+bool removed_from_room() { return g_removed_from_room.load(); }
 uintptr_t pad_mirror_handle() { return g_pad_mirror.load(); }
 #ifndef _WIN32
 pad_mirror::Attachment pad_mirror_attachment() {

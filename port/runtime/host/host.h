@@ -530,6 +530,8 @@ void input_rumble(int game_port, bool on);
 void input_stop_all_rumble();
 // Rumble for the local netplay player through the first assigned rumble-capable input source.
 void input_rumble_local(bool on);
+// The first port (0-3) a real controller feeds, as the last poll routed them; the keyboard does not count. -1: none.
+int input_first_controller_port();
 // Forget a port's stored neutral so the next report re-establishes it (-1 for every port). The game
 // asks for this through PADRecalibrate.
 void gcadapter_recalibrate(int port);

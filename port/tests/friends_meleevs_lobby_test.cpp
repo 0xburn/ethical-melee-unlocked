@@ -1,8 +1,6 @@
 // MeleeVS (Tag Battle) in the Friends v2 room: the declared mode, the mode cycle (one mode at a time, never with
 // Squad Strike), the 2 people + 2 CPU assists shape, the frozen setup's checks and the select's hints.
-#ifdef __APPLE__
 namespace host { inline void log(const char*, ...) {} }
-#endif
 #include "yougame_lobby_setup.h"
 #include "yougame_lobby_screen.h"
 #include <cstdio>
@@ -162,7 +160,7 @@ int main() {
   CHECK(refusal_hint("meleevs_two_players", "start") == MU_LOBBY_HINT_MELEEVS_TWO);
   CHECK(refusal_hint("meleevs_unavailable", "start") == MU_LOBBY_HINT_MELEEVS_UNAVAILABLE);
   CHECK(std::string(mu_lobby_hint_text(MU_LOBBY_HINT_MELEEVS_TWO)).find("2 players") != std::string::npos);
-  CHECK(MU_LOBBY_HINT_COUNT == 35);
+  CHECK(MU_LOBBY_HINT_COUNT == 36);
   // A guest never cycles.
   { Session guest(options("b")); guest.receive(room(Rules{}, "ffa")); frames(guest); CHECK(!guest.cycle_mode()); }
   std::puts("friends meleevs lobby: ok");

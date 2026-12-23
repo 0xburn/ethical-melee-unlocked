@@ -11,6 +11,7 @@
 #include "tick_timing.h"
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -194,14 +195,44 @@ void emit(const uint8_t now[kPadBytes], bool force) {
     if (SendFn fn = g_send) fn(target, fake);
     return;
   }
+  // MELEE_TEST_EARLY_TWICE=1 (tests): two pads for one frame, a wrong one and then the real one, as a fast stick's changes
+  // are; with MELEE_TEST_EARLY_SWAP they arrive the other way round and the real one has to win.
+  static const bool twice = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_TWICE"); return v && *v == '1'; }();
+  if (twice) {
+    uint8_t first[kPadBytes];
+    std::memcpy(first, now, kPadBytes);
+    first[0] ^= 0x1F;
+    if (SendFn fn = g_send) fn(target, first);
+  }
   if (SendFn fn = g_send) fn(target, now);
+}
+
+// The sampler's sleep: ended by a controller report (note_report), else by the millisecond.
+std::mutex g_wake_mutex;
+std::condition_variable g_wake_cv;
+std::atomic<bool> g_fresh{false};
+std::atomic<double> g_fresh_at{0};
+void report_arrived() {
+  if (!g_fresh.exchange(true, std::memory_order_acq_rel)) g_fresh_at.store(now_seconds(), std::memory_order_release);
+  g_wake_cv.notify_one();
+}
+// MELEE_TEST_EARLY_POLL=1 (tests): only the millisecond, as before 12-23, to measure against.
+bool wait_for_report() {
+  static const bool poll_only = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_POLL"); return v && *v == '1'; }();
+  if (poll_only) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  else {
+    std::unique_lock<std::mutex> lock(g_wake_mutex);
+    g_wake_cv.wait_for(lock, std::chrono::milliseconds(1), [] { return g_fresh.load(std::memory_order_acquire); });
+  }
+  return g_fresh.exchange(false, std::memory_order_acq_rel);
 }
 
 void loop() {
   const double lead = test_lead_seconds();
   uint32_t handled_retrace = 0;
   while (g_running.load(std::memory_order_acquire)) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const bool fresh = wait_for_report();
+    const double fresh_at = fresh ? g_fresh_at.load(std::memory_order_acquire) : 0;
     if (g_last_sent_frame.load(std::memory_order_acquire) <= 0) continue;   // no pad has gone out yet
     PadState pads[4];
     int port = g_local_port.load(std::memory_order_acquire);
@@ -217,12 +248,14 @@ void loop() {
       if (port < 0) continue;   // the local player's controller is not known yet
       input_read_devices(pads);
     }
-    { std::lock_guard<std::mutex> lock(g_mutex); ++g_stats.samples; }
+    uint64_t sent_before = 0;
+    { std::lock_guard<std::mutex> lock(g_mutex); ++g_stats.samples; g_stats.woken += fresh; sent_before = g_stats.changes; }
     if (pads[port].err != 0) continue;
     uint8_t now[kPadBytes];
     pad_to_wire(pads[port], now);
     clamp_rest(now);
     emit(now, g_skipped.exchange(false, std::memory_order_acq_rel));
+    if (fresh) { std::lock_guard<std::mutex> lock(g_mutex); if (g_stats.changes != sent_before) { ++g_stats.report_sends; g_stats.report_seconds += now_seconds() - fresh_at; } }
     emit_suggestion(now);
   }
 }
@@ -254,12 +287,15 @@ void start(SendFn send, SuggestFn suggest) {
   g_advancing.store(false, std::memory_order_release);
   g_send = send;
   g_running.store(true, std::memory_order_release);
+  g_fresh.store(false, std::memory_order_release);
+  g_report_hook.store(report_arrived, std::memory_order_release);
   g_thread = std::thread(loop);
   log("early inputs: watching the controller, rules %s, guard %.1f ms%s", rules() == Rules::kPresses ? "presses" : "all",
       guard_seconds() * 1000.0, test_lead_seconds() > 0.0 ? " (test: the script's next pad, ahead of its poll)" : "");
 }
 
 void stop() {
+  g_report_hook.store(nullptr, std::memory_order_release);
   g_running.store(false, std::memory_order_release);
   if (g_thread.joinable()) g_thread.join();
   g_send = nullptr;

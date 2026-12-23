@@ -3370,6 +3370,19 @@ void input_rumble(int game_port, bool on) {
   else if (on) log_first_rumble(game_port, "a controller without rumble support (keyboard, PlayStation, Switch or box)");
 }
 
+int input_first_controller_port() {
+  if (input_script_active()) {   // hidden tests: the first port the script names (p=2 to p=4), as if a controller sat there
+    for (int port = 1; port < 4; ++port) if (g_script_ports & (1u << port)) return port;
+    return -1;
+  }
+  std::lock_guard<std::mutex> lock(g_last_pads_mutex);
+  for (int port = 0; port < 4; ++port) {
+    const DeviceKind kind = g_port_feeding[port].kind;
+    if (kind != DeviceKind::Keyboard && kind != DeviceKind::None && g_last_pads[port].err == 0) return port;
+  }
+  return -1;
+}
+
 void input_rumble_local(bool on) {
   std::lock_guard<std::mutex> lock(g_rumble_mutex);
   if (!g_rumble_enabled.load()) on = false;

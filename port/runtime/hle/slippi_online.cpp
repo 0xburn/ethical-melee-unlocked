@@ -456,6 +456,7 @@ static bool g_poor_performance_logged = false;
 std::mt19937 g_rng((uint32_t)time_ms());
 uint64_t g_rollbacks = 0;
 static diagnostics::Summary g_summary;
+static int32_t g_remote_latest = 0;   // the newest frame this game has everyone's inputs for
 static void finish_summary(const char* result);
 // For the one-line summary at the end of an online game (delay, ping, rollbacks, stalls).
 static uint64_t g_match_rollbacks_start = 0, g_match_stalls = 0, g_match_input_waits = 0, g_match_advances = 0;
@@ -1171,6 +1172,7 @@ void prepare_opponent_inputs(int32_t frame, bool should_skip, std::vector<uint8_
     }
     return;
   }
+  g_remote_latest = remote_count ? *std::min_element(latest_read, latest_read + remote_count) : 0;
   // Early inputs, Source Port only (its online code is native and reads past Slippi's reply; the
   // Static Recomp's game code reads the fixed reply and must get exactly that): per remote, a count
   // and then entries of target pad frame + 12-byte pad, for frames after that remote's latest
@@ -1339,6 +1341,7 @@ void handle_online_inputs(const uint8_t* payload, uint32_t size, std::vector<uin
     late_read::hold(frame, g_currently_advancing || g_frames_to_advance > 0);
   }
   prepare_opponent_inputs(frame, skip, q);
+  g_summary.quality.tick(frame, host::now_seconds(), g_match_stalls, frame - g_remote_latest);
   host::early_input::note_frame_done(skip, !q.empty() && q[0] == 4, inputs);
   // Session trace: the tick before is complete now; open this one.
   trace_close_tick();
@@ -3187,6 +3190,7 @@ static void finish_summary(const char* result) {
   g_summary.active = false;
   host::log("%s", g_summary.line(g_rollbacks - g_match_rollbacks_start, g_match_stalls,
                                g_checksums_mismatched, result).c_str());
+  if (g_summary.quality.windows) host::log("%s", g_summary.quality.line().c_str());
   yg_enet_mirror_active(0);
 }
 
@@ -3213,6 +3217,9 @@ void handle_report_game(const uint8_t* p) {
               early_inputs_enabled() ? (early_inputs_accept() ? "on" : "sending only") : "off",
               (unsigned long long)e.changes, (unsigned long long)e.packets, (unsigned long long)e.guarded,
               (unsigned long long)e.resent_after_skip, (unsigned long long)e.follow_ups, (unsigned long long)e.received, (unsigned long long)e.samples, e.local_port + 1);
+    host::log("slippi: early inputs: %llu looks woken by a controller report, %llu of its changes sent %.2f ms after it on average; %llu received out of order and left out",
+              (unsigned long long)e.woken, (unsigned long long)e.report_sends, e.report_sends ? e.report_seconds * 1000.0 / (double)e.report_sends : 0.0,
+              (unsigned long long)(g_netplay ? g_netplay->EarlyPadsOutOfOrder() : 0));
   }
   {
     const suggestions::Stats s = suggestions::stats();
@@ -5294,6 +5301,7 @@ static bool lobby_command(const uint8_t* p, uint32_t n, std::vector<uint8_t>& q)
     lb::ScreenFlags flags;
     flags.armed = lobby.armed; flags.guest = lobby.guest; flags.inviting = lobby.inviting->load();
     flags.closed = lobby.closed || failed;
+    flags.removed = yougame::removed_from_room();
     flags.arm = g_lobby_arm;
     flags.note = lobby.note;
     flags.note_seq = lobby.note_seq;
@@ -5898,6 +5906,11 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
       }
       if (payload[0] == 3) {
         if (yougame::session()) yougame::ranked_screen_enter();
+        return true;
+      }
+      if (payload[0] == 18) { // the first port with a real controller (0xFF: none), for a select opened without a press
+        const int first = host::input_first_controller_port();
+        q.assign(1, first < 0 ? 0xFF : (uint8_t)first);
         return true;
       }
       if (payload[0] == 14) { // menu entry: did a Friends room open the CSS it came back from? (once)

@@ -1167,6 +1167,9 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       bool ok = true;
       for (uint8_t& b : pad) if (!(packet >> b)) { ok = false; break; }
       if (!ok) { host::log("slippi: early input message too small"); break; }
+      // Its place in the sender's order, after the pad: a build before it stops reading here, and sends none (0).
+      uint32_t revision = 0;
+      if (!(packet >> revision)) revision = 0;
       const uint8_t pidx = PlayerIdxFromPort(port);
       if (pidx >= remote_player_count_) break;
       {
@@ -1177,7 +1180,11 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       host::early_input::clamp_rest(pad);
       {
         std::lock_guard<std::mutex> lk(pad_mutex_);
-        early_pads_[pidx].add(target, pad);
+        // Only frames still to come, and none a peer could not have meant (as suggestions, kMaxSuggestionLeadFrames).
+        const auto& real = port_inputs_->pads[port];
+        const int32_t latest = real.empty() ? 0 : real.front()->frame;
+        if (target <= latest || target > latest + suggestions::kMaxSuggestionLeadFrames) break;
+        if (!early_pads_[pidx].add(target, pad, revision)) early_out_of_order_.fetch_add(1, std::memory_order_relaxed);
       }
       host::early_input::note_received();
       break;
@@ -1880,6 +1887,17 @@ void NetplayClient::SendEarlyPad(int32_t target, const uint8_t pad[host::early_i
   auto p = std::make_unique<Packet>();
   *p << (uint8_t)NP_MSG_MU_EARLY_PAD << (uint8_t)'M' << (uint8_t)'U' << (uint8_t)'E' << (uint8_t)1 << player_idx_ << target;
   for (int i = 0; i < host::early_input::kPadBytes; ++i) *p << pad[i];
+  // MELEE_TEST_EARLY_NO_ORDER=1 (tests): as a build before the order went along.
+  static const bool no_order = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_NO_ORDER"); return v && *v == '1'; }();
+  if (!no_order) *p << (early_revision_.fetch_add(1, std::memory_order_relaxed) + 1);   // its place in this side's order; older builds stop reading before it
+  // MELEE_TEST_EARLY_SWAP=1 (tests): every two early pads change places on the way, as a network may do to them.
+  static const bool swap = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_SWAP"); return v && *v == '1'; }();
+  if (swap) {
+    static std::unique_ptr<Packet> held;   // the sampler thread's alone
+    if (!held) { held = std::move(p); return; }
+    SendAsync(std::move(p));
+    p = std::move(held);
+  }
   SendAsync(std::move(p));
 }
 

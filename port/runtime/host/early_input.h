@@ -5,6 +5,7 @@
 // early_input_rules.h; this is the sampler thread that watches the local controller.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include "early_input_rules.h"
 
@@ -45,6 +46,11 @@ void note_frame_done(bool skipped, bool advancing, const uint8_t pad[kPadBytes])
 // The pad in wire form (buttons big-endian, sticks, triggers), as hle_pad writes it for the game.
 void pad_to_wire(const PadState& pad, uint8_t out[kPadBytes]);
 
+// A controller's own thread took a report that differs from the one before: the sampler looks at once instead of at
+// its next millisecond. A pointer, so a device layer needs nothing else from here; none while no match is watched.
+inline std::atomic<void (*)()> g_report_hook{nullptr};
+inline void note_report() { if (auto* f = g_report_hook.load(std::memory_order_acquire)) f(); }
+
 struct Stats {
   uint64_t samples = 0;   // controller reads by the sampler
   uint64_t changes = 0;   // changes judged worth sending (and handed to the transport)
@@ -54,6 +60,9 @@ struct Stats {
   uint64_t follow_ups = 0;          // byte changes sent after a line crossing, before its poll
   uint64_t received = 0;  // early pads received from the other players (counted by the transports)
   uint64_t suggestions = 0;   // Slippi input suggestions handed to the transport
+  uint64_t woken = 0;         // looks started by a fresh controller report
+  uint64_t report_sends = 0;  // early pads that went out for one, and how long after it, all together
+  double report_seconds = 0;
   int local_port = -1;    // the controller port the local player was found on (-1: not yet)
 };
 Stats stats();

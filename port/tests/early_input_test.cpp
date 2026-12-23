@@ -139,6 +139,25 @@ int main() {
   buf.add(5, p3);                                                      // in the middle: the oldest (4) goes
   CHECK((int)buf.entries().size() == kMaxEntries && buf.entries().front().target == 5 && buf.entries()[1].target == 6);
 
+  // The order they were sent in, not the order they arrived in (12-23: a press and its release for one frame
+  // arriving the other way round predicted the button held).
+  buf.clear();
+  pad(p1, 0x0100); pad(p2, 0); pad(p3, 0x0400);
+  CHECK(buf.add(100, p2, 2)); CHECK(!buf.add(100, p1, 1));
+  CHECK(buf.entries().size() == 1 && std::memcmp(buf.best(100, 99)->pad, p2, kPadBytes) == 0);
+  CHECK(!buf.add(100, p1, 2));                                         // the same one twice
+  CHECK(buf.add(101, p3, 3)); CHECK(buf.add(100, p1, 4));      // said last about 100: what was said before about 101 goes
+  CHECK(buf.entries().size() == 1 && buf.best(101, 99)->target == 100 && std::memcmp(buf.best(101, 99)->pad, p1, kPadBytes) == 0);
+  CHECK(!buf.add(102, p2, 3));                                         // older than what is known from frame 100 on
+  CHECK(buf.add(102, p2, 5)); CHECK(!buf.add(101, p3, 4));             // 4 was the pad for 100
+  buf.drop_through(102); CHECK(buf.entries().empty() && !buf.add(103, p1, 4) && buf.add(103, p1, 6));   // late, after the confirmed pads passed it
+  buf.clear(); CHECK(buf.add(101, p1, 0xFFFFFFFFu)); CHECK(buf.add(101, p2, 1));   // the count going round
+  CHECK(std::memcmp(buf.best(101, 100)->pad, p2, kPadBytes) == 0);
+  buf.clear(); CHECK(buf.add(50, p1, 9)); CHECK(buf.add(51, p2)); CHECK(buf.add(51, p1));   // a peer that does not say: as before, the last to arrive
+  CHECK(std::memcmp(buf.best(51, 49)->pad, p1, kPadBytes) == 0);
+  // Every order three pads of one frame can arrive in ends on the last one sent.
+  { int order[3] = {1, 2, 3}; do { buf.clear(); for (int r : order) { pad(a, (uint16_t)(r << 8)); buf.add(60, a, (uint32_t)r); } CHECK(buf.best(60, 59)->pad[0] == 3); } while (std::next_permutation(order, order + 3)); }
+
   std::puts("early input rules: buttons, stick lines both rule sets, shield drop, triggers, rest clamp, wire form, buffer passed");
   return 0;
 }

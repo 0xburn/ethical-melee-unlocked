@@ -45,6 +45,7 @@ uint32_t gcadapter2_poll(PadState*) { return 0; }   // a second adapter: not on 
 // adapter through as a HID device, and on Windows for an adapter still on its stock HID driver.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "host.h"
+#include "early_input.h"
 #include "yougame_link.h"
 #ifndef _WIN32
 #include "pad_mirror_posix.h"
@@ -626,11 +627,16 @@ void reader_thread() {
       }
       reports_in_window = 0;
     }
-    std::lock_guard<std::mutex> lk(g_mutex);
-    std::memcpy(g_report, buf, 37);
-    g_report_time = received;
-    g_have_report = true;
-    phob_process(buf, received);
+    bool changed;
+    {
+      std::lock_guard<std::mutex> lk(g_mutex);
+      changed = std::memcmp(g_report, buf, 37) != 0;
+      std::memcpy(g_report, buf, 37);
+      g_report_time = received;
+      g_have_report = true;
+      phob_process(buf, received);
+    }
+    if (changed) early_input::note_report();   // an online match looks at it now
   };
   auto stale_check = [&] {
     const auto now = std::chrono::steady_clock::now();
@@ -1372,6 +1378,7 @@ void test_script_thread(std::vector<ScriptStep> steps) {
       g_have_report = true;
       phob_process(rep, now);
     }
+    early_input::note_report();
     g_poll_rate_hz.store(1000.0, std::memory_order_relaxed);
     static int ticks = 0; static auto tick_start = now;
     if (++ticks == 5000) { log("gc adapter: test script %.0f reports/s", 5000.0 / std::chrono::duration<double>(now - tick_start).count()); ticks = 0; tick_start = now; }

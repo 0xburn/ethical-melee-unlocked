@@ -41,6 +41,7 @@
 #include "../mac/elf_loader.h"
 #include "../mac/platform_paths.h"
 #include "../mac/context_registers.h"
+#include <crt_externs.h>   // _NSGetArgv: an arena viewer's options
 #include <csetjmp>
 #else
 #include <link.h>
@@ -5390,20 +5391,27 @@ void* launch_arena_viewer(const std::string& path) {
   host::log("arena: viewer pid %lu", pi.dwProcessId);
   return pi.hProcess;
 }
-#elif !defined(MELEE_NO_SLIPPI) && defined(__linux__)
-// The same viewer on Linux (it was a stub: "viewer did not open", Linux report 11-24): this program again,
-// its path from /proc/self/exe and its arguments from /proc/self/cmdline, started through the compat
+#elif !defined(MELEE_NO_SLIPPI) && (defined(__linux__) || defined(__APPLE__))
+// The same viewer on Linux and Mac (it was a stub: "viewer did not open", Linux report 11-24, Mac report 12-23):
+// this program again, its path and arguments as the system gives them, started through the compat
 // CreateProcessA (posix_spawn), whose handle the room's viewer_running / close_viewer already read.
 void* launch_arena_viewer(const std::string& path) {
   std::error_code ec;
+  std::vector<std::string> argv;
+#ifdef __APPLE__
+  char self[4096]{};
+  const std::string exe = GetModuleFileNameA(nullptr, self, sizeof self) ? self : "";
+  if (exe.empty()) { host::log("arena: viewer did not start (no path to this program)"); return nullptr; }
+  argv.assign(*_NSGetArgv(), *_NSGetArgv() + *_NSGetArgc());
+#else
   const std::string exe = std::filesystem::read_symlink("/proc/self/exe", ec).string();
   if (ec || exe.empty()) { host::log("arena: viewer did not start (no /proc/self/exe)"); return nullptr; }
-  std::vector<std::string> argv;
   {
     std::ifstream f("/proc/self/cmdline", std::ios::binary);
     std::string a;
     while (std::getline(f, a, '\0')) argv.push_back(a);
   }
+#endif
   auto quote = [](const std::string& a) {
     std::string q = "\"";
     for (char c : a) { if (c == '"') q += '\\'; q += c; }
@@ -5427,7 +5435,10 @@ void* launch_arena_viewer(const std::string& path) {
   cmd += " --spectate-view " + std::to_string(std::clamp(gx::RenderOptions::live_spectate_view(), 0, 2));
   if (slippi::arena::outside_watching()) cmd += " --live-hold 18";   // YouGame's bursts (above)
   cmd += " --replay-dir " + quote((live.parent_path() / "viewer").u8string());
-  if (hidden) cmd += " --log-file " + quote((live.parent_path() / (live.stem().u8string() + ".log")).u8string());
+#ifndef __APPLE__   // the Mac's own default log would be this game's (full_launch.h): the viewer always writes beside the recording
+  if (hidden)
+#endif
+    cmd += " --log-file " + quote((live.parent_path() / (live.stem().u8string() + ".log")).u8string());
   STARTUPINFOA si{};
   si.cb = sizeof si;
   PROCESS_INFORMATION pi{};

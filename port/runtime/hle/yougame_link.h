@@ -136,6 +136,7 @@ void set_room_join_password(const std::string& room, const std::string& pass);
 void set_next_join_password(const std::string& pass);
 void reset_friends_lobby_visibility();
 bool friends_lobby_public();
+bool removed_from_room();   // the last room closed because its host kicked this player
 // YouGame's friend flow can run in this game: the Friends row holds a room and opens YouGame's friend
 // picker and the Friends lobby, and an invite's join push takes the player into the friend's room. Always
 // in the app (active()); for a game started on its own, while the local channel to a running YouGame app

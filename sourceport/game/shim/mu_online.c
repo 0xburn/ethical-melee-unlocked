@@ -286,6 +286,9 @@ typedef struct MuOnlineState {
     /* Predictions compared with the pad that then arrived, how many were wrong, and the same for
      * the ones that came from an early pad (early_used counts frames predicted from one). */
     unsigned int predictions, mispredictions, early_used, early_right, early_wrong;
+    /* The early pads against the plain guess (the pad before, once more), on the same frame: right where that was wrong,
+     * and wrong where that was right. Counted for the log only; no rule reads them. */
+    unsigned int early_gained, early_lost;
     unsigned int early_rollbacks;   /* rollbacks started by an early pad, before the confirmed one */
     /* Frames whose seed took players' RNG bits, and rollbacks a prediction marked for them forced. */
     unsigned int rng_bit_frames, rng_rollbacks;
@@ -2154,6 +2157,8 @@ void mu_online_match_exit(void)
           (int) mu_online.rollback_over_8ms, (int) mu_online.rollback_over_frame);
     logf_("online: early pad predictions right %d, wrong %d; %d rollbacks started by early pads",
           (int) mu_online.early_right, (int) mu_online.early_wrong, (int) mu_online.early_rollbacks);
+    logf_("online: early pads against repeating the last pad: %d guesses saved, %d spoiled",
+          (int) mu_online.early_gained, (int) mu_online.early_lost, 0);
     logf_("online: correction size: %d corrections, mean %.2f units, largest %.2f, %d over 1 unit, %d over 4",
           (int) mu_online.corr_n, mu_online.corr_n ? mu_online.corr_sum / mu_online.corr_n : 0.0,
           (double) mu_online.corr_max, (int) mu_online.corr_over1, (int) mu_online.corr_over4);

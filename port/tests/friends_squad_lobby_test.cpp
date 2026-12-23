@@ -1,9 +1,7 @@
 /* Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0, used with the author's permission (11-03-2026).
  * Squad Strike idea: Chris's friend Tyler (Squad Strike Gecko codes).
  */
-#ifdef __APPLE__
 namespace host { inline void log(const char*, ...) {} }
-#endif
 #include "yougame_lobby_setup.h"
 #include "yougame_lobby_screen.h"
 #include "yougame_compatibility.h"

@@ -7,6 +7,15 @@ int main() {
   slippi::diagnostics::Summary s;
   s.begin(2, true); s.frames = 120; s.max_rollback = 7; s.held_up = 2; s.fell_behind = 3;
   for (unsigned i = 1; i <= 100; ++i) s.ping.add(i);
+  {   // the match a stretch at a time: smooth, then stalls, then a slow game, then far apart
+    slippi::diagnostics::Quality q; double t = 0; uint64_t stalls = 0; int f = 0;
+    auto run = [&](int frames, double step, uint64_t each, int behind) { for (int i = 0; i < frames; ++i) { ++f; t += step; if (each && i % 10 == 0) stalls += each; q.tick(f, t, stalls, behind); } };
+    run(120, 0.05, 1, 5);                          // loading and lining up: never judged
+    run(150, 1 / 59.94, 0, 1); CHECK(q.windows == 1 && q.uneven == 0);
+    run(150, 1 / 50.0, 1, 1); CHECK(q.windows == 2 && q.stalled == 1 && q.slow == 0 && q.uneven == 1);
+    run(150, 1 / 40.0, 0, 1); CHECK(q.slow == 1 && q.uneven == 2);
+    run(150, 1 / 59.94, 0, 3); CHECK(q.far == 1 && q.windows == 4 && q.worst_depth > 2.9 && q.worst_depth < 3.1);
+  }
   CHECK(s.line(9, 4, 1, "completed") == "netplay summary: mode friends frames 120 secs 2.000 ping p50 50 p95 95 max 100 rollbacks 9 max-rollback 7 stalls 4 held-up 2 fell-behind 3 desyncs 1 result completed");
   s.begin(1, false); CHECK(s.ping.count == 0 && s.mode == "unranked" && s.held_up == 0);
   YGNetMirror m;

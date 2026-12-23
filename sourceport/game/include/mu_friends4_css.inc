@@ -2279,6 +2279,7 @@ static void mu_f4_panel_text(const MuLobbyView* v, unsigned hint, int noted, int
         strcpy(p->error, "Version mismatch");
         return;
     case MU_LOBBY_HINT_CLOSED:
+    case MU_LOBBY_HINT_REMOVED:
         strcpy(p->error, "Lobby closed. Hold B to exit");
         return;
     case MU_LOBBY_HINT_TAKEN:
@@ -2714,7 +2715,7 @@ static void mu_f4_texts(int mine)
             else if (s->kind == MU_LOBBY_KIND_CPU)
                 sprintf(buf, "CPU Lv %u", (unsigned) s->level);
             else if (s->kind == MU_LOBBY_KIND_HUMAN && (v->flags & MU_LOBBY_F_BETA))   /* the beta (KP2): Message, X opens its menu */
-                sprintf(buf, "%s", "Message");
+                sprintf(buf, "%s", (v->flags & MU_LOBBY_F_HOST) && i != mine ? "X  Kick" : "Message");   /* 12-23: nobody found the host's Kick */
             else if (s->route != MU_LOBBY_ROUTE_NONE)   /* a person's link, only once it is up */
                 sprintf(buf, "%s %ums", mu_lobby_route_text(s->route), (unsigned) s->rtt_ms);
         }

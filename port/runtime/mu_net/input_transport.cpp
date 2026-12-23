@@ -109,7 +109,8 @@ void InputTransport::build_sample(int32_t target, const uint8_t pad[kPadWireSize
   w.i32(base_ + target);
   w.u8(0);   // the sender's slot: one remote player today, so it is not needed to tell them apart
   w.bytes(pad, kPadWireSize);
-  static const uint8_t reserved[kSampleSize - 15] = {};
+  w.u32(++sample_revision_);   // its place in this side's order (bytes a build before it sends as zero)
+  static const uint8_t reserved[kSampleSize - 19] = {};
   w.bytes(reserved, sizeof reserved);
   ++stats_.samples_sent;
 }
@@ -264,13 +265,14 @@ bool InputTransport::on_message(const uint8_t* data, size_t size, uint64_t now_u
       (void)r.u8();   // the sender's slot
       uint8_t pad[kPadWireSize];
       r.bytes(pad, kPadWireSize);
+      const uint32_t revision = r.u32();   // 0 from a build before it: the reserved bytes
       if (!r.ok) break;
       if (version != kSampleVersion || !accept_samples_) { ++stats_.samples_ignored; return true; }
       if (wire <= base_ || wire - base_ >= kGameFrameSpan) { ++stats_.other_game; return true; }
       const int32_t frame = wire - base_;
       if (frame <= remote_latest_ || frame > floor_ + kMaxRemoteLead) { ++stats_.samples_ignored; return true; }
       host::early_input::clamp_rest(pad);
-      samples_.add(frame, pad);
+      if (!samples_.add(frame, pad, revision)) { ++stats_.samples_ignored; return true; }   // it changed places with a newer one on the way
       ++stats_.samples_received;
       return true;
     }

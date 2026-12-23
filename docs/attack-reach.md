@@ -6,7 +6,7 @@ For spacing practice, choose the opponent under **Show bubbles for**. By default
 
 ## Read the map
 
-The outline and fill use the attacker’s port color. Brighter spots can be hit sooner. Purple marks grabs. Where several moves overlap, the map shows the earliest contact. No single move covers the whole map.
+The outline and fill use the attacker’s port color. Purple marks grabs. Where several moves overlap, the map shows the earliest contact. No single move covers the whole map.
 
 Choose **Grabs** under **Attacks** to see grabs even where a strike would land first. **Frames ahead** ranges from 1 to 30. **Bubble opacity** fades the map without changing the legend.
 

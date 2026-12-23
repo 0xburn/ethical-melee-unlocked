@@ -12761,7 +12761,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         ImGui::Indent(22.0f);
         static const char* const attacks[] = {"Strikes and grabs", "Strikes", "Grabs"};
         static const char* const players[] = {"All players", "P1", "P2", "P3", "P4"};
-        settings_hint("Brighter spots can be hit sooner. Purple marks grabs.");
+        settings_hint("Purple marks grabs.");
         char window[32];
         std::snprintf(window, sizeof window, "%%df (%d ms)", (reach.frames * 1000 + 30) / 60);
         changed |= settings_slider("Frames ahead", &reach.frames, 1, REACH_MAX_FRAMES, window, ImGuiSliderFlags_AlwaysClamp);

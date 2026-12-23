@@ -374,7 +374,7 @@ def main():
         if marker not in binary.read_bytes():
             raise SystemExit(f'{binary} has no Stage Builder support ({marker.decode()!r} missing)')
     kit = args.stagebuilder_kit
-    hosts = ('battlefield', 'finaldestination', 'dreamland', 'yoshistory', 'fountain')
+    hosts = ('battlefield', 'finaldestination')
     for need in tuple(f'base_{h}.overlay.dat' for h in hosts) + ('VERSION', 'LICENSE.md'):
         if not (kit / need).is_file():
             raise SystemExit(f'missing {kit / need} (run tools/build_stagebuilder_kit.py first)')

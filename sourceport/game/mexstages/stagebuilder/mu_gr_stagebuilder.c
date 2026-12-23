@@ -1608,8 +1608,8 @@ static void sb_import_step(SbRuntimeCtx* rc) {
         ed->import_refresh = 0;
         ed->import_count = 0;
         if (!online) {
-            static const char* const dirs[2] = { SB_IMPORT_DIR, SB_EXPORT_DIR };
-            for (unsigned d = 0; d < 2u && ed->import_count < SB_IMPORT_MAX; d++) {
+            static const char* const dirs[3] = { SB_IMPORT_DIR, SB_EXPORT_DIR, SB_LIBRARY_DIR };
+            for (unsigned d = 0; d < 3u && ed->import_count < SB_IMPORT_MAX; d++) {
                 uint32_t k = sb_list_sbstage(dirs[d], &ed->import_names[ed->import_count],
                                              (uint32_t)(SB_IMPORT_MAX - ed->import_count));
                 for (uint32_t i = 0; i < k; i++)
@@ -1844,6 +1844,7 @@ void sb_session_end(void) { s_session = 0; s_play_path[0] = '\0'; } /* back in t
 int sb_session_active(void) { return s_session; }
 
 /* The saved stage's host as an external stage id, or -1. "host" is written near the top (sb_editor_save_json). */
+int sb_base_installed(int stage); /* stagebuilder_fork/sb_base.c */
 static int sb_saved_stage_host(void) {
     char buf[1024];
     static const char key[] = "\"host\"";
@@ -1859,7 +1860,10 @@ static int sb_saved_stage_host(void) {
         for (unsigned h = 0; h < SB_HOST_COUNT; h++) {
             const char* name = sb_editor_host_key(h);
             const size_t n = strlen(name);
-            if (strncmp(c, name, n) == 0 && c[n] == '"') return sb_editor_host_stage(h);
+            if (strncmp(c, name, n) == 0 && c[n] == '"') {
+                /* its base stage was removed since: Battlefield */
+                return sb_base_installed(sb_editor_host_stage(h)) ? sb_editor_host_stage(h) : 31;
+            }
         }
         return -1;
     }

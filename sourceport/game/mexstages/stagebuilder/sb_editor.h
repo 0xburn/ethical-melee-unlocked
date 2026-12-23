@@ -362,6 +362,8 @@ SB_API bool sb_editor_export_named(const SbEditor* ed);
  * of stage.json and meta.json (and an optional preview.png), nothing else, a format_version the game knows, and a
  * stage.json of at most SB_IMPORT_MAX_JSON bytes. */
 #define SB_IMPORT_DIR "Mods/StageBuilder/imports"
+/* Stages the player downloaded from the launcher, and the base stages some of them need (sb_base.c). */
+#define SB_LIBRARY_DIR "Mods/StageBuilder/library"
 #define SB_IMPORT_MAX_JSON 32000
 /* The .sbstage files in dir, sorted by name, up to max: their file names into names (SB_IMPORT_NAME each, the
  * extension dropped when it would not fit). Returns how many, 0 when the folder is missing. */

@@ -50,7 +50,7 @@ int snprintf(char* buffer, __SIZE_TYPE__ size, const char* format, ...); /* the 
 #define SB_SSS_ROW_H (2.0f)
 #define SB_SSS_LABEL 16 /* characters of a stage name that fit beside the middle rows at the list's size */
 #define SB_SSS_ROWS 8 /* list rows shown at once */
-#define SB_SSS_MAX (3 * SB_IMPORT_MAX)
+#define SB_SSS_MAX (4 * SB_IMPORT_MAX)
 
 #define SB_PAD_DUP 0x0008u
 #define SB_PAD_DDOWN 0x0004u
@@ -64,6 +64,8 @@ static int s_open;
 static int s_row;
 static int s_top;
 static int s_hover;
+static int s_no_base; /* the last pick needs a base stage this player does not have */
+int sb_base_installed(int stage); /* sb_base.c */
 static HSD_Text* s_text; /* line 0 the tile's name, 1 its hint, 2.. the list, then "more" */
 /* Stage select has no text canvas of its own (HSD_SisLib_803A5ACC faults on an empty camera list), so the list
  * gets one on stage select's camera, made the first time it draws: offline only, as the tile. */
@@ -96,10 +98,10 @@ void sb_p_free(void* p) __asm__("free");
 
 static void sb_sss_list(void)
 {
-    /* exports, imports, then stages downloaded from online opponents (sb_online.c) */
-    static const char* const dirs[3] = { SB_EXPORT_DIR, SB_IMPORT_DIR, "Mods/StageBuilder/downloads" };
+    /* exports, imports, the launcher's downloads, then stages downloaded from online opponents (sb_online.c) */
+    static const char* const dirs[4] = { SB_EXPORT_DIR, SB_IMPORT_DIR, SB_LIBRARY_DIR, "Mods/StageBuilder/downloads" };
     s_count = 0;
-    for (int d = 0; d < 3 && s_count < SB_SSS_MAX; d++) {
+    for (int d = 0; d < 4 && s_count < SB_SSS_MAX; d++) {
         uint32_t room = (uint32_t) (SB_SSS_MAX - s_count);
         uint32_t k = sb_list_sbstage(dirs[d], &s_names[s_count], room < SB_IMPORT_MAX ? room : SB_IMPORT_MAX);
         for (uint32_t i = 0; i < k; i++) {
@@ -179,7 +181,7 @@ static void sb_sss_draw(void)
     /* As the retail stages: the tile's picture alone until the cursor is on it, then its name and what A does. */
     const char* notice = mu_slippi_on_online_sss() ? sb_online_notice() : "";
     sb_sss_line(0, s_hover || s_open ? "Custom stage" : "", s_open ? SB_INK_PICK : SB_INK_NAME);
-    sb_sss_line(1, s_open ? "B  close" : (s_hover ? "A  open" : notice), notice[0] && !s_open && !s_hover ? SB_INK_PICK : SB_INK_HINT);
+    sb_sss_line(1, s_open ? (s_no_base ? "Base stage missing" : "B  close") : (s_hover ? "A  open" : notice), notice[0] && !s_open && !s_hover ? SB_INK_PICK : SB_INK_HINT);
     for (int i = 0; i < SB_SSS_ROWS; i++) {
         const int at = s_top + i;
         if (!s_open) {
@@ -366,8 +368,10 @@ int sb_sss_input(unsigned int pressed)
         if (pressed & SB_PAD_B) {
             s_open = 0;
         } else if ((pressed & SB_PAD_DDOWN) && s_row + 1 < s_count) {
+            s_no_base = 0;
             s_row++;
         } else if ((pressed & SB_PAD_DUP) && s_row > 0) {
+            s_no_base = 0;
             s_row--;
         } else if ((pressed & SB_PAD_A) && s_row < s_count) {
             char err[48] = "out of memory";
@@ -381,7 +385,10 @@ int sb_sss_input(unsigned int pressed)
                 sb_p_free(probe);
             }
             const int online = mu_slippi_on_online_sss();
-            if (host_stage != 0) {
+            s_no_base = host_stage != 0 && !sb_base_installed(host_stage);
+            if (s_no_base) {
+                OSReport("sb_play: %s needs the base stage for %d, which is not installed\n", s_paths[s_row], host_stage);
+            } else if (host_stage != 0) {
                 sb_base_prepare(host_stage);
                 if (online) {
                     sb_online_pick(s_paths[s_row], host_stage); /* played only if the opponent has it too */

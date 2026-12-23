@@ -62,15 +62,16 @@ typedef struct SbBase {
     int state;          /* 0 not tried, 1 ready, -1 failed this run */
 } SbBase;
 
-/* One per Stage Builder host, in sb_editor.c's order (SbHost). Dream Land, Yoshi's Story and Fountain of Dreams are
+/* One per Stage Builder host, in sb_editor.c's order (SbHost). The release carries the first two; the others come with
+ * a downloaded stage that needs one (SB_LIBRARY_DIR/bases), and without it the game does not offer them. Dream Land, Yoshi's Story and Fountain of Dreams are
  * backdrop hosts: their base stage keeps the stage's backdrop and hazards and drops its floor and platforms. */
 #define SB_BASE_COUNT 5
 static SbBase s_base[SB_BASE_COUNT] = {
     { "GrNBa.dat", SB_KIT_DIR "/base_battlefield.overlay.dat", "sb_stage_battlefield", NULL, 0, 0 },
     { "GrNLa.dat", SB_KIT_DIR "/base_finaldestination.overlay.dat", "sb_stage_finaldestination", NULL, 0, 0 },
-    { "GrOp.dat", SB_KIT_DIR "/base_dreamland.overlay.dat", "sb_stage_dreamland", NULL, 0, 0 },
-    { "GrSt.dat", SB_KIT_DIR "/base_yoshistory.overlay.dat", "sb_stage_yoshistory", NULL, 0, 0 },
-    { "GrIz.dat", SB_KIT_DIR "/base_fountain.overlay.dat", "sb_stage_fountain", NULL, 0, 0 },
+    { "GrOp.dat", SB_LIBRARY_DIR "/bases/base_dreamland.overlay.dat", "sb_stage_dreamland", NULL, 0, 0 },
+    { "GrSt.dat", SB_LIBRARY_DIR "/bases/base_yoshistory.overlay.dat", "sb_stage_yoshistory", NULL, 0, 0 },
+    { "GrIz.dat", SB_LIBRARY_DIR "/bases/base_fountain.overlay.dat", "sb_stage_fountain", NULL, 0, 0 },
 };
 
 /* The base stage entry for external stage id `stage` (31 Battlefield, 32 Final Destination, 28 Dream Land, 8 Yoshi's
@@ -79,6 +80,24 @@ static SbBase* sb_base_of(int stage)
 {
     const int host = sb_editor_host_of_stage(stage);
     return host >= 0 && host < SB_BASE_COUNT ? &s_base[host] : NULL;
+}
+
+/* Whether the base stage for external stage `stage` can be made here: its overlay file is there (or it was made). */
+int sb_base_installed(int stage)
+{
+    const SbBase* b = sb_base_of(stage);
+    if (b == NULL) {
+        return 0;
+    }
+    if (b == &s_base[0] || b == &s_base[1] || b->state == 1) {
+        return 1; /* the release's own: a missing file is reported by sb_base_make */
+    }
+    void* f = sb_b_fopen(b->overlay, "rb");
+    if (f == NULL) {
+        return 0;
+    }
+    sb_b_fclose(f);
+    return 1;
 }
 
 static volatile int s_read_state;
@@ -223,8 +242,8 @@ static void sb_base_make(SbBase* b, const u8* disc, uint32_t disc_size)
 void sb_base_prepare(int stage)
 {
     SbBase* b = sb_base_of(stage);
-    if (b == NULL || b->state != 0) {
-        return;
+    if (b == NULL || b->state != 0 || !sb_base_installed(stage)) {
+        return; /* an optional one downloaded later in the run is picked up then */
     }
     /* A Stage Builder stage installed in the host's own slot (Mods/Files) is played as installed. */
     uint32_t n = 0;

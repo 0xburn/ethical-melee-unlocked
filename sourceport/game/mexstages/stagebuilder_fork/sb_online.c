@@ -379,10 +379,10 @@ static int sb_on_loads(const char* path)
 /* This player's copy of the stage with hash h, into s_play_copy: 1 if found. */
 static int sb_on_find(uint64_t h)
 {
-    static const char* const dirs[3] = { SB_EXPORT_DIR, SB_IMPORT_DIR, SB_ON_DOWNLOAD_DIR };
+    static const char* const dirs[4] = { SB_EXPORT_DIR, SB_IMPORT_DIR, SB_LIBRARY_DIR, SB_ON_DOWNLOAD_DIR };
     static char names[SB_IMPORT_MAX][SB_IMPORT_NAME];
     char path[96];
-    for (int d = 0; d < 3; d++) {
+    for (int d = 0; d < 4; d++) {
         const uint32_t k = sb_list_sbstage(dirs[d], names, SB_IMPORT_MAX);
         for (uint32_t i = 0; i < k; i++) {
             snprintf(path, sizeof(path), "%s/%s", dirs[d], names[i]);
@@ -1233,10 +1233,10 @@ static char s_dbl_line[48];
 /* The .sbstage files a pick can choose from (exports, imports, downloads), into paths; their count. */
 static int sb_on_dbl_list(char (*paths)[96], int max)
 {
-    static const char* const dirs[3] = { SB_EXPORT_DIR, SB_IMPORT_DIR, SB_ON_DOWNLOAD_DIR };
+    static const char* const dirs[4] = { SB_EXPORT_DIR, SB_IMPORT_DIR, SB_LIBRARY_DIR, SB_ON_DOWNLOAD_DIR };
     static char names[SB_IMPORT_MAX][SB_IMPORT_NAME];
     int n = 0;
-    for (int d = 0; d < 3 && n < max; d++) {
+    for (int d = 0; d < 4 && n < max; d++) {
         const uint32_t k = sb_list_sbstage(dirs[d], names, SB_IMPORT_MAX);
         for (uint32_t i = 0; i < k && n < max; i++) {
             snprintf(paths[n++], 96, "%s/%s", dirs[d], names[i]);
@@ -1275,8 +1275,8 @@ void sb_online_doubles_input(unsigned int trigger, int idle)
     if (!idle || step == 0) {
         return;
     }
-    static char paths[3 * SB_IMPORT_MAX][96];
-    const int n = sb_on_dbl_list(paths, 3 * SB_IMPORT_MAX);
+    static char paths[4 * SB_IMPORT_MAX][96];
+    const int n = sb_on_dbl_list(paths, 4 * SB_IMPORT_MAX);
     int at = s_dbl_index;
     if (at >= n) {
         at = -1;

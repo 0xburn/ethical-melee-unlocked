@@ -612,6 +612,24 @@ static void place_active_tool_player(SbEditor* ed, SbPlayerState* pl) {
 #define SB_STAGE_ROWS 7u /* host, music, light, sky, title card, name, export */
 #define SB_STAGE_ROW_NAME 5u
 #define SB_STAGE_ROW_EXPORT 6u
+#ifdef MU_NATIVE
+int sb_base_installed(int stage); /* stagebuilder_fork/sb_base.c */
+/* The Dream Land template came with the downloadable Dream Land base stage: the game's own list ends before it. */
+#define SB_PRESETS_SHOWN ((unsigned)SB_PRESET_DREAM_LAND)
+#else
+#define SB_PRESETS_SHOWN ((unsigned)SB_PRESET_COUNT)
+#endif
+/* The next host the Host row offers: Battlefield, Final Destination, and the ones whose base stage is installed. */
+static uint8_t next_host(uint8_t host) {
+    for (unsigned k = 0; k < SB_HOST_COUNT; k++) {
+        host = (uint8_t)((host + 1u) % SB_HOST_COUNT);
+#ifdef MU_NATIVE
+        if (host > SB_HOST_FINAL_DESTINATION && !sb_base_installed(sb_editor_host_stage(host))) continue;
+#endif
+        break;
+    }
+    return host;
+}
 /* Music, light and sky are for baking a stage into a file on a PC; the game plays none of them, so its own menu leaves
  * them out (they are kept in the stage as loaded). */
 static bool stage_row_shown(unsigned row) {
@@ -764,7 +782,7 @@ static void step_private_menu(SbEditor* ed, SbPlayerState* pl, const SbEditorInp
         if (pl->menu_row > 0) pl->menu_row--;
         while (stage_page && pl->menu_row > 0 && !stage_row_shown(pl->menu_row)) pl->menu_row--;
     }
-    uint8_t last_row = (pl->menu_page == SB_MENU_PRESET) ? (uint8_t)(SB_PRESET_COUNT - 1u)
+    uint8_t last_row = (pl->menu_page == SB_MENU_PRESET) ? (uint8_t)(SB_PRESETS_SHOWN - 1u)
                      : (pl->menu_page == SB_MENU_IMPORT) ? (uint8_t)(ed->import_count ? ed->import_count - 1u : 0u)
                      : (uint8_t)(SB_STAGE_ROWS - 1u);
     if (in->pressed & SB_BTN_DDOWN) {
@@ -794,7 +812,7 @@ static void step_private_menu(SbEditor* ed, SbPlayerState* pl, const SbEditorInp
             ed->export_request = (uint8_t)(1u + (uint8_t)(pl - ed->players)); /* changes nothing: no undo step */
         } else if (pl->menu_page == SB_MENU_STAGE) {
             push_undo(ed);
-            if (pl->menu_row == 0) ed->doc.host = (uint8_t)((ed->doc.host + 1u) % SB_HOST_COUNT);
+            if (pl->menu_row == 0) ed->doc.host = next_host(ed->doc.host);
             else if (pl->menu_row == 1) ed->doc.music = (uint8_t)((ed->doc.music + 1u) % 12u);
             else if (pl->menu_row == 2) ed->doc.light = (uint8_t)((ed->doc.light + 1u) % 8u);
             else if (pl->menu_row == 3) ed->doc.backgrounds[0] = (uint8_t)((ed->doc.backgrounds[0] + 1u) % 5u);
@@ -2510,7 +2528,7 @@ bool sb_editor_hud_layout(const SbEditor* ed, uint8_t local_port, SbHud* h) {
     if (pl->menu_page == SB_MENU_PRESET) {
         snprintf(h->title, sizeof(h->title), "P%u  Templates (replace your stage)", P);
         unsigned first = (pl->menu_row >= SB_HUD_ROWS) ? (unsigned)(pl->menu_row - SB_HUD_ROWS + 1u) : 0u;
-        for (unsigned r = 0; r < SB_HUD_ROWS && first + r < SB_PRESET_COUNT; r++) {
+        for (unsigned r = 0; r < SB_HUD_ROWS && first + r < SB_PRESETS_SHOWN; r++) {
             hud_put(h, (int)r, 0, 0, 0, 0, ANY, "%s %s", (pl->menu_row == first + r) ? ">" : " ", k_presets[first + r]);
         }
         hud_put(h, 0, 1, G(DUPDOWN), 0, 0, ANY, "Pick template");

@@ -473,7 +473,8 @@ namespace account {
 int why_unusable_grant() { return 0; }
 const char* unusable_text(int) { return "synthetic"; }
 }
-namespace host { void log(const char*, ...) {} }
+[[maybe_unused]] static int first_controller = -1;
+namespace host { void log(const char*, ...) {} [[maybe_unused]] static int input_first_controller_port() { return first_controller; } }
 namespace display { enum class Provider { Unknown, YouGame, Slippi }; }
 namespace yougame {
 bool active() { return ::active; }
@@ -645,6 +646,12 @@ QUERY_CASES = r'''int main() {
     g_online_menu_visible = true; g_friends_css = true; query = 14;
     CHECK(query_menu(&query,q) && q == std::vector<unsigned char>{1} && !g_friends_css);
     CHECK(query_menu(&query,q) && q == std::vector<unsigned char>{0});
+    CHECK(g_online_menu_visible && !yougame::friend_publications);
+    // 18: the first port with a real controller in it (0xFF none), for a room opened without a press; nothing is published.
+    query = 18;
+    CHECK(query_menu(&query,q) && q == std::vector<unsigned char>{0xFF});
+    first_controller = 3;
+    CHECK(query_menu(&query,q) && q == std::vector<unsigned char>{3});
     CHECK(g_online_menu_visible && !yougame::friend_publications);
     std::printf("local grant query: %d checks passed\n", checks);
 }

@@ -762,22 +762,28 @@ class MenuFlow(unittest.TestCase):
 class LocalPartnerRouting(unittest.TestCase):
     def test_actual_pad_router_claim_release_and_mode_guards(self):
         router = body(read(MENU), 'void mu_lobby_pads(PADStatus* status)')
+        take = body(read(MENU), 'static int mu_lobby_take_pad(const PADStatus* status, int src)')
         source = r'''#include <cassert>
 #include <cstring>
 #include <cstdint>
 #include "mu_lobby_wire.h"
 using u16 = uint16_t;
-struct PADStatus { u16 button = 0; int stickX = 0; int err = 0; };
+using s8 = int8_t;
+struct PADStatus { u16 button = 0; int stickX = 0, stickY = 0; int err = 0; };
 constexpr int PAD_ERR_NO_CONTROLLER = -1, PAD_BUTTON_START = 0x1000, PAD_BUTTON_B = 0x200, PAD_BUTTON_A = 0x100;
 constexpr int MU_LOBBY_WANT_FIND = 0, MU_LOBBY_WANT_P2 = 2, MU_LOBBY_WANT_PROAI = 4;
-struct { int view_ok = 1, partner_source = -1, partner_b_held = 0, partner_want = 0, curtain = 0, cancel_held = 0, cancel_mask = 0, menu_door = 0, settle = 0; unsigned short join_held[4]{}, menu_eat = 0; MuLobbyView view{}; PADStatus extra[2]{}; } lobby;
+struct { int view_ok = 1, partner_source = -1, partner_b_held = 0, partner_want = 0, curtain = 0, cancel_held = 0, cancel_mask = 0, menu_door = 0, settle = 0, pad_known = 0, pad_used = 0; unsigned short pad_held[4]{}; unsigned short join_held[4]{}, menu_eat = 0; MuLobbyView view{}; PADStatus extra[2]{}; } lobby;
 void mu_lobby_menu_think(PADStatus*) {}   // KP2's door menu: not open in these samples
 void mu_lobby_settings_think(PADStatus*) {}   // LS2's Lobby settings: the beta's only, never open in these samples
 int screen = 1, requests = 0, op = -1, arg = -1;
 int mu_lobby_css() { return screen; }
-int gm_801677F0() { return 2; }
+int driver = 2, last_used = 2;   // the menus were left with this controller
+int gm_801677F0() { return driver; }
+void gm_801677E8(s8 port) { driver = port; }
+int mu_pad_last_used(void) { return last_used; }
 int mu_lobby_send(const unsigned char* p, unsigned n) { ++requests; op = p[0]; arg = n > 1 ? p[1] : -1; return 1; }
 void OSReport(const char*, ...) {}
+static int mu_lobby_take_pad(const PADStatus* status, int src) TAKE
 void mu_lobby_pads(PADStatus* status) ROUTER
 void sample(PADStatus* pads, int second_button) {
     for (int i = 0; i < 4; ++i) { pads[i] = {}; pads[i].err = i == 2 || i == 3 ? 0 : -1; }
@@ -829,7 +835,7 @@ int main() {
     assert(lobby.partner_want == MU_LOBBY_WANT_PROAI && pads[0].stickX == 10);
     screen = 0; sample(pads,PAD_BUTTON_A); assert(pads[3].stickX == 47 && requests == 1);
 }
-'''.replace('ROUTER', router)
+'''.replace('ROUTER', router).replace('TAKE', take)
         with tempfile.TemporaryDirectory(prefix='local-partner-pads-') as d:
             cpp, exe = Path(d) / 'pads.cpp', Path(d) / 'pads'
             cpp.write_text(source)

@@ -309,24 +309,30 @@ int main() {
 class PadsAndInvite(unittest.TestCase):
     def test_controller_two_and_b_on_an_invite(self):
         router = body(read(MENU), 'void mu_lobby_pads(PADStatus* status)')
+        take = body(read(MENU), 'static int mu_lobby_take_pad(const PADStatus* status, int src)')
         source = r'''#include <cassert>
 #include <cstring>
 #include <cstdint>
 #include <initializer_list>
 #include "mu_lobby_wire.h"
 using u16 = uint16_t;
-struct PADStatus { u16 button = 0; int stickX = 0; int err = 0; };
+using s8 = int8_t;
+struct PADStatus { u16 button = 0; int stickX = 0, stickY = 0; int err = 0; };
 constexpr int PAD_ERR_NO_CONTROLLER = -1, PAD_BUTTON_START = 0x1000, PAD_BUTTON_B = 0x200, PAD_BUTTON_A = 0x100;
 enum { MU_LOBBY_WANT_FIND = 0, MU_LOBBY_WANT_INVITE = 1, MU_LOBBY_WANT_P2 = 2, MU_LOBBY_WANT_CPU = 3,
        MU_LOBBY_WANT_PROAI = 4 };
-struct { int view_ok = 1, partner_source = -1, partner_b_held = 0, partner_want = 0, curtain = 0, cancel_held = 0, cancel_mask = 0, menu_door = 0, menu_eat = 0, settle = 0; unsigned short join_held[4]{}; MuLobbyView view{}; PADStatus extra[2]{}; } lobby;
+struct { int view_ok = 1, partner_source = -1, partner_b_held = 0, partner_want = 0, curtain = 0, cancel_held = 0, cancel_mask = 0, menu_door = 0, menu_eat = 0, settle = 0, pad_known = 0, pad_used = 0; unsigned short pad_held[4]{}; unsigned short join_held[4]{}; MuLobbyView view{}; PADStatus extra[2]{}; } lobby;
 static void mu_lobby_menu_think(PADStatus*) {}   // the door menu (KP2, beta): closed in these tests
 static void mu_lobby_settings_think(PADStatus*) {}   // the Lobby settings panel (LS2): closed in these tests
 int requests = 0, op = -1, arg = -1;
 int mu_lobby_css() { return 1; }
-int gm_801677F0() { return 0; }
+int driver = 0, last_used = 0;   // the menus were left with this controller
+int gm_801677F0() { return driver; }
+void gm_801677E8(s8 port) { driver = port; }
+int mu_pad_last_used(void) { return last_used; }
 int mu_lobby_send(const unsigned char* p, unsigned n) { ++requests; op = p[0]; arg = n > 1 ? p[1] : -1; return 1; }
 void OSReport(const char*, ...) {}
+static int mu_lobby_take_pad(const PADStatus* status, int src) TAKE
 void mu_lobby_pads(PADStatus* status) ROUTER
 PADStatus pads[4];
 int plugged = 2;   // controllers 1..plugged are connected
@@ -383,9 +389,33 @@ int main() {
     // Only the host's invite: a guest's B goes to its select.
     v.flags = MU_LOBBY_F_ARMED | MU_LOBBY_F_KNOWN | MU_LOBBY_F_INVITING; v.my_seat = 1;
     sample(0, 0); sample(PAD_BUTTON_B, 0); assert(requests == 1);
+    assert(driver == 0);   // through all of that controller 2 never took the main door
+
+    // Which controller drives the select (mu_lobby_take_pad; a player's controller in socket 4, 12-23). A room opened from
+    // the launcher: nothing pressed in the menus, port 1 is the idle keyboard, controller 2's first press takes the door.
+    auto fresh_select = [&](int mode, int last) {
+        lobby.pad_known = lobby.pad_used = 0; driver = 0; last_used = last; requests = 0;
+        v.flags = MU_LOBBY_F_ARMED | MU_LOBBY_F_KNOWN | MU_LOBBY_F_HOST; v.mode = mode; v.my_seat = 0;
+        v.seats[1].kind = MU_LOBBY_KIND_OPEN; lobby.partner_want = MU_LOBBY_WANT_FIND; lobby.partner_source = -1;
+        sample(0, 0);
+    };
+    fresh_select(0, -1);
+    sample(0, PAD_BUTTON_A); assert(driver == 1 && pads[0].button == PAD_BUTTON_A && requests == 0);
+    sample(PAD_BUTTON_A, PAD_BUTTON_A); assert(driver == 1);   // the one in use is pressed: it stays
+    sample(0, 0); sample(PAD_BUTTON_B, 0); assert(driver == 0 && pads[0].button == PAD_BUTTON_B);   // and back
+    // Held since before the select is not a press.
+    lobby.pad_known = 0; driver = 0; sample(0, PAD_BUTTON_A); sample(0, PAD_BUTTON_A); assert(driver == 0);
+    // Doubles opened from the launcher, nothing pressed yet: the first press is the main player's, not Player 2's.
+    fresh_select(MU_LOBBY_M_DOUBLES, -1);
+    sample(0, PAD_BUTTON_START); assert(driver == 1 && requests == 0);
+    sample(0, 0); sample(PAD_BUTTON_START, 0);   // the other one is then Player 2
+    assert(driver == 1 && requests == 1 && op == MU_LOBBY_OP_LOCAL_SEAT && arg == 1 && lobby.partner_source == 0);
+    // Doubles with a main controller in use: another one joins as Player 2 and never takes over.
+    fresh_select(MU_LOBBY_M_DOUBLES, 0);
+    sample(0, PAD_BUTTON_START); assert(driver == 0 && requests == 1 && lobby.partner_source == 1);
     return 0;
 }
-'''.replace('ROUTER', router)
+'''.replace('ROUTER', router).replace('TAKE', take)
         compile_and_run(self, source, 'doubles-partner-pads-', ['port/runtime/abi'])
 
     def test_b_takes_the_invite_back_in_the_runtime(self):

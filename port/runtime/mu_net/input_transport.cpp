@@ -180,6 +180,7 @@ bool InputTransport::on_commit(Reader& r, size_t size, uint64_t now_us, std::vec
       Slot& s = remote_[index(f)];
       s.frame = f;
       std::memcpy(s.pad, pad, kPadWireSize);
+      samples_.confirm(f, s.pad);
       remote_latest_ = f;
       fresh = true;
     }

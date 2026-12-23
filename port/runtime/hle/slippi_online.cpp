@@ -1341,7 +1341,7 @@ void handle_online_inputs(const uint8_t* payload, uint32_t size, std::vector<uin
     late_read::hold(frame, g_currently_advancing || g_frames_to_advance > 0);
   }
   prepare_opponent_inputs(frame, skip, q);
-  g_summary.quality.tick(frame, host::now_seconds(), g_match_stalls, frame - g_remote_latest);
+  g_summary.quality.tick(frame, host::now_seconds(), g_match_stalls, frame - g_remote_latest, delay);
   host::early_input::note_frame_done(skip, !q.empty() && q[0] == 4, inputs);
   // Session trace: the tick before is complete now; open this one.
   trace_close_tick();
@@ -3220,6 +3220,10 @@ void handle_report_game(const uint8_t* p) {
     host::log("slippi: early inputs: %llu looks woken by a controller report, %llu of its changes sent %.2f ms after it on average; %llu received out of order and left out",
               (unsigned long long)e.woken, (unsigned long long)e.report_sends, e.report_sends ? e.report_seconds * 1000.0 / (double)e.report_sends : 0.0,
               (unsigned long long)(g_netplay ? g_netplay->EarlyPadsOutOfOrder() : 0));
+    uint32_t judged = 0, exact = 0, worse = 0; int ignored = 0;
+    if (g_netplay) g_netplay->EarlyPadsJudged(judged, exact, worse, ignored);
+    host::log("slippi: early inputs judged: %u of the other side's against the pad that came, %u exact, %u worse than repeating the last pad, %d players ignored; %llu small steps sent",
+              judged, exact, worse, ignored, (unsigned long long)e.small_steps);
   }
   {
     const suggestions::Stats s = suggestions::stats();
@@ -5906,6 +5910,10 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
       }
       if (payload[0] == 3) {
         if (yougame::session()) yougame::ranked_screen_enter();
+        return true;
+      }
+      if (payload[0] >= 32 && payload[0] <= 35) { // a match is armed: the controller port the local player plays with
+        host::early_input::set_known_port(payload[0] - 32);
         return true;
       }
       if (payload[0] == 18) { // the first port with a real controller (0xFF: none), for a select opened without a press

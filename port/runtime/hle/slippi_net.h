@@ -533,6 +533,12 @@ class NetplayClient {
   void SendSlippiPadSuggestion(int32_t target_frame, uint32_t seq, const uint8_t pad[host::early_input::kPadBytes]);
   void EarlyPads(int index, int32_t latest, std::vector<host::early_input::Entry>& out);
   uint64_t EarlyPadsOutOfOrder() const { return early_out_of_order_.load(std::memory_order_relaxed); }
+  // Everyone's early pads this game: judged, exactly the pad that came, worse than repeating the last pad.
+  void EarlyPadsJudged(uint32_t& judged, uint32_t& exact, uint32_t& worse, int& ignored) {
+    std::lock_guard<std::mutex> lk(pad_mutex_);
+    judged = exact = worse = 0; ignored = 0;
+    for (const auto& b : early_pads_) { judged += b.judged(); exact += b.exact(); worse += b.worse(); ignored += b.ignored(); }
+  }
   // Live pick previews (display only). SendPickPreview: the game thread, every CSS frame; sends
   // to the peers that take them, only while CONNECTED, only on change, at most one per
   // MU_PICK_PREVIEW_INTERVAL frames. RemotePickPreview: remote `index`'s latest preview and its

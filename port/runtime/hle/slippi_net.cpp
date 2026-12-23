@@ -765,6 +765,11 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
         if (received.error == receive::PadError::TooSmall) { host::log("slippi: pad packet too small for %lld inputs", (long long)inputs_to_copy); break; }
         if (received.error == receive::PadError::TooMany) { host::log("slippi: pad packet with too many frames (%lld)", (long long)inputs_to_copy); break; }
         remote_checksums_[pidx] = {checksum_frame, checksum};
+        // This build's early pads are judged against the pads they stood for, oldest first.
+        for (int64_t i = machine_pad_format_ ? -1 : inputs_to_copy - 1; i >= 0; --i)
+          if (early_pads_[pidx].confirm((int32_t)((int64_t)frame - i), packet.data() + 14 + i * PAD_WIRE_SIZE))
+            host::log("slippi: player %u's early inputs ignored for the rest of the game from frame %d: %u of %u were worse than repeating the last pad",
+                      packet_player_port, (int32_t)((int64_t)frame - i), early_pads_[pidx].worse(), early_pads_[pidx].judged());
       }
       // Input suggestions check their predictions against the real inputs, oldest first.
       static const bool trace_suggestions = [] { const char* v = std::getenv("MELEE_EARLY_TRACE"); return v && *v == '1'; }();

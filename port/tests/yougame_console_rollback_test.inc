@@ -45,7 +45,7 @@ struct Bookkeeping {
   u8 predicted[3][14][12], predicted_early[3][14];
   int used_frame[16]; u8 used_confirmed[16], used_pads[16][4][12];
   unsigned early_used, predictions, mispredictions, early_wrong, early_right, early_rollbacks, early_gained, early_lost;
-  unsigned early_scored[3], early_missed[3]; u8 early_distrusted[3];
+  
   int selftest_rollback; unsigned long long rollback_start_ticks;
   unsigned rollbacks, max_depth, loads, captures, resim_frames;
   u8 b_held_history[RNG_HISTORY_COUNT], rng_seed_bits_history[RNG_HISTORY_COUNT];

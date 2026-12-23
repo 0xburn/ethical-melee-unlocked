@@ -1147,8 +1147,15 @@ static void decode_socket(const uint8_t* c, const Origin& o, PadState& p) {
   p.trig_r = (uint8_t)(c[8] > o.tr ? c[8] - o.tr : 0);
 }
 
+// MELEE_TEST_ADAPTER_MATCH=1 with MELEE_TEST_ADAPTER_SCRIPT (hidden runs): the scripted controller plays the match, through
+// this same read, from when the input script lets go (@release). Reports come and go as a 1 kHz adapter's do.
+static bool test_match_on() {
+  static const bool on = [] { const char* v = host::test_env::getenv("MELEE_TEST_ADAPTER_MATCH"); return v && *v == '1' && options.no_gc_adapter; }();
+  return on;
+}
+
 uint32_t gcadapter_poll(PadState out[4]) {
-  if (options.no_gc_adapter || g_resetting.load()) return 0;
+  if ((options.no_gc_adapter && !test_match_on()) || g_resetting.load()) return 0;
   uint8_t rep[37];
   // Held for the whole report: the scanner thread resets the origins under it when the adapter closes.
   std::unique_lock<std::mutex> lk(g_mutex, std::defer_lock);
@@ -1165,9 +1172,9 @@ uint32_t gcadapter_poll(PadState out[4]) {
     // the adapter's own reports below; without this a YouGame launch ignored the whole PhobGCC menu.
     phob_process(rep, std::chrono::steady_clock::now());
   } else {
-    ensure_scanner_started();
+    if (!test_match_on()) ensure_scanner_started();
     auto now = std::chrono::steady_clock::now();
-    if (!g_running.load()) return 0;
+    if (!test_match_on() && !g_running.load()) return 0;
     lk.lock();
     if (g_resetting.load() || !g_have_report) return 0;
     std::memcpy(rep, g_report, 37);
@@ -1369,8 +1376,10 @@ void test_script_thread(std::vector<ScriptStep> steps) {
     next += std::chrono::milliseconds(1);
     std::this_thread::sleep_until(next);
     const auto now = std::chrono::steady_clock::now();
+    bool changed;
     {
       std::lock_guard<std::mutex> lk(g_mutex);
+      changed = std::memcmp(g_report, rep, 37) != 0;
       // Neutral points come from the reports through take_origin, as on a real adapter.
       if (!(rep[1] & 0x30)) g_origin[0].set = false; else if (!g_origin[0].set) take_origin(0, rep + 1);
       std::memcpy(g_report, rep, 37);
@@ -1378,7 +1387,7 @@ void test_script_thread(std::vector<ScriptStep> steps) {
       g_have_report = true;
       phob_process(rep, now);
     }
-    early_input::note_report();
+    if (changed) early_input::note_report();
     g_poll_rate_hz.store(1000.0, std::memory_order_relaxed);
     static int ticks = 0; static auto tick_start = now;
     if (++ticks == 5000) { log("gc adapter: test script %.0f reports/s", 5000.0 / std::chrono::duration<double>(now - tick_start).count()); ticks = 0; tick_start = now; }
@@ -1389,7 +1398,7 @@ void test_script_thread(std::vector<ScriptStep> steps) {
     while (!steps.empty() && elapsed > 0) {
       const int used = std::min(elapsed, left);
       left -= used; elapsed -= used;
-      if (left <= 0) { if (i + 1 >= steps.size()) break; left = steps[++i].ms; fill(steps[i]); if (i % 20 == 0) log("gc adapter: test script step %zu", i); }
+      if (left <= 0) { if (i + 1 >= steps.size()) break; left = steps[++i].ms; fill(steps[i]); if (i % (test_match_on() ? 5000 : 20) == 0) log("gc adapter: test script step %zu", i); }
     }
     if (std::chrono::steady_clock::now() - next > std::chrono::milliseconds(50)) next = std::chrono::steady_clock::now();
   }

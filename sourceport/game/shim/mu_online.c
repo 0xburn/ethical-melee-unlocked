@@ -301,10 +301,6 @@ typedef struct MuOnlineState {
     double corr_sum;
     float corr_max;
     unsigned int corr_n, corr_over1, corr_over4;
-    /* Per remote: early guesses scored, how many were wrong, and whether its early pads are ignored
-     * for the rest of the match (more than 60% wrong after 64; honest play stays under 26%). */
-    unsigned int early_scored[REMOTES_MAX], early_missed[REMOTES_MAX];
-    u8 early_distrusted[REMOTES_MAX];
     /* How long rollbacks take, trigger to done, in microseconds: the longest, the total, and how
      * many ran past 8 ms and past a whole frame (16.7 ms, a frame the player could see drop). */
     unsigned long long rollback_start_ticks;
@@ -978,7 +974,7 @@ static const u8* early_pad(int count, int frame, int latest)
     const u8* rxb = mu_online.rxb;
     unsigned int p = RXB_EARLY;
     int r;
-    if (count < 0 || count >= REMOTES || mu_online.early_distrusted[count] || online_ports() != 4) {
+    if (count < 0 || count >= REMOTES || online_ports() != 4) {
         return NULL;   /* a Triples match has no early pads */
     }
     if (mu_online.rxb_size < RXB_EARLY + REMOTES) {
@@ -2214,4 +2210,10 @@ void mu_online_arm(int mode, int input_port)
     mu_online.input_source = (u8) (input_port & 3);
     mu_online.selftest_ref_frame = -1;
     mu_online.pending = 1;
+    {
+        /* Which controller plays, for the host's early inputs (E6 values 32 to 35): it had to wait for the first press. */
+        const u8 port = (u8) (32 + (input_port & 3));
+        unsigned int got = 0;
+        mu_online_abi_command(0xE6, &port, 1, NULL, 0, &got);
+    }
 }

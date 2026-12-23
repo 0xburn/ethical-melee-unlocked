@@ -3023,7 +3023,10 @@ void input_poll(PadState out[4]) {
     uint32_t major, minor, match_frame;
     current_scene(&major, &minor, &match_frame);
     if (!g_script_release_at && match_frame > 1) g_script_release_at = retrace_count() + g_script_release_after;
-    if (g_script_release_at && retrace_count() >= g_script_release_at) { g_script.clear(); log("script: released, controllers live"); }
+    if (g_script_release_at && retrace_count() >= g_script_release_at) {
+      g_script.clear(); log("script: released, controllers live");
+      if (host::test_env::getenv("MELEE_TEST_ADAPTER_MATCH")) gcadapter_test_script_start();
+    }
   }
   if (input_script_active()) {
     script_pads(retrace_count(), true, out);

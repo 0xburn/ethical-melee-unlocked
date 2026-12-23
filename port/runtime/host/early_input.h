@@ -32,6 +32,8 @@ void set_enabled(bool on);
 void start(SendFn send, SuggestFn suggest = nullptr);
 void stop();
 bool running();
+// The controller port the game armed the match with (0-3), before start().
+void set_known_port(int port);
 
 // Every pad the host sends (frame = the pad frame on the wire). It is the baseline the sampler
 // judges changes against, and the first non-neutral one identifies which controller the local
@@ -57,6 +59,7 @@ struct Stats {
   uint64_t packets = 0;   // early pads that went on the wire (a peer takes them)
   uint64_t guarded = 0;   // changes left to the next poll (inside the guard window)
   uint64_t resent_after_skip = 0;   // pads sent again after a skipped poll
+  uint64_t small_steps = 0;               // steps too small for the game to act on, sent for the other side's guess
   uint64_t follow_ups = 0;          // byte changes sent after a line crossing, before its poll
   uint64_t received = 0;  // early pads received from the other players (counted by the transports)
   uint64_t suggestions = 0;   // Slippi input suggestions handed to the transport

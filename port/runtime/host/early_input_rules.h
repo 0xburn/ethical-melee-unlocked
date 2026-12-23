@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -121,6 +122,25 @@ struct Entry {
   uint32_t revision = 0;       // the sender's count of its early pads, 0 from a build that does not say
 };
 
+// Whether a player's early pads help (Slippi 4.0's rule, slippi_input_suggestions.h, 12-23). When the confirmed pad for a
+// frame arrives, the early pad that stood for that frame is compared with what repeating the pad before it would have
+// been: only a mistake the repeat would not have made costs, 3 points for a button, 1 for a stick or trigger further off,
+// and a point drains every 200 frames. Past 15 points the player's early pads are left alone for the rest of the game.
+// The rule before asked for exact sticks and stopped after 24 guesses with over half off by anything: 70 of 123 real
+// matches in players' logs lost early inputs to it, nearly all to stick steps that were closer than the repeat.
+constexpr uint32_t kTrustPoints = 15, kTrustDrainFrames = 200, kTrustButtonCost = 3, kTrustAnalogCost = 1;
+inline uint32_t early_cost(const uint8_t before[kPadBytes], const uint8_t early[kPadBytes], const uint8_t real[kPadBytes]) {
+  auto buttons = [&](const uint8_t p[kPadBytes]) { return (((p[0] ^ real[0]) & 0x1F) << 8) | ((p[1] ^ real[1]) & 0x7F); };
+  auto off = [&](const uint8_t p[kPadBytes]) {
+    auto axis = [&](int i) { return std::abs((int)(int8_t)p[i] - (int)(int8_t)real[i]); };
+    auto trigger = [&](int i) { return p[i] < kTriggerLine && real[i] < kTriggerLine ? 0 : std::abs((int)p[i] - (int)real[i]); };
+    return std::max(axis(2), axis(3)) + std::max(axis(4), axis(5)) + std::max(trigger(6), trigger(7));
+  };
+  const int wrong = buttons(early), was = buttons(before);
+  if (wrong & ~was) return kTrustButtonCost;
+  return wrong == was && off(early) > off(before) ? kTrustAnalogCost : 0;
+}
+
 // The early pads held for one remote player, oldest target first, at most kMaxEntries. Only
 // prediction reads it: a confirmed pad for a frame always replaces whatever was guessed for it.
 class Buffer {
@@ -133,6 +153,7 @@ class Buffer {
   // had said before about frames after it (a skipped frame moves the target back). Returns false when
   // the pad was already out of date.
   bool add(int32_t target, const uint8_t pad[kPadBytes], uint32_t revision = 0) {
+    if (ignored_) return true;
     if (revision) {
       if (spent_ && !newer(revision, spent_)) return false;   // older than a pad for a frame already confirmed
       for (const Entry& e : entries_)
@@ -156,6 +177,33 @@ class Buffer {
     entries_.insert(entries_.begin() + (std::ptrdiff_t)at, e);
     return true;
   }
+  // The confirmed pad for `frame` arrived (each frame once, in order): the early pad for it is judged. Returns true when
+  // this one got the player's early pads ignored for the rest of the game.
+  bool confirm(int32_t frame, const uint8_t pad[kPadBytes]) {
+    uint8_t real[kPadBytes];
+    std::memcpy(real, pad, kPadBytes);
+    clamp_rest(real);
+    if (bucket_) --bucket_;
+    if (real_frame_ == frame - 1 && !ignored_)
+      for (const Entry& e : entries_)
+        if (e.target == frame) {
+          ++judged_;
+          const uint32_t cost = early_cost(real_pad_, e.pad, real);
+          if (cost) { ++worse_; bucket_ += cost * kTrustDrainFrames; }
+          if (std::memcmp(e.pad, real, kPadBytes) == 0) ++exact_;
+        }
+    real_frame_ = frame;
+    std::memcpy(real_pad_, real, kPadBytes);
+    if (ignored_ || bucket_ <= kTrustPoints * kTrustDrainFrames) return false;
+    ignored_ = true;
+    entries_.clear();
+    return true;
+  }
+  bool ignored() const { return ignored_; }
+  // Early pads judged so far, how many were the pad that came, and how many were worse than repeating the one before.
+  uint32_t judged() const { return judged_; }
+  uint32_t exact() const { return exact_; }
+  uint32_t worse() const { return worse_; }
   // The confirmed pads now reach `latest`: every early pad for a frame at or before it is spent.
   void drop_through(int32_t latest) {
     size_t n = 0;
@@ -174,12 +222,17 @@ class Buffer {
     return found;
   }
   const std::vector<Entry>& entries() const { return entries_; }
-  void clear() { entries_.clear(); spent_ = 0; }
+  void clear() { *this = Buffer(); }   // a new game: judged anew
 
  private:
   static bool newer(uint32_t a, uint32_t b) { return (int32_t)(a - b) > 0; }
   std::vector<Entry> entries_;
   uint32_t spent_ = 0;   // the newest revision dropped as confirmed
+  int32_t real_frame_ = -1;
+  uint8_t real_pad_[kPadBytes] = {};
+  uint32_t bucket_ = 0;   // in frames' worth of draining
+  uint32_t judged_ = 0, exact_ = 0, worse_ = 0;
+  bool ignored_ = false;
 };
 
 }  // namespace host::early_input

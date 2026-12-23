@@ -158,6 +158,34 @@ int main() {
   // Every order three pads of one frame can arrive in ends on the last one sent.
   { int order[3] = {1, 2, 3}; do { buf.clear(); for (int r : order) { pad(a, (uint16_t)(r << 8)); buf.add(60, a, (uint32_t)r); } CHECK(buf.best(60, 59)->pad[0] == 3); } while (std::next_permutation(order, order + 3)); }
 
+  // Whether they help: judged once each against repeating the pad before (Slippi's rule).
+  auto stick = [&](uint8_t* p, int x, uint16_t b = 0) { pad(p, b); p[2] = (uint8_t)(int8_t)x; };
+  uint8_t r0[8], r1[8], e1[8];
+  stick(r0, 0); stick(r1, 80); stick(e1, 78);
+  CHECK(early_cost(r0, e1, r1) == 0);                    // two steps short of the edge, and the repeat was 80 off: it helps
+  CHECK(early_cost(r1, e1, r1) == 1);                    // the stick had not moved: worse than the repeat
+  stick(e1, 80, 0x0100); CHECK(early_cost(r0, e1, r1) == 3);   // a press that never came
+  stick(e1, 80); CHECK(early_cost(r0, e1, r1) == 0);
+  { // a long game of honest play: always near, seldom exact. Never ignored (the rule before stopped it after 24).
+    buf.clear(); int x = 30; stick(r0, x); buf.confirm(1, r0);
+    for (int f = 2; f < 4000; ++f) { x = 30 + (f * 7) % 45; stick(r1, x); stick(e1, x + 1); CHECK(buf.add(f, e1, (uint32_t)f)); CHECK(!buf.confirm(f, r1)); buf.drop_through(f); }
+    CHECK(!buf.ignored() && buf.judged() == 3998 && buf.exact() == 0);
+  }
+  { // made-up presses: six within a few frames are over 15 points, and nothing they send is used after that
+    buf.clear(); stick(r0, 0); buf.confirm(1, r0); int f = 2; bool out = false;
+    for (; f < 20 && !out; ++f) { stick(e1, 0, 0x0100); buf.add(f, e1, (uint32_t)f); out = buf.confirm(f, r0); buf.drop_through(f); }
+    CHECK(out && f == 8 && buf.ignored() && buf.worse() == 6);
+    CHECK(buf.add(40, e1, 40) && buf.best(40, 39) == nullptr && !buf.confirm(20, r0));
+    buf.clear(); CHECK(!buf.ignored() && buf.add(5, e1, 1) && buf.best(5, 4) != nullptr);   // the next game starts anew
+  }
+  { // one mistake every 700 frames drains away
+    buf.clear(); stick(r0, 0); buf.confirm(1, r0);
+    for (int f = 2; f < 40000; ++f) { if (f % 700 == 0) { stick(e1, 0, 0x0100); buf.add(f, e1, (uint32_t)f); } CHECK(!buf.confirm(f, r0)); buf.drop_through(f); }
+  }
+  { // confirmed pads that jump: nothing to compare the repeat with, so nothing is judged
+    buf.clear(); stick(r0, 0); buf.confirm(1, r0); stick(e1, 0, 0x0100); buf.add(9, e1, 1); CHECK(!buf.confirm(9, r0) && buf.judged() == 0);
+  }
+
   std::puts("early input rules: buttons, stick lines both rule sets, shield drop, triggers, rest clamp, wire form, buffer passed");
   return 0;
 }

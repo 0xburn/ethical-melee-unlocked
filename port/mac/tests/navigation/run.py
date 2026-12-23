@@ -45,6 +45,7 @@ with tempfile.TemporaryDirectory() as temp, fake_site.Server(('127.0.0.1', 0), C
         _, env = environment(home, server.server_address)
         env.update(CFFIXED_USER_HOME=temp, MELEE_LAUNCHER_TEST_NO_APP='1',
                    NAV_SIZES=os.getenv('NAV_SIZES', '48'), ROSETTA_ADVERTISE_AVX='1')
+        if os.getenv('NAV_STAGES'): env['MELEE_LAUNCHER_TEST_STAGES'] = 'stages-test'   # the Stages page is clicked through too
         subprocess.run(['/usr/bin/sandbox-exec', '-p', LOOPBACK, Path(sys.argv[1]).resolve()],
                        env=env, cwd=temp, timeout=1200, check=True)
         assert server.sends == 1 and server.denials == 2

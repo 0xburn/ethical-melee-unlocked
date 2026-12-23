@@ -70,7 +70,7 @@ bool app_running();
 // does not name. Asks the site through the hidden view, as warm() does (never a window); true when it answered
 // signed in (account() is that account then). Blocking: never on the window thread. *why (when given) says
 // why not, for the launcher's log: no WebView2, no saved sign-in, or YouGame's answer (0: no answer in time).
-bool resume_web(std::string* why = nullptr);
+bool resume_web(std::string* why = nullptr, bool patient = false);   // patient: asks once more when the view was too slow
 // ---- Sign-in by code (OAuth device code; owner 11-30). YouGame takes its token for /api/multiplayer/* as it takes
 // the browser view's session, so a launcher with either plays on its own route: never the YouGame app's, which
 // YouGame keeps apart from launchers. Windows: launcher_yglobby's code sign-in is the source (set_token_source).

@@ -126,19 +126,24 @@ private func passwordPrompt(_ out: UnsafeMutablePointer<CChar>?, _ capacity: Int
 }
 
 enum Page: String, CaseIterable, Identifiable {
-  case play, spectate, game, replays, mods, build, report
+  case play, spectate, game, replays, mods, build, stages, report
+  /// Stages shows once its YouGame listing exists (launcher_stages.h offered()).
+  static var allCases: [Page] {
+    let all: [Page] = [.play, .spectate, .game, .replays, .mods, .build, .stages, .report]
+    return mu_stages_offered() != 0 ? all : all.filter { $0 != .stages }
+  }
   var id: String { rawValue }
   var title: String {
     switch self {
     case .play: return L("Play"); case .spectate: return L("Spectate"); case .game: return L("Game")
-    case .replays: return L("Replays"); case .mods: return L("Mods"); case .build: return L("Build")
+    case .replays: return L("Replays"); case .mods: return L("Mods"); case .build: return L("Build"); case .stages: return L("Stages")
     case .report: return L("Report a problem")
     }
   }
   var symbol: String {
     switch self {
     case .play: return "play.fill"; case .spectate: return "eye"; case .game: return "gamecontroller"
-    case .replays: return "film.stack"; case .mods: return "puzzlepiece.extension"; case .build: return "wrench.and.screwdriver"
+    case .replays: return "film.stack"; case .mods: return "puzzlepiece.extension"; case .build: return "wrench.and.screwdriver"; case .stages: return "mountain.2"
     case .report: return "ladybug"
     }
   }
@@ -193,6 +198,7 @@ final class Store: ObservableObject {
   @Published var replays = J(nil)
   @Published var stats = J(nil)
   @Published var mods = J(nil)
+  @Published var stages = J(nil)
   @Published var page: Page = .play
   @Published var replayFilter = ""
   @Published var toast = ""
@@ -225,7 +231,7 @@ final class Store: ObservableObject {
   var embedded = false
   var chatSignedIn: Bool { embedded ? lobby["chat"]["signed_in"].b : app["yougame"]["signed_in"].b }
   // The last texts shown: an unchanged one is not parsed or published again, so the views redraw only on a change.
-  private var appText = "", lobbyText = ""
+  private var appText = "", lobbyText = "", stagesText = ""
   private func take(_ topic: String, _ last: inout String) -> J? {
     let t = Core.text(topic)
     if t == last { return nil }
@@ -298,6 +304,10 @@ final class Store: ObservableObject {
       stats = Core.get("stats")
     }
     if page == .mods { mods = Core.get("mods") }
+    if page == .stages, let v = take("stages", &stagesText) {
+      stages = v
+      say(v["say"].s)
+    }
     guard canPrompt else { return }
     if !app["crash_offer"].s.isEmpty {
       showCrashPrompt = true

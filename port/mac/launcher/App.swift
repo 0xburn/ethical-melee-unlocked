@@ -215,6 +215,7 @@ struct PageView: View {
     case .replays: ReplaysPage()
     case .mods: ModsPage()
     case .build: BuildPage()
+    case .stages: StagesPage()
     case .report: ReportPage()
     }
   }
@@ -286,7 +287,7 @@ struct Sidebar: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 14) {
           group(L("Online"), [.play, .spectate])
-          group("Melee", [.game, .replays, .mods, .build])
+          group("Melee", Page.allCases.filter { [.game, .replays, .mods, .build, .stages].contains($0) })
           group(L("Help"), [.report])
         }.padding(8)
       }.frame(minHeight: 330)

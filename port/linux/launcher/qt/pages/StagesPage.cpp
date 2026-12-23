@@ -190,7 +190,7 @@ void StagesPage::upload(QPainter& p, const stages::View& v, double W, double H) 
     tx(p, L("Name"), ix, y + 204, f12, P.dim); line_box(p, ix, y + 222, 236, 32, 7, P.line_strong);
     tx(p, L("About it (optional)"), ix, y + 268, f12, P.dim); line_box(p, ix, y + 286, 512, 64, 7, P.line_strong);
     QString line; QColor c = P.text2;
-    if (up_pick_ >= 0 && up_pick_ < int(mine_.size()) && !mine_[up_pick_].problem.empty()) line = L("This file can't be read. Export the stage again."), c = kAmber;
+    if (up_pick_ >= 0 && up_pick_ < int(mine_.size()) && !mine_[up_pick_].problem.empty()) line = L10(q(mine_[up_pick_].problem)), c = kAmber;
     else if (up.step == Step::Picture) line = L("The game is trying your stage out. This can take half a minute.");
     else if (sending) line = fill("Uploading... {}%", QString::number(up.percent));
     else if (!up.note.empty()) line = L10(q(up.note)), c = kAmber;

@@ -12,6 +12,7 @@ int mu_run_cli(int argc, char** argv);          // --update / --play: the exit c
 void mu_init(int argc, char** argv);
 void mu_set_wake(void (*wake)(void));           // called from worker threads
 int mu_tick(void);                              // 1 when the game just closed (bring the window forward)
+int mu_stages_offered(void);                    // the Stages page is shown (launcher_stages.h)
 int mu_busy(void);                              // tick more often
 void mu_shutdown(void);
 int mu_exit_requested(void);

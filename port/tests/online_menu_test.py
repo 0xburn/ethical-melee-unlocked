@@ -474,7 +474,7 @@ int why_unusable_grant() { return 0; }
 const char* unusable_text(int) { return "synthetic"; }
 }
 [[maybe_unused]] static int first_controller = -1;
-namespace host { void log(const char*, ...) {} [[maybe_unused]] static int input_first_controller_port() { return first_controller; } }
+namespace host { void log(const char*, ...) {} [[maybe_unused]] static int input_first_controller_port() { return first_controller; } namespace early_input { [[maybe_unused]] static int known_port = -1; [[maybe_unused]] static void set_known_port(int p) { known_port = p; } } }
 namespace display { enum class Provider { Unknown, YouGame, Slippi }; }
 namespace yougame {
 bool active() { return ::active; }
@@ -650,6 +650,8 @@ QUERY_CASES = r'''int main() {
     // 18: the first port with a real controller in it (0xFF none), for a room opened without a press; nothing is published.
     query = 18;
     CHECK(query_menu(&query,q) && q == std::vector<unsigned char>{0xFF});
+    for (unsigned char port = 0; port < 4; ++port) { query = 32 + port; CHECK(query_menu(&query,q) && host::early_input::known_port == port); }   // the match is armed with this port
+    query = 18;
     first_controller = 3;
     CHECK(query_menu(&query,q) && q == std::vector<unsigned char>{3});
     CHECK(g_online_menu_visible && !yougame::friend_publications);

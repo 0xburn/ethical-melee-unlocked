@@ -144,7 +144,7 @@ void stage_upload(HDC dc, const stages::View& v, double bottom) {
     tx(dc, L"About it (optional)", ix, y + 268, g_f12, P.dim); box(dc, ix, y + 286, 512, 64, 7, &P.page, &P.line_strong);
     place_edit(g_st_name, R(ix + 11, y + 230, 214, 18)); place_edit(g_st_about, R(ix + 11, y + 294, 490, 50));
     std::wstring line; COLORREF c = P.text2;
-    if (g_st_up_pick >= 0 && g_st_up_pick < (int)g_st_mine.size() && !g_st_mine[g_st_up_pick].problem.empty()) line = L"This file can't be read. Export the stage again.", c = kAmber;
+    if (g_st_up_pick >= 0 && g_st_up_pick < (int)g_st_mine.size() && !g_st_mine[g_st_up_pick].problem.empty()) line = g_st_mine[g_st_up_pick].problem, c = kAmber;
     else if (up.step == Step::Picture) line = L"The game is trying your stage out. This can take half a minute.";
     else if (sending) line = fill(L"Uploading... {}%", std::to_wstring(up.percent));
     else if (!up.note.empty()) line = up.note, c = kAmber;
@@ -158,6 +158,8 @@ void stage_upload(HDC dc, const stages::View& v, double bottom) {
 }
 void stages_page(HDC dc, double bottom) {
   const auto v = stages::view(); const double right = page_right();
+  static int named = -1;   // signed in or out while the page is open: what is mine, and what I may do, is asked again
+  if (named != (int)v.signed_in) { if (named >= 0 && !g_st_up_open) { stages_load(); if (v.open) stages::open(v.detail.card.id); } named = v.signed_in; }
   if (g_st_up_open && v.upload.step == stages::Upload::Step::Done) { g_st_up_open = false; g_st_tab = (int)stages::Tab::Mine; stages::upload_close(); stages_hide_edits(); InvalidateRect(g_window, nullptr, FALSE); }
   g_st_ids.clear(); for (const auto& c : v.cards) g_st_ids.push_back(c.id);
   if (v.open && !g_st_up_open) { stages_hide_edits(); g_st_area = RECT{}; stage_detail(dc, v, bottom); return; }

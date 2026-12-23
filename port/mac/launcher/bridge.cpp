@@ -5,11 +5,13 @@
 #include "bridge.h"
 #include "launcher_core.h"
 #include "launcher_skin_palette.h"
+#include "launcher_stages.h"
 #include "../../runtime/gx/settings_search.h"
 #include <nlohmann/json.hpp>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 using nlohmann::json;
 namespace yg = core::yglobby;
@@ -237,11 +239,82 @@ json slippi() {
   return v;
 }
 
+// ---- the Stages page (port/app/launcher_stages.h): texts as UTF-8, pictures as base64 once the core has checked them
+namespace st = launcher::stages;
+std::vector<st::Local> g_exported;
+bool g_stages_asked = false;
+std::string u8s(const std::wstring& w) {
+  std::string o;
+  for (const wchar_t c : w) {
+    const uint32_t v = uint32_t(c);
+    if (v < 0x80) o += char(v);
+    else if (v < 0x800) { o += char(0xC0 | (v >> 6)); o += char(0x80 | (v & 63)); }
+    else if (v < 0x10000) { o += char(0xE0 | (v >> 12)); o += char(0x80 | ((v >> 6) & 63)); o += char(0x80 | (v & 63)); }
+    else { o += char(0xF0 | (v >> 18)); o += char(0x80 | ((v >> 12) & 63)); o += char(0x80 | ((v >> 6) & 63)); o += char(0x80 | (v & 63)); }
+  }
+  return o;
+}
+std::wstring wide_of(const std::string& s) {   // from Swift: always whole UTF-8
+  std::wstring w;
+  for (size_t i = 0; i < s.size();) {
+    const unsigned char c = (unsigned char)s[i]; const int n = c < 0x80 ? 0 : c < 0xE0 ? 1 : c < 0xF0 ? 2 : 3;
+    uint32_t v = n == 0 ? c : c & (0x3F >> n); ++i;
+    for (int k = 0; k < n && i < s.size(); ++k, ++i) v = v << 6 | ((unsigned char)s[i] & 63);
+    w += wchar_t(v);
+  }
+  return w;
+}
+std::string base64(const std::string& in) {
+  static const char k[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string o; uint32_t v = 0; int bits = 0;
+  for (const unsigned char c : in) { v = v << 8 | c; bits += 8; while (bits >= 6) { bits -= 6; o += k[v >> bits & 63]; } }
+  if (bits) o += k[v << (6 - bits) & 63];
+  while (o.size() % 4) o += '=';
+  return o;
+}
+json stage_card(const st::Card& c) {
+  return {{"id", c.id}, {"name", u8s(c.name)}, {"by", u8s(c.by)}, {"host_name", u8s(st::host_name(c.host))}, {"stars", c.stars}, {"votes", c.votes},
+          {"gets", c.gets}, {"reports", c.reports}, {"pic", c.pic && !st::picture(c.id).empty()}, {"installed", st::installed(c.id)}, {"progress", st::progress(c.id)}};
+}
+json stages() {
+  const st::View v = st::view();
+  json cards = json::array(), mine = json::array();
+  for (const auto& c : v.cards) cards.push_back(stage_card(c));
+  for (const auto& l : g_exported) mine.push_back({{"name", u8s(l.name)}, {"problem", u8s(l.problem)}});
+  using S = st::Upload::Step;
+  const S step = v.upload.step;
+  return {{"asked", g_stages_asked}, {"tab", int(v.tab)}, {"query", u8s(v.query)}, {"loading", v.loading}, {"moderator", v.moderator}, {"signed_in", v.signed_in},
+          {"needs_approval", v.needs_approval}, {"approving", v.approving}, {"total", v.total}, {"cards", cards}, {"problem", u8s(v.problem)},
+          {"open", v.open}, {"open_loading", v.open_loading}, {"open_problem", u8s(v.open_problem)}, {"say", core::stages::take_said()}, {"exported", mine},
+          {"detail", {{"card", stage_card(v.detail.card)}, {"about", u8s(v.detail.about)}, {"mine", v.detail.mine}, {"can_remove", v.detail.can_remove}, {"my_rating", v.detail.my_rating}}},
+          {"upload", {{"step", step == S::Picture ? "picture" : step == S::Ready ? "ready" : step == S::Sending ? "sending" : step == S::Done ? "done" : step == S::Failed ? "failed" : ""},
+                      {"percent", v.upload.percent}, {"checked", v.upload.checked}, {"blocked", v.upload.blocked}, {"note", u8s(v.upload.note)}, {"jpeg", base64(v.upload.jpeg)}}}};
+}
+bool stage_act(const std::string& op, const std::string& s, int n, const json& j) {
+  if (op == "stages_show") { g_stages_asked = true; st::show(st::Tab(n < 0 || n > 4 ? 0 : n), wide_of(s)); }
+  else if (op == "stages_more") st::more();
+  else if (op == "stage_open") st::open(s);
+  else if (op == "stage_close") st::close();
+  else if (op == "stage_get") st::get(s);
+  else if (op == "stage_uninstall") st::uninstall(s);
+  else if (op == "stage_rate") st::rate(s, n);
+  else if (op == "stage_report") st::report(s);
+  else if (op == "stage_remove") st::take_down(s);
+  else if (op == "stages_approve") st::approve();
+  else if (op == "stages_exported") { st::upload_close(); g_exported = st::exported(); }
+  else if (op == "stage_prepare") { st::upload_close(); if (n >= 0 && n < int(g_exported.size()) && g_exported[size_t(n)].problem.empty()) st::prepare(g_exported[size_t(n)]); }
+  else if (op == "stage_send") { if (n >= 0 && n < int(g_exported.size())) st::send(g_exported[size_t(n)], wide_of(j.value("name", "")), wide_of(j.value("about", ""))); }
+  else if (op == "stage_upload_close") st::upload_close();
+  else return false;
+  return true;
+}
+
 json act(const json& j) {
   const std::string op = j.value("op", "");
   const std::string s = j.value("s", "");
   const int n = j.value("n", 0);
   const bool b = j.value("b", false);
+  if (st::offered() && stage_act(op, s, n, j)) return json::object();
   auto opts = core::settings::options();
   // ---- the game
   if (op == "play") core::game::play();
@@ -370,6 +443,7 @@ int mu_run_cli(int argc, char** argv) { const auto c = core::run_cli(argc, argv)
 void mu_init(int argc, char** argv) { core::init(argc, argv); }
 void mu_set_wake(void (*wake)(void)) { if (wake) core::set_wake([wake] { wake(); }); else core::set_wake(nullptr); }
 int mu_tick(void) { return core::tick().game_ended ? 1 : 0; }
+int mu_stages_offered(void) { return st::offered() ? 1 : 0; }
 int mu_busy(void) { return core::busy() ? 1 : 0; }
 void mu_shutdown(void) { core::shutdown(); }
 int mu_exit_requested(void) { return core::exit_requested() ? 1 : 0; }
@@ -394,6 +468,8 @@ char* mu_get(const char* topic, const char* arg) {
     if (t == "replays") return out(replays(a.is_object() ? a : json::object()));
     if (t == "stats") return out(stats());
     if (t == "mods") return out(mods());
+    if (t == "stages") return out(st::offered() ? stages() : json::object());
+    if (t == "stage_pic") return out({{"jpeg", base64(st::picture(a.value("id", "")))}});
     if (t == "friends") return out(friends());
     if (t == "lobby_pages") return out(lobby_pages());
     if (t == "room_share_code") return out({{"code", yg::room_share_code()}});

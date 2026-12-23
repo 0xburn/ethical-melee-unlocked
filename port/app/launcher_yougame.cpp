@@ -884,7 +884,7 @@ bool adopt_staging_app() {
 bool app_declined() { std::lock_guard<std::mutex> lock(g_mutex); return g_app_choice == 0; }
 bool app_used_before() { std::lock_guard<std::mutex> lock(g_mutex); return g_app_choice == 1; }
 
-bool resume_web(std::string* why) {
+bool resume_web(std::string* why, bool patient) {
   std::string local;
   if (!why) why = &local;
   {
@@ -897,7 +897,10 @@ bool resume_web(std::string* why) {
   Env e;
   { std::lock_guard<std::mutex> lock(g_mutex); e = effective_env(g_env); }
   // The site's own answer for the view's saved session (as warm() asks it): 200 with a code is signed in.
-  const web::Reply r = web::request(e.site, "GET", "/api/multiplayer/code", "");
+  web::Reply r = web::request(e.site, "GET", "/api/multiplayer/code", "");
+  // The browser view's first start can take longer than the wait on a busy or slow PC (24 s seen 12-23), and the player
+  // stayed signed out for the whole run. The check at start asks once more: the view is still coming up.
+  if (patient && r.status == 0) r = web::request(e.site, "GET", "/api/multiplayer/code", "", 60000);
   const json j = parse_or_empty(r.body);
   if (r.status != 200 || !j.is_object() || !j.count("code") || !j["code"].is_string()) {
     // The answer's first line only (an error page can be long); never the session itself.

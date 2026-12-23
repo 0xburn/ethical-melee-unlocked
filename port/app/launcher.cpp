@@ -3570,7 +3570,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
           // Then the launcher's sign-in by code (owner 11-30): YouGame takes its token like the browser view's
           // session, so a player with either never lands on the YouGame app's side, which YouGame keeps apart.
           std::string why_code;
-          if (launcher::yougame::resume_web(&why)) how = "the launcher's own saved sign-in answered signed in";
+          if (launcher::yougame::resume_web(&why, true)) how = "the launcher's own saved sign-in answered signed in";
           else if (launcher::yougame::resume_token(&why_code)) how = "the launcher's own sign-in by code answered signed in";
           else {
             std::string detail;

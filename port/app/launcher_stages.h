@@ -21,7 +21,7 @@ inline bool offered() {
 enum class Tab { Popular, New, Top, Mine, Reported };
 struct Card { std::string id, host; std::wstring name, by; double stars = 0; int votes = 0, gets = 0, reports = 0; bool pic = false; };
 struct Detail { Card card; std::wstring about; bool mine = false, can_remove = false, got = false; int my_rating = 0; };
-struct Local { std::filesystem::path file; std::wstring name; std::string host, json, problem; };   // a stage the player exported
+struct Local { std::filesystem::path file; std::wstring name, problem; std::string host, json; };   // a stage the player exported
 struct Upload {
   enum class Step { None, Picture, Ready, Sending, Done, Failed } step = Step::None;
   int percent = 0;

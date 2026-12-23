@@ -5,6 +5,7 @@
 #endif
 #include "launcher_stages.h"
 #include "launcher_yougame.h"
+#include "launcher_stage_check.h"
 #include "../runtime/host/updater.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -166,6 +167,14 @@ std::string approval_token() {   // "" when there is none for this account
   return {};
 }
 
+bool yougame_link(const std::string& url) {   // a link or a server YouGame names: its own, or nothing
+  if (url.rfind("https://", 0) != 0) return false;
+  const std::string host = url.substr(8, url.find_first_of("/?#", 8) == std::string::npos ? std::string::npos : url.find_first_of("/?#", 8) - 8), site = launcher::yougame::site_url();
+  std::string home = site.rfind("https://", 0) == 0 ? site.substr(8) : std::string("yougame.co"); if (const size_t sl = home.find('/'); sl != std::string::npos) home.resize(sl);
+  if (host.empty() || host.find_first_of("@\\:") != std::string::npos) return false;
+  return host == home || (host.size() > home.size() + 1 && host.compare(host.size() - home.size() - 1, std::string::npos, "." + home) == 0);
+}
+
 class World {
  public:
   ~World() { close(); }
@@ -253,7 +262,7 @@ class World {
     const std::string url = text_of(t, "url"), ticket = text_of(t, "ticket");
     if (status == 404) throw Problem{L"Stages aren't open on YouGame yet."};
     if (status == 0) throw Problem{L"Can't reach YouGame. Check your internet and try again."};
-    if (status != 200 || url.rfind("https://", 0) != 0 || ticket.empty()) throw Problem{L"YouGame had a problem. Try again in a moment."};
+    if (status != 200 || !yougame_link(url) || ticket.empty()) throw Problem{L"YouGame had a problem. Try again in a moment."};
     std::string host = url.substr(8), base; if (const size_t sl = host.find('/'); sl != std::string::npos) { base = host.substr(sl); host.resize(sl); }
     while (!base.empty() && base.back() == '/') base.pop_back();
     s_ = WinHttpOpen(L"MeleeUnlocked launcher", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
@@ -357,15 +366,16 @@ bool fetch_base(const std::string& host, std::string* why) {
   }
   return false;
 }
-// The stage.json's own word on where it plays, checked as the server and the game do.
-bool check_stage(const std::string& text, std::string* host, std::string* name) {
-  if (text.size() < 20 || text.size() > kMaxJson) return false;
-  const json j = json::parse(text, nullptr, false);
-  if (!j.is_object() || !j.count("shapes") || !j["shapes"].is_array() || j["shapes"].empty() || j["shapes"].size() > 64) return false;
-  std::string h = text_of(j, "host"); if (h.empty()) h = kHosts[0];
-  if (std::find(std::begin(kHosts), std::end(kHosts), h) == std::end(kHosts)) return false;
-  *host = h; if (name) *name = text_of(j, "name");
-  return true;
+// The stage, checked to the letter (launcher_stage_check.h, the server's own rules): what comes down is not trusted for
+// having come from there. "" or why not, for the player.
+std::wstring check_stage(const std::string& text, std::string* host, std::string* name) {
+  stage_check::Stage s; const std::string why = stage_check::check(text, &s);
+  if (why.empty()) { *host = s.host; if (name) *name = s.name; return {}; }
+  if (why == "floor") return L"There is nothing to stand on in this stage.";
+  if (why == "letters" || why == "name") return L"Give the stage another name in the Stage Builder, with plain letters.";
+  if (why == "many" || why == "size" || why == "long") return L"This stage has more in it than can be shared.";
+  if (why == "unknown") return L"This stage needs a newer Melee Unlocked.";
+  return L"This file is damaged. Export the stage again.";
 }
 void forget_locked(const std::string& id) {
   auto& ix = index_locked();
@@ -456,7 +466,7 @@ void get_now(World& w, const std::string& id, const std::string& name_hint) {
   auto moved = [&](int percent) { { std::lock_guard<std::mutex> lock(g_mx); g_progress[id] = std::min(percent, 95); } changed(); };
   const std::string text = fetch(w, "get", id, kMaxJson * 2, moved);
   std::string host, name;
-  if (!check_stage(text, &host, &name)) throw Problem{L"This stage needs a newer Melee Unlocked."};
+  if (const std::wstring bad = check_stage(text, &host, &name); !bad.empty()) { note("a stage was refused: " + id); throw Problem{bad == L"This stage needs a newer Melee Unlocked." ? bad : std::wstring(L"The download was damaged. Try again.")}; }
   if (!name_hint.empty()) name = name_hint;
   if (std::string why; !fetch_base(host, &why)) throw Problem{L"The stage's base couldn't be downloaded. Try again."};
   std::string file;
@@ -561,6 +571,7 @@ std::string picture(const std::string& id) {
   run([=](World& w) {
     std::string jpeg;
     try { jpeg = unb64(fetch(w, "pic", id, 80000)); } catch (const Problem&) { std::lock_guard<std::mutex> lock(g_mx); g_pics_asked.erase(id); g_pics[id]; return; }
+    if (!stage_check::picture(jpeg)) { note("a picture was refused: " + id); jpeg.clear(); }   // nothing opens it
     std::lock_guard<std::mutex> lock(g_mx); g_pics[id] = std::move(jpeg);
   }, true);
   return {};
@@ -572,7 +583,8 @@ std::vector<Local> exported() {
     std::error_code fe; std::string ext = e.path().extension().u8string(); for (auto& c : ext) c = (char)std::tolower((unsigned char)c);
     if (ext != ".sbstage" || !e.is_regular_file(fe) || e.file_size(fe) > 2 * 1024 * 1024 || found.size() >= 200) continue;
     Local l; l.file = e.path(); std::string name;
-    if (!read_sbstage(read_file(e.path()), &l.json) || !check_stage(l.json, &l.host, &name)) l.problem = "This file can't be read.";
+    if (!read_sbstage(read_file(e.path()), &l.json)) l.problem = L"This file is damaged. Export the stage again.";
+    else l.problem = check_stage(l.json, &l.host, &name);
     if (name.empty() || name == "Stage Builder" || name == "Custom stage") name = e.path().stem().u8string();
     l.name = wide(name); found.emplace_back(e.last_write_time(fe), std::move(l));
   }
@@ -617,7 +629,7 @@ void prepare(const Local& stage) {
       std::vector<fs::path> frames;   // the last whole frame: the match, a few seconds in
       for (const auto& e : fs::directory_iterator(dir, ec)) if (e.path().extension() == ".ppm") frames.push_back(e.path());
       std::sort(frames.rbegin(), frames.rend());
-      for (size_t i = 0; u.checked && u.jpeg.empty() && i < frames.size() && i < 3; ++i) u.jpeg = h.to_jpeg(frames[i], kMaxPic);
+      for (size_t i = 0; u.checked && u.jpeg.empty() && i < frames.size() && i < 3; ++i) { u.jpeg = h.to_jpeg(frames[i], kMaxPic); if (!u.jpeg.empty() && !stage_check::picture(u.jpeg)) { note("this launcher's own picture is not one the server takes"); u.jpeg.clear(); } }
       u.blocked = !u.checked && code != -1;
       if (u.blocked) u.note = L"The game couldn't play this stage. Open it in the Stage Builder and export it again.";
       else if (u.jpeg.empty()) u.note = L"No picture this time. You can still upload it.";
@@ -665,7 +677,7 @@ void approve() {
     json a; std::string id; { std::lock_guard<std::mutex> lock(g_approval_mx); id = client_id(); }
     const int st = id.empty() ? 0 : form_post("/oauth/device_authorization", "client_id=" + url_part(id) + "&scope=player&device_label=" + url_part("Melee Unlocked: Stages"), &a);
     const std::string device = text_of(a, "device_code"), link = text_of(a, "verification_uri_complete");
-    if (st != 200 || device.empty() || link.rfind("https://", 0) != 0) { note("the approval did not start: " + std::to_string(st)); say(L"YouGame had a problem. Try again in a moment."); return; }
+    if (st != 200 || device.empty() || !yougame_link(link)) { note("the approval did not start: " + std::to_string(st)); say(L"YouGame had a problem. Try again in a moment."); return; }
     std::function<void(const std::string&)> open; { std::lock_guard<std::mutex> lock(g_mx); g_view.approving = true; open = g_hooks.open_url; }
     changed(); say(L"YouGame asks once for Stages: press Approve in your browser."); if (open) open(link);
     int wait = std::max(1, (int)number_of(a, "interval"));

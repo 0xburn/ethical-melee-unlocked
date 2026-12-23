@@ -155,7 +155,7 @@ func testSidebar() {
         cases.insert("\(size)-\(from.rawValue)-\(to.rawValue)")
       }
     }
-    precondition(cases.count == (size+1)*42)
+    precondition(cases.count == (size + 1) * pages.count * (pages.count - 1))
     print("PASS", cases.count, "distinct navigation cases")
   }
   print("TOTAL", clicks, "native button actions", cases.count, "unique size and page transitions")

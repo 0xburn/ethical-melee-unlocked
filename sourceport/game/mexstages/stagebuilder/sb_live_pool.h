@@ -45,6 +45,9 @@ typedef struct SbLivePoolOps {
     void (*set_one_way)(void* ctx, bool outline, uint16_t idx, uint8_t solidity);
     /* A visible slot's colour over its texture: 0 the plain material, else 0x01RRGGBB (SbPoolLive.tint). */
     void (*set_slot_tint)(void* ctx, bool tri, uint16_t slot, uint32_t rgb);
+    /* Whether a triangle slot is the second half of a rectangle: its texture is turned half way round from the far
+     * corner, so it goes on from the first half's without a seam along the diagonal. */
+    void (*set_tri_far_half)(void* ctx, uint16_t slot, bool far_half);
 } SbLivePoolOps;
 
 #define SB_POOL_NO_OWNER 0xFFFFu
@@ -67,6 +70,14 @@ typedef struct SbPoolLive {
     uint16_t counter[SB_ED_MAX_SHAPES];    /* 0, or a countdown under it (SB_COUNTER_*: a worn crumble's tenths, a topple's) */
 } SbPoolLive;
 
+#define SB_POOL_Z_STEP         0.05f       /* each shape sits this much in front of the one before it, so two at the same
+                                            * depth never flicker through each other (bake.py's Z_STEP) */
+/* The numbers under worn crumbles, topples and the gravity orb: off. They float loose in the stage and land behind
+ * the damage display; a worn tile still darkens and the orb still takes its owner's colour. */
+#ifndef SB_POOL_SHOW_COUNTERS
+#define SB_POOL_SHOW_COUNTERS  0
+#endif
+#define SB_POOL_ROPE_DEPTH     3.0f        /* a hanging shape's rope: thin, so it ends inside the shape */
 #define SB_POOL_COUNTER_GAP    7.5f        /* a countdown's middle sits this far below its shape (Crumble Tiles) */
 #define SB_POOL_COUNTER_H      7.0f        /* digit height, width and stroke */
 #define SB_POOL_COUNTER_W      4.0f

@@ -32,6 +32,8 @@ typedef struct PoolWriter {
     bool ledges;     /* the shape being written is solid (any type) with ledges on */
     uint8_t solidity; /* SbSolidity of the shape being written (SB_SOLID_FULL for drafts and markers) */
     uint32_t tint;    /* colour of the slots being written (0: the plain material) */
+    bool far_half;   /* the triangle being written is a rectangle's second half */
+    float lift;      /* the shape's place in the order, as a step towards the camera (SB_POOL_Z_STEP) */
 } PoolWriter;
 
 static void put_one_way(PoolWriter* pw, bool outline, uint16_t idx, bool coll) {
@@ -90,6 +92,7 @@ static void put_right_tri(PoolWriter* pw, float px, float py, float ux, float uy
     if (su < 0.01f || sv < 0.01f) return;
     uint16_t slot = pw->tri_used++;
     pw->ops->set_tri_transform(pw->ctx, slot, px, py, su, sv, atan2f(uy, ux), true);
+    if (pw->ops->set_tri_far_half) pw->ops->set_tri_far_half(pw->ctx, slot, pw->far_half);
     if (pw->ops->set_slot_texture) pw->ops->set_slot_texture(pw->ctx, true, slot, pw->texture);
     put_depth(pw, true, slot);
 }
@@ -119,7 +122,9 @@ static void put_triangle(PoolWriter* pw, const float a[2], const float b[2], con
 /* A rectangle with corners q[0..3] in order: two right triangles, at q[0] and q[2] (half what put_fill takes). */
 static void put_rect(PoolWriter* pw, const float q[4][2]) {
     put_right_tri(pw, q[0][0], q[0][1], q[1][0] - q[0][0], q[1][1] - q[0][1], q[3][0] - q[0][0], q[3][1] - q[0][1]);
+    pw->far_half = true;
     put_right_tri(pw, q[2][0], q[2][1], q[1][0] - q[2][0], q[1][1] - q[2][1], q[3][0] - q[2][0], q[3][1] - q[2][1]);
+    pw->far_half = false;
 }
 
 static float tri_cross(const float a[2], const float b[2], const float c[2]) {
@@ -525,11 +530,11 @@ static void put_shape(PoolWriter* pw, const SbEdShape* s, bool live, uint32_t fr
                       float oy, bool ghost) {
     float sx = s->x + ox, sy = s->y + oy, rot = s->rot_deg * SB_POOL_DEG2RAD;
     if (live) animate(s, frame, pend_angle, &sx, &sy, &rot);
-    pw->z = s->z;
+    pw->z = s->z + pw->lift;
+    pw->depth = SB_POOL_ROPE_DEPTH;
     put_rope(pw, s, ox, oy, sx, sy);
-    put_rails(pw, s, sx, sy, rot);
-    pw->z = s->z;
     pw->depth = s->depth > 0.0f ? s->depth : SB_ED_DEFAULT_DEPTH;
+    put_rails(pw, s, sx, sy, rot);
     float c = cosf(rot), sn = sinf(rot);
     bool solid = s->solidity != SB_SOLID_DECO && !ghost;
     bool coll = live && solid;
@@ -608,7 +613,7 @@ uint16_t sb_live_pool_sync_live(const SbEditor* ed, uint16_t box_capacity, uint1
     if (!ed || !ops) return 0u;
     PoolWriter pw = { ops, ctx, box_capacity, 0u, ops->set_tri_transform ? tri_capacity : 0u, 0u,
                       (uint8_t)SB_POOL_EDIT_TEXTURE, SB_POOL_NO_OWNER, 0.0f, SB_POOL_DRAFT_DEPTH,
-                      live ? live->outlines : 0u, 0u, live ? live->outline_verts : 0u, false, (uint8_t)SB_SOLID_FULL, 0u };
+                      live ? live->outlines : 0u, 0u, live ? live->outline_verts : 0u, false, (uint8_t)SB_SOLID_FULL, 0u, false, 0.0f };
     if (ed->active) {
         for (uint8_t p = 0; p < SB_ED_MAX_PLAYERS; p++) {
             const SbPlayerState* pl = &ed->players[p];
@@ -625,6 +630,7 @@ uint16_t sb_live_pool_sync_live(const SbEditor* ed, uint16_t box_capacity, uint1
         if (sb_editor_shape_pristine(ed, i)) continue;
         float ox = (playing && live) ? live->offset[i][0] : 0.0f, oy = (playing && live) ? live->offset[i][1] : 0.0f;
         pw.owner = i;
+        pw.lift = SB_POOL_Z_STEP * (float)i;
         pw.tint = (playing && live && (live->tint[i] >> 24) == 1u) ? live->tint[i] : 0u;
         const SbEdShape* sh = &ed->doc.shapes[i];
         SbEdShape scaled;
@@ -640,7 +646,7 @@ uint16_t sb_live_pool_sync_live(const SbEditor* ed, uint16_t box_capacity, uint1
         put_shape(&pw, sh, playing, live ? live->frame : 0u, (playing && live) ? live->angle[i] : 0.0f,
                   ox, oy, playing && live && ((live->ghost >> i) & 1u));
     }
-    if (playing && live) {
+    if (SB_POOL_SHOW_COUNTERS && playing && live) {
         /* Worn crumbles' countdowns, under each shape where it rests, in front, after every shape. */
         pw.owner = SB_POOL_NO_OWNER;
         pw.ledges = false;

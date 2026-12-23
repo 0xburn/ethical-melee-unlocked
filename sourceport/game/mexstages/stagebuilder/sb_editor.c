@@ -126,6 +126,7 @@ static const char* sb_parse_float(const char* p, float* out) {
 #define SB_LOAD_COORD_MAX  20000.0f /* x, y and polygon corners */
 #define SB_LOAD_SIZE_MIN   0.5f     /* shape w, h */
 #define SB_LOAD_SIZE_MAX   4000.0f
+#define SB_LOAD_Z_MAX      200.0f   /* depth offset, either way (stagedoc) */
 #define SB_LOAD_BEHAV_MAX  2000.0f  /* move dx/dy, bounce power, conveyor speed */
 #define SB_LOAD_PERIOD_MAX 65535.0f /* behaviour period, frames */
 #define SB_LOAD_SCALE_MIN  0.25f    /* prop scale */
@@ -611,6 +612,16 @@ static void place_active_tool_player(SbEditor* ed, SbPlayerState* pl) {
 #define SB_STAGE_ROWS 7u /* host, music, light, sky, title card, name, export */
 #define SB_STAGE_ROW_NAME 5u
 #define SB_STAGE_ROW_EXPORT 6u
+/* Music, light and sky are for baking a stage into a file on a PC; the game plays none of them, so its own menu leaves
+ * them out (they are kept in the stage as loaded). */
+static bool stage_row_shown(unsigned row) {
+#ifdef MU_NATIVE
+    return row != 1u && row != 2u && row != 3u;
+#else
+    (void)row;
+    return true;
+#endif
+}
 
 /* The name page's keyboard: four rows of keys that type, then a row of Caps, Space and Done (each SB_KB_COLS cells
  * across, starting at cells 0, 3 and 8). Only these characters, and a space, can be typed: every one of them is
@@ -748,14 +759,17 @@ static void step_private_menu(SbEditor* ed, SbPlayerState* pl, const SbEditorInp
         step_name_menu(ed, pl, in);
         return;
     }
+    bool stage_page = pl->menu_page == SB_MENU_STAGE;
     if (in->pressed & SB_BTN_DUP) {
         if (pl->menu_row > 0) pl->menu_row--;
+        while (stage_page && pl->menu_row > 0 && !stage_row_shown(pl->menu_row)) pl->menu_row--;
     }
     uint8_t last_row = (pl->menu_page == SB_MENU_PRESET) ? (uint8_t)(SB_PRESET_COUNT - 1u)
                      : (pl->menu_page == SB_MENU_IMPORT) ? (uint8_t)(ed->import_count ? ed->import_count - 1u : 0u)
                      : (uint8_t)(SB_STAGE_ROWS - 1u);
     if (in->pressed & SB_BTN_DDOWN) {
         if (pl->menu_row < last_row) pl->menu_row++;
+        while (stage_page && pl->menu_row < last_row && !stage_row_shown(pl->menu_row)) pl->menu_row++;
     }
     /* D-Pad Left / Right goes through the pages: stage settings, templates, load stage. */
     if (in->pressed & (SB_BTN_DRIGHT | SB_BTN_DLEFT)) {
@@ -1165,6 +1179,7 @@ static int save_json_to(const SbEditor* ed, const char* path) {
             if (steps < 1) steps = 1;
             if (steps * 5 != (int)SB_ED_DEFAULT_DEPTH) fprintf(f, ", \"depth\": %d", steps * 5);
         }
+        if (s->z != 0.0f) fprintf(f, ", \"z\": %.2f", s->z);
         if (s->flags & SB_SHAPE_LEDGES) fprintf(f, ", \"ledges\": true");
         if (s->flags & SB_SHAPE_MIRROR) fprintf(f, ", \"mirror\": true");
         if (s->baked && ed->baked_count) fprintf(f, ", \"baked\": %u", (unsigned)(s->baked - 1u));
@@ -1335,6 +1350,9 @@ static bool parse_shape(const char* item, SbEdShape* s) {
     if (s->depth < 0.0f) s->depth = 0.0f; /* 0 = the default depth */
     if (s->depth != 0.0f && s->depth < SB_ED_DEPTH_MIN) s->depth = SB_ED_DEPTH_MIN;
     if (s->depth > SB_ED_DEPTH_MAX) s->depth = SB_ED_DEPTH_MAX;
+    /* How far in front of (+) or behind (-) the fighters' plane: a backdrop's -20, a portal's face over its rim. */
+    json_extract_num(item, "z", &s->z);
+    s->z = s->z == s->z ? sb_clampf(s->z, -SB_LOAD_Z_MAX, SB_LOAD_Z_MAX) : 0.0f;
     bool bval = false;
     if (json_extract_bool(item, "ledges", &bval) && bval) s->flags |= SB_SHAPE_LEDGES;
     if (json_extract_bool(item, "mirror", &bval) && bval) s->flags |= SB_SHAPE_MIRROR;
@@ -2406,10 +2424,16 @@ bool sb_editor_hud_layout(const SbEditor* ed, uint8_t local_port, SbHud* h) {
             sb_editor_export_named(ed) ? "named file" : "dated file"
         };
         static const char* const rows[SB_STAGE_ROWS] = { "Host", "Music", "Light", "Sky", "Title", "Name", "Export" };
-        unsigned first = (pl->menu_row >= SB_HUD_ROWS) ? (unsigned)(pl->menu_row - SB_HUD_ROWS + 1u) : 0u;
-        for (unsigned r = 0; r < SB_HUD_ROWS && first + r < SB_STAGE_ROWS; r++) {
-            hud_put(h, (int)r, 0, 0, 0, 0, ANY, "%s %s: %s", (pl->menu_row == first + r) ? ">" : " ", rows[first + r],
-                    vals[first + r]);
+        unsigned shown[SB_STAGE_ROWS], count = 0, at = 0;
+        for (unsigned r = 0; r < SB_STAGE_ROWS; r++) {
+            if (!stage_row_shown(r)) continue;
+            if (r == pl->menu_row) at = count;
+            shown[count++] = r;
+        }
+        unsigned first = (at >= SB_HUD_ROWS) ? at - SB_HUD_ROWS + 1u : 0u;
+        for (unsigned r = 0; r < SB_HUD_ROWS && first + r < count; r++) {
+            unsigned row = shown[first + r];
+            hud_put(h, (int)r, 0, 0, 0, 0, ANY, "%s %s: %s", (pl->menu_row == row) ? ">" : " ", rows[row], vals[row]);
         }
         hud_put(h, 0, 1, G(DUPDOWN), 0, 0, ANY, "Pick setting");
         hud_put(h, 1, 1, G(A), 0, 0, ANY, pl->menu_row == SB_STAGE_ROW_EXPORT ? "Export the stage"

@@ -726,8 +726,13 @@ void paint_beta_split(Paint& c, const State& s, double bottom, QRectF* code_box,
   for (auto it = pc.lines.rbegin(); it != pc.lines.rend(); ++it) {
     if (yy <= top) { reached_oldest = false; break; }
     const QString name = bare(it->name);
+    // Walter, Melee Unlocked's helper: his own picture and a BOT tag, by his exact YouGame username (as on Windows,
+    // launcher_skin_beta.inl is_walter_account), so a player who takes his name never passes as him.
+    const bool walter = it->sender == "retrokoala-6530";
+    const QFont f11b = font(Face::F11b);
+    const double tag_w = walter ? text_width(f11b, QStringLiteral("BOT")) + 10 : 0;
     const double nx = left + 21, nw = std::min(104.0, text_width(f13b, name));
-    const double bx = nx + nw + 6;
+    const double bx = nx + nw + 6 + (walter ? tag_w + 4 : 0);
     // the body after the name when it fits on that line, else wrapped under it (emoji, :walter: and :fox: as icons)
     const chat_text::Laid one = chat_text::lay(it->body, f13, right - bx);
     const bool inline_body = one.h <= QFontMetricsF(f13).height() * 1.6;
@@ -735,8 +740,13 @@ void paint_beta_split(Paint& c, const State& s, double bottom, QRectF* code_box,
     const double h = inline_body ? std::max(21.0, laid.h + 4) : 21 + laid.h + 2;
     yy -= h;
     if (yy > bottom_y) continue;   // scrolled back past it
-    avatar(p, it->main, left, yy + 2.5, 16, name);
+    if (walter) p.drawImage(QRectF(left, yy + 2.5, 16, 16), chat_text::emote(0, 48));
+    else avatar(p, it->main, left, yy + 2.5, 16, name);
     tx(p, name, nx, yy + 2, f13b, it->mine ? kOk : P.accent, nw + 2);
+    if (walter) {
+      fill_box(p, nx + nw + 5, yy + 3, tag_w, 15, 4, QColor(0x58, 0x65, 0xF2));
+      tx(p, QStringLiteral("BOT"), nx + nw + 5, yy + 4, f11b, Qt::white, tag_w, Qt::AlignHCenter);
+    }
     if (inline_body) chat_text::draw(p, laid, bx, yy + 1, f13, P.text);
     else chat_text::draw(p, laid, left, yy + 20, f13, P.text);
   }

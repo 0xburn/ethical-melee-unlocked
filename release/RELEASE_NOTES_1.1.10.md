@@ -13,3 +13,4 @@ Linux: download `MeleeUnlocked-1.1.10-linux-x86_64.tar.gz`, extract it, and run 
 
 - **Custom stages, layers:** shapes are drawn at the depth they were made with. Before, layers flickered through each other and a backdrop could hide the fighters.
 - **Stage Builder text:** the box on screen is bigger, lined up and easier to read. Music, Light and Sky are gone from it because they changed nothing in the game.
+- **Walter in the lobby chat:** he has his own picture and a BOT tag on Linux and Mac too.

@@ -797,7 +797,8 @@ void beta_chat(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) {
           const launcher::yglobby::PublicLine* par = nullptr;
           for (const auto& l : pc.lines) if (l.id == parent_of[it->id]) { par = &l; break; }
           if (par) {
-            avatar(dc, par->main >= 0 ? par->main : launcher::yglobby::main_of_user(par->sender), content_x, y + 3, 14, std::string(), par->name);
+            if (is_walter_account(par->sender)) ctext::draw_emote(dc, 0, (int)X(content_x), (int)X(y + 3), (int)X(14));
+            else avatar(dc, par->main >= 0 ? par->main : launcher::yglobby::main_of_user(par->sender), content_x, y + 3, 14, std::string(), par->name);
             const std::wstring pn = L"@" + par->name;
             const double pw = std::min(content_w * 0.4, text_w(dc, g_f13b, pn) * 96.0 / dpi());
             tx(dc, pn, content_x + 18, y + 3, g_f13b, name_col(par->name), pw + 2);

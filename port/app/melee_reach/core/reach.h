@@ -8,9 +8,10 @@ enum {
     REACH_WIDTH = 384, REACH_HEIGHT = 288, REACH_LEFT = -96, REACH_TOP = 88,
     REACH_RISK = 0, REACH_TIME = 1, REACH_CROUCH = 2,
     REACH_STRIKES = 1, REACH_GRABS = 2, REACH_BOTH = 3,
+    REACH_PAIRED = 4, // allow partner attacks when Nana can join Popo
     REACH_MAX_FRAMES = 30,
-    // Inspection code for a dash attack cancelled into action 214.
-    REACH_BOOST_GRAB = 511,
+    // Ten-bit action field. Kirby uses 511 for aerial Chef.
+    REACH_BOOST_GRAB = 1023,
     REACH_PATH_FLOATS = 32768
 };
 
@@ -37,6 +38,10 @@ REACH_API int reach_supported(int internalCharacter);
 // Return 1 for a supported query (possibly empty), 0 for invalid/unsupported.
 // Optional details is the same size, with 4 bytes per cell, see the README.
 REACH_API int reach_render(const ReachQuery* query, unsigned char* rgba, unsigned char* details);
+// The game integrates knockback separately from a fighter's own velocity.
+// Use this variant when the snapshot supplies both components.
+REACH_API int reach_render_motion(const ReachQuery* query, unsigned char* rgba, unsigned char* details,
+                                  float knockbackX, float knockbackY);
 // Paint the fresh render buffer in place. Does not touch inspection data.
 // Supply space for REACH_PATH_FLOATS floats. Returns floats used. Each closed
 // path is [kind, length, x0, y0, x1, y1, ...] in local 384 x 288 grid units.

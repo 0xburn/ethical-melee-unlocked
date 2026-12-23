@@ -14,9 +14,14 @@ using U16 = unsigned short;
 using U32 = unsigned int;
 static_assert(sizeof(U32) == 4 && sizeof(U16) == 2 && sizeof(ReachQuery) == 100, "reach ABI");
 constexpr int W = REACH_WIDTH, H = REACH_HEIGHT, Horizon = REACH_MAX_FRAMES;
-constexpr int Fox = 1, Falcon = 2, Sheik = 7, Peach = 9, Puff = 15, Luigi = 17, Marth = 18, Doc = 21, Falco = 22;
+enum FighterId {
+    Mario, Fox, Falcon, DonkeyKong, Kirby, Bowser, Link, Sheik, Ness, Peach,
+    Popo, Nana, Pikachu, Samus, Yoshi, Puff, Mewtwo, Luigi, Marth, Zelda,
+    YoungLink, Doc, Falco, Pichu, GameWatch, Ganondorf, Roy
+};
 
 struct Defender { float weight, gravity, fall; };
+struct MultiJump { int id, next; float vx, accel, max, vy[5]; };
 struct Stats {
     int id;
     float walkAccel, walk, friction, dash, dashAccel, run;
@@ -34,10 +39,10 @@ struct Move { U16 start, count, root, bottom; Byte length, interrupt; };
 
 template<class T, decltype(sizeof(0)) N> constexpr int countOf(const T (&)[N]) { return int(N); }
 static_assert(countOf(fighters) == countOf(byAction), "one move index per fighter");
+static_assert(countOf(fighters) == countOf(defenders) && countOf(fighters) == Roy + 1, "full roster");
 constexpr int nProfiles = countOf(profiles);
 int slot(int id) {
-    for (int i = 0; i < countOf(fighters); ++i) if (fighters[i].id == id) return i;
-    return -1;
+    return id >= 0 && id < countOf(fighters) && fighters[id].id == id ? id : -1;
 }
 template<class T> T lo(T a, T b) { return a < b ? a : b; }
 template<class T> T hi(T a, T b) { return a > b ? a : b; }
@@ -229,7 +234,7 @@ struct Flight {
 };
 
 // During the union pass the caller's output is a score buffer. A larger word
-// wins. Risk compares consequence first, then speed. Time reverses those keys.
+// wins. Timing compares arrival alone, with grabs winning exact ties.
 // The optional record keeps earliest arrival independent from the winning move.
 struct Canvas {
     const ReachQuery& q;
@@ -237,6 +242,7 @@ struct Canvas {
     const Defender& defender;
     Byte* pixels;
     Byte* details;
+    Point carry[Horizon + 1] = {};
     Flight flights[2][nProfiles];
     Trajectories cache;
     Byte ready[2][nProfiles];
@@ -249,11 +255,39 @@ struct Canvas {
     Canvas(const ReachQuery& query, const Stage& s, Byte* rgb, Byte* info)
       : q(query), stage(s), defender(defenders[query.defenderCharacter >= 0 && query.defenderCharacter < countOf(defenders)
                 ? int(query.defenderCharacter) : 0]), pixels(rgb), details(info) {
-        clear(ready, sizeof(ready));
+        if (q.mode != REACH_TIME) clear(ready, sizeof(ready));
         clear(cover, sizeof(cover));
+    }
+    // Fighter physics applies decay before displacement. Keep this motion
+    // separate from drift: it persists after stun and survives double jumps.
+    void knockbackMotion(float vx, float vy) {
+        if (!vx && !vy) return;
+        const auto& p = q.attacker;
+        const float friction = fighters[int(p.character)].friction * 2;
+        for (int t = int(p.hitlag) + 1; t <= int(q.frames); ++t) {
+            if (p.grounded) {
+                vx = slow(vx, friction); vy = 0;
+            } else {
+                const float speed = squareRoot(vx*vx + vy*vy);
+                const float scale = speed > .051f ? (speed - .051f) / speed : 0.f;
+                vx *= scale; vy *= scale;
+            }
+            carry[t] = {carry[t-1].x + vx, carry[t-1].y + vy};
+        }
     }
     U32 score(int profile, int frame, float x, float y, int side) {
         const auto& h = profiles[profile];
+        // No launch estimates in the timing map or its paused readout.
+        // The defender's percent must never change the move or grab color.
+        if (q.mode == REACH_TIME) {
+            if (h.targets == 2) {
+                const float cy = y + q.attacker.y;
+                const Floor* floor = stage.under(x + q.attacker.x, cy, 2);
+                if (!floor || cy - floor->y >= 12) return 0;
+            }
+            const int type = h.element == 8 ? Grab : Light;
+            return (U32((31 - frame) * 8 + type) << 24) | (frame << 8) | type;
+        }
         const float sx = x + q.attacker.x, cy = y + q.attacker.y;
         const Floor* floor = stage.under(sx, cy, 2);
         // The map is a union of contact volumes, not defender origin points.
@@ -276,7 +310,7 @@ struct Canvas {
                 tier = f.crosses(stage, defender, sx, sy, side) ? KO : f.kb >= 80 ? Tumble : Light;
             }
         }
-        const int rank = q.mode == REACH_TIME ? (31 - frame) * 8 + tier : tier * 32 + (31 - frame);
+        const int rank = tier * 32 + (31 - frame);
         return (U32(rank) << 24) | (power << 16) | (frame << 8) | tier;
     }
     bool dominated(int left, int top, int right, int bottom, U16 rank) const {
@@ -287,6 +321,8 @@ struct Canvas {
     }
 
     void circle(float x, float y, const Stamp& h, int at, int side, int move) {
+        x += carry[at].x;
+        y += carry[at].y;
         const int cx = nearest((x - REACH_LEFT) * 2 - .5f), cy = nearest((REACH_TOP - y) * 2 - .5f);
         const int r = hi(1, (h.radius + 2) / 4);
         if (cx + r < 0 || cx - r >= W || cy + r < 0 || cy - r >= H) return;
@@ -323,7 +359,10 @@ struct Canvas {
                     if (value <= load(pixels + i)) continue;
                     save(pixels + i, value);
                     d[1] = Byte(at); d[2] = Byte(move);
-                    d[3] = Byte((move >> 8) | ((value & 255) << 1));
+                    // Keep the low action bit and tier compatible with the
+                    // original readout. Bit 4 extends the action for Kirby.
+                    // Bits 5-6 describe the jump on this specific path.
+                    d[3] = Byte(((move >> 8) & 1) | ((value & 255) << 1) | ((move >> 9) << 4));
                 }
             }
         }
@@ -357,7 +396,9 @@ float feetAt(const Move& m, int t) {
 struct Path {
     Point pos[Horizon + 1];
     int land; // exclusive
+    int setup; // inspection metadata for new attacks, never an active move
 };
+constexpr int ViaHop = 1 << 10, ViaDoubleJump = 2 << 10;
 
 // Enumerate one movement followed by one attack, never a combo. Positions in
 // the planner are relative to the recorded origin. Stage tests use world space.
@@ -369,6 +410,9 @@ struct Planner {
     const U16* index;
     const int window, face, action, now, mask;
     const bool spaceAnimal;
+    // Specials have their own motion after the jump. Retain just the
+    // movement label without applying a normal aerial's trajectory twice.
+    int specialSetup = 0;
     // Retain the earliest start in each slot. A hash collision may cause a
     // redundant draw, but cannot suppress a different movement or evict an
     // earlier start when the lookahead window expands.
@@ -381,7 +425,34 @@ struct Planner {
         spaceAnimal(s.id == Fox || s.id == Falco) {
         clear(seen, sizeof(seen));
     }
-    const Move& move(int a) const { return moves[a >= 0 && a < 376 ? index[a] : 0]; }
+    const Move& move(int a) const { return moves[a >= 0 && a < countOf(byAction[0]) ? index[a] : 0]; }
+    bool commandGrab() const {
+        return s.id == Falcon || s.id == Ganondorf || s.id == Mewtwo || s.id == Kirby ||
+            s.id == Bowser || s.id == Yoshi;
+    }
+    bool tether(int a) const {
+        return (s.id == Samus && a == 357) || ((s.id == Link || s.id == YoungLink) && a == 360);
+    }
+    const MultiJump* multi() const {
+        for (const auto& jumps : multiJumps) if (s.id == jumps.id) return &jumps;
+        return nullptr;
+    }
+    bool multiJumping() const {
+        return (s.id == Puff && action >= 341 && action <= 345)
+            || (s.id == Kirby && action >= 341 && action <= 350);
+    }
+    bool animatedJump() const {
+        return s.id == Ness || s.id == Peach || s.id == Yoshi || s.id == Mewtwo;
+    }
+    int aerial(int a) const {
+        // Game & Watch uses item-specific states for three of his aerials.
+        if (s.id == GameWatch) {
+            if (a == 347) return 65;
+            if (a == 348) return 67;
+            if (a == 349) return 68;
+        }
+        return a >= 65 && a <= 69 ? a : 0;
+    }
 
     bool repeated(int kind, int t, Point xy, int f, float vx = 0, float vy = 0) {
         if (t >= window) return true;
@@ -401,9 +472,14 @@ struct Planner {
     void attack(int a, int start, Point origin, int f, const Path* path = nullptr, int elapsed = -1, float speed = 0) {
         if (start >= window) return;
         const bool dashGrab = a == 214 || a == REACH_BOOST_GRAB;
-        const Move& m = move(dashGrab ? 214 : a);
+        // Skull Bash retains the strike when it enters the aerial travel
+        // state. The latter has no hit commands of its own.
+        const bool bash = (s.id == Pikachu || s.id == Pichu) && (a == 347 || a == 350 || a == 352);
+        const Move& m = s.id == Popo && (a == 359 || a == 360) ? moves[byAction[Nana][a]]
+            : move(dashGrab ? 214 : bash && a == 350 ? 352 : a);
         const bool active = elapsed >= 0;
-        const int delay = active ? -elapsed : (a == 212 || dashGrab) ? 1 : 0;
+        const int delay = active ? -elapsed : (a == 212 || dashGrab || tether(a)) ? 1 : 0;
+        const int display = a | (active ? 0 : path ? path->setup : specialSetup);
         const Offset done = rootAt(m, active ? elapsed : 0);
         const Floor* floor = dashGrab ? out.stage.under(p.x + origin.x, p.y + origin.y, 1) : nullptr;
         float slide = 0, velocity = active ? f * p.groundVx : speed;
@@ -441,16 +517,26 @@ struct Planner {
                     base.x += f*vx; base.y += vy;
                 }
             }
+            if (bash) {
+                // Minimum-charge launch, or the actual velocity once it has
+                // left the ground. Travel starts at animation tick four.
+                const bool launched = active && elapsed >= 4;
+                const int n = launched ? dt : h.frame - 3;
+                const float gravity = s.id == Pikachu ? .01f : .007f;
+                const float vy = launched ? p.vy : s.id == Pikachu ? .4933333f : .2777778f;
+                base.x += n * (launched ? p.vx : 1.7333333f * f);
+                base.y += n * (vy - gravity * (n+1) * .5f);
+            }
             const float x = base.x + f * ((root.x - done.x + h.x) / 32.f);
             const float y = base.y + (root.y - done.y + h.y) / 32.f;
-            out.circle(x, y, h, t, h.x < 0 ? -f : f, a);
+            out.circle(x, y, h, t, h.x < 0 ? -f : f, display);
             // On the first live tick of a continuing hitbox the game sweeps
             // from the previous joint position. That volume would otherwise
             // vanish from the map as soon as its original frame is past.
             if (active && dt == 1 && h.back) {
                 const auto& prev = stamps[i - h.back];
-                const float dx = origin.x + f * prev.x / 32.f - x;
-                const float dy = origin.y + prev.y / 32.f - y;
+                const float dx = origin.x + f * prev.x / 32.f - x - (out.carry[t].x - out.carry[t-1].x);
+                const float dy = origin.y + prev.y / 32.f - y - (out.carry[t].y - out.carry[t-1].y);
                 const int steps = 1 + int(squareRoot(dx*dx + dy*dy) / hi(1.f, h.radius * .1f));
                 for (int j = 1; j <= steps; ++j)
                     out.circle(x + dx*j/steps, y + dy*j/steps, h, t, h.x < 0 ? -f : f, a);
@@ -480,13 +566,43 @@ struct Planner {
         }
     }
 
+    // Pikachu's hitbox stays live as the animation freezes for the first
+    // five ticks of Quick Attack. Sample the cardinal and diagonal inputs,
+    // including the swept volume. Pichu's Agility has no such hitbox.
+    void quickAttack(int t, Point pos, int f, bool air, int elapsed = 0) {
+        if (!(mask & REACH_STRIKES) || t + 13 - elapsed > window) return;
+        const int a = air ? 356 : 353;
+        const Stamp& h = stamps[move(a).start];
+        const int start = t + 13 - elapsed;
+        const Point origin{pos.x + f * h.x/32.f, pos.y + h.y/32.f};
+        if (start > t) out.circle(origin.x, origin.y, h, start, f, a | specialSetup);
+        constexpr float d = .70710678f;
+        constexpr Point directions[] = {{0,1},{d,d},{-d,d},{1,0},{-1,0},{0,-1},{d,-d},{-d,-d}};
+        for (const auto dir : directions) {
+            if (!air && dir.y < 0) continue;
+            Point prev = origin;
+            for (int tick = 1; tick <= 5 && start+tick <= window; ++tick) {
+                const float r = 9.895833f * tick + 7.9f;
+                Point end{pos.x + r*dir.x - f*.96f*dir.y, pos.y + r*dir.y + f*.96f*dir.x};
+                const float dx = end.x - prev.x, dy = end.y - prev.y;
+                const int steps = 1 + int(squareRoot(dx*dx + dy*dy));
+                for (int j = 1; j <= steps; ++j)
+                    out.circle(prev.x + dx*j/steps, prev.y + dy*j/steps, h, start+tick, dir.x < 0 ? -1 : 1, a | specialSetup);
+                prev = end;
+            }
+        }
+    }
+
     void side(int t, Point pos, int f, bool air) {
-        if (!(mask & REACH_STRIKES) || t >= window) return;
+        if (t >= window) return;
         switch (s.id) {
         case Fox: case Falco:
             attack(air ? 351 : 348, t + move(air ? 350 : 347).length, pos, f);
             break;
-        case Falcon: attack(air ? 351 : 349, t, pos, f); break;
+        case Falcon: case Ganondorf: attack(air ? 351 : 349, t, pos, f); break;
+        case DonkeyKong: attack(air ? 380 : 379, t, pos, f); break;
+        case Kirby: attack(air ? 384 : 383, t, pos, f); break;
+        case Bowser: attack(air ? 353 : 347, t, pos, f); break;
         case Sheik: attack(air ? 352 : 349, t, pos, f); break;
         case Peach:
             if (!air) { pos.x -= 4*f; pos.y += 3.5f; }
@@ -494,15 +610,31 @@ struct Planner {
             break;
         case Puff: attack(air ? 364 : 363, t, pos, f); break;
         case Luigi: attack(air ? 353 : 347, t + move(air ? 349 : 343).length, pos, f); break;
-        case Marth:
+        case Popo: case Nana:
+            if (mask & REACH_PAIRED) {
+                // The second climber snaps to the leader, then swings from
+                // the opposite side. Each animation has its own live ticks.
+                attack(air ? 346 : 344, t, pos, f);
+                attack(air ? 360 : 359, t, pos, f);
+            } else attack(air ? 345 : 343, t, pos, f);
+            break;
+        case Pikachu: case Pichu:
+            attack(air ? 352 : 347, t + move(air ? 348 : 343).length, pos, f);
+            break;
+        case Mewtwo: attack(air ? 352 : 351, t, pos, f); break;
+        case Marth: case Roy:
             attack(air ? 358 : 349, t, pos, f);
             attack(air ? 359 : 350, t + 14, pos, f);
             attack(air ? 360 : 351, t + 14, pos, f);
             break;
-        case Doc: attack(air ? 346 : 345, t, pos, f); break;
+        case Mario: case Doc: attack(air ? 346 : 345, t, pos, f); break;
+        case GameWatch:
+            // Judge is a random roll. All nine outcomes share the startup.
+            for (int n = 0; n < 9; ++n) attack((air ? 364 : 355) + n, t, pos, f);
+            break;
         }
     }
-    void specials(int t, Point pos, int f, bool air, bool upOnly = false) {
+    void specials(int t, Point pos, int f, bool air, bool upOnly = false, const Path* path = nullptr) {
         // Only immediate, uncharged branches. A follow-up state with a
         // mandatory startup (e.g. Shield Breaker) may not start on frame one.
         if (!upOnly) side(t, pos, f, air);
@@ -511,27 +643,62 @@ struct Planner {
             if (!upOnly) attack(air ? 365 : 360, t, pos, f);
             if (s.id == Fox) attack(air ? 354 : 353, t, pos, f);
             break;
-        case Falcon:
+        case Falcon: case Ganondorf:
             attack(air ? 354 : 353, t, pos, f);
             if (!upOnly) attack(air ? 359 : 357, t, pos, f);
             break;
+        case DonkeyKong:
+            attack(air ? 382 : 381, t, pos, f);
+            if (!upOnly && !air) attack(384, t + move(383).length, pos, f);
+            break;
+        case Kirby:
+            attack(390, t + move(air ? 389 : 385).length - 1, pos, f);
+            if (!upOnly) {
+                attack(air ? 371 : 353, t, pos, f);
+                if (air) attack(397, t + move(396).length - 1, pos, f);
+            }
+            break;
+        case Bowser: attack(air ? 360 : 359, t, pos, f); break;
+        case Link: case YoungLink: attack(air ? 357 : 356, t, pos, f); break;
         case Sheik: break; // Vanish takes 36 frames, only a live startup can reach.
+        case Ness: break; // PK Thunder requires a projectile hit to launch Ness.
+        case Popo: case Nana: if (!upOnly) attack(air ? 342 : 341, t, pos, f); break;
+        case Samus: attack(air ? 354 : 353, t, pos, f); break;
+        case Yoshi:
+            if (!upOnly) {
+                attack(air ? 351 : 346, t, pos, f);
+                attack(air ? 368 : 366, t, pos, f);
+            }
+            break;
+        case Mewtwo:
+            if (!upOnly) attack(air ? 347 : 342, t + move(air ? 346 : 341).length - 1, pos, f);
+            break;
+        case Pikachu: quickAttack(t, pos, f, air); break;
+        case Pichu: break; // Agility does not strike.
+        case Zelda:
+            if (!upOnly) attack(air ? 342 : 341, t, pos, f);
+            attack(air ? 352 : 349, t, pos, f);
+            break;
+        case GameWatch:
+            if (!upOnly) attack(air ? 354 : 353, t, pos, f);
+            attack(air ? 374 : 373, t, pos, f);
+            break;
         case Peach:
             attack(air ? 363 : 361, t, pos, f);
             break;
         case Puff:
-            if (!upOnly) attack(369 + (f > 0 ? 2 : 0) + int(air), t, pos, f);
+            if (!upOnly) attack(369 + (f > 0 ? 2 : 0) + int(air), t, pos, f, path);
             attack(365 + (f > 0 ? 2 : 0) + int(air), t, pos, f);
             break;
         case Luigi:
             attack(air ? 356 : 355, t, pos, f);
             if (!upOnly) attack(air ? 358 : 357, t, pos, f);
             break;
-        case Marth:
+        case Marth: case Roy:
             attack(air ? 368 : 367, t, pos, f);
-            if (!upOnly) attack(air ? 347 : 343, t + move(air ? 345 : 341).length, pos, f);
+            if (!upOnly) attack(air ? 347 : 343, t + move(air ? 345 : 341).length - 1, pos, f);
             break;
-        case Doc:
+        case Mario: case Doc:
             attack(air ? 348 : 347, t, pos, f);
             if (!upOnly) attack(air ? 350 : 349, t, pos, f);
             break;
@@ -564,43 +731,67 @@ struct Planner {
                 if (s.id == Peach) for (int a = 349; a <= 351; ++a) attack(a, t, pos, f);
             }
         }
-        if ((mask & REACH_STRIKES) || s.id == Falcon)
+        if ((mask & REACH_STRIKES) || commandGrab())
             specials(t + (kind == Stand ? 0 : 1), pos, f, false, kind != Stand);
     }
 
     // Model drift, short/full hop, jump consumption, fast fall and float.
     // Each aerial follows the branch's own momentum until it meets a floor.
     void fly(Path& path, Point start, int t0, float vx, float vy, int drift,
-             int jump, int fast, int jumps, bool floating, const Move* active = nullptr) const {
+             int jump, int fast, int jumps, bool floating, const Move* active = nullptr,
+             bool interrupted = false) const {
         Point cur = start;
         path.pos[t0] = cur;
         path.land = window + 1;
+        path.setup = 0;
+        const MultiJump* extra = multi();
+        bool flutter = extra && multiJumping() && !active && !interrupted;
+        const Move* lift = !active && !interrupted && !floating && animatedJump() && (action == 27 || action == 28)
+            ? &move(action) : nullptr;
+        int launch = t0 - now;
+        // Ness's horizontal velocity includes the previous animation delta.
+        if (lift && s.id == Ness && now > 0)
+            vx -= face * (rootAt(*lift, now).x - rootAt(*lift, now-1).x) / 32.f;
         for (int t = t0 + 1; t <= window; ++t) {
             if (t == jump && jumps > 0) {
-                if (s.id == Puff) {
-                    constexpr float speeds[] = {1.65f, 1.59f, 1.47f, 1.36f, 1.25f};
-                    vy = speeds[limit(5 - jumps, 0, 4)];
-                    vx = .5f * drift;
+                path.setup = ViaDoubleJump;
+                if (extra) {
+                    vy = extra->vy[limit(5 - jumps, 0, 4)];
+                    vx = extra->vx * drift;
+                    flutter = true;
                 } else {
-                    vy = s.jumpY * s.doubleY;
-                    vx = s.doubleX * drift;
+                    // Holding back on the cancel tick turns a reflector.
+                    // Jump with a neutral stick, then drift back one tick later.
+                    const bool turn = spaceAnimal && action >= 365 && action <= 369 && drift * face < 0;
+                    vx = turn ? 0.f : s.doubleX * drift;
+                    if (animatedJump()) {
+                        lift = &move(drift * face < 0 && s.id != Yoshi ? 28 : 27);
+                        launch = t;
+                    } else vy = s.jumpY * s.doubleY;
                 }
-            } else {
-                if (!drift || absf(vx) > s.airMax) vx = slow(vx, s.airFriction);
-                if (drift && vx * drift < s.airMax) vx = drift * lo(s.airMax, vx * drift + s.airAccel);
-                if (floating) vy = 0;
-                else if (t >= fast && vy <= 0) vy = -s.fastFall;
-                else if (vy >= -body.fall) vy = hi(vy - body.gravity, -body.fall);
             }
+            const float max = flutter ? s.airMax * extra->max : s.airMax;
+            const float accel = flutter ? s.airAccel * extra->accel : s.airAccel;
+            const bool locked = t < int(p.hitlag) + int(p.hitstun);
+            if (locked || !drift || absf(vx) > max) vx = slow(vx, s.airFriction);
+            if (!locked && drift && t != jump && vx * drift < max) vx = drift * lo(max, vx * drift + accel);
+            if (lift && t - launch <= lift->length) {
+                const Offset prev = rootAt(*lift, t - launch - 1), next = rootAt(*lift, t - launch);
+                vy = (next.y - prev.y) / 32.f;
+                cur.x += face * (next.x - prev.x) / 32.f;
+            } else if (floating) vy = 0;
+            else if (t >= fast && vy <= 0) vy = -s.fastFall;
+            // Standard double jumps apply gravity on the launch tick too.
+            else if (vy >= -body.fall) vy = hi(vy - body.gravity, -body.fall);
             cur.x += vx;
-            const float y = p.y + cur.y;
+            const float y = p.y + cur.y + out.carry[t-1].y;
             cur.y += vy;
-            if (!floating && vy <= 0) {
+            if (!floating && p.y + cur.y + out.carry[t].y <= y) {
                 const float prevFeet = active ? feetAt(*active, now + t - t0 - 1) : 0;
                 const float feet = active ? feetAt(*active, now + t - t0) : 0;
-                const Floor* floor = out.stage.under(p.x + cur.x, y + prevFeet, .001f);
-                if (floor && p.y + cur.y + feet <= floor->y) {
-                    cur.y = floor->y - p.y;
+                const Floor* floor = out.stage.under(p.x + cur.x + out.carry[t].x, y + prevFeet, .001f);
+                if (floor && p.y + cur.y + out.carry[t].y + feet <= floor->y) {
+                    cur.y = floor->y - p.y - out.carry[t].y;
                     path.pos[t] = cur;
                     path.land = t;
                     break;
@@ -610,20 +801,41 @@ struct Planner {
         }
     }
     void aerials(int t0, Point origin, float vx, float vy, int f, int jumps, int actFrom, int drift,
-                 int jump = 99, int fast = 99, bool floating = false) {
+                 int jump = 99, int fast = 99, bool floating = false, bool hop = false) {
         if (actFrom >= window || t0 >= window) return;
         Path path;
         fly(path, origin, t0, vx, vy, drift, jump, fast, jumps, floating);
+        if (hop && !path.setup) path.setup = ViaHop;
+        const bool interruptLift = animatedJump() && !floating && (jump < 99 || action == 27 || action == 28);
         const int start = hi(actFrom, t0);
         for (int t = start; t < path.land && t < window; t += t >= 10 ? 2 : 1) {
             const auto here = path.pos[t], next = path.pos[t+1];
             if (repeated(floating ? 6 : 5, t, here, f, next.x - here.x, next.y - here.y)) continue;
             if (mask & REACH_STRIKES) {
+                // An aerial interrupts the animation driving a double jump.
+                // Preserve the velocity at that instant, not the remaining rise.
+                Path cancelled;
+                const Path* travel = &path;
+                if (interruptLift) {
+                    float dx = vx, dy = vy;
+                    if (t > t0) {
+                        dx = here.x - path.pos[t-1].x;
+                        dy = here.y - path.pos[t-1].y;
+                    }
+                    fly(cancelled, here, t, dx, dy, drift, 99, fast, 0, false, nullptr, true);
+                    cancelled.setup = path.setup;
+                    travel = &cancelled;
+                }
                 const int first = floating ? 344 : 65;
-                for (int a = first; a < first + 5; ++a) attack(a, t, here, f, &path);
+                for (int a = first; a < first + 5; ++a) attack(a, t, here, f, travel);
+                if (s.id == Link || s.id == YoungLink || s.id == Samus)
+                    attack(s.id == Samus ? 357 : 360, t, here, f, travel);
             }
-            if (!floating && ((mask & REACH_STRIKES) || s.id == Falcon))
-                specials(t, here, f, true);
+            if (!floating && ((mask & REACH_STRIKES) || commandGrab())) {
+                specialSetup = path.setup;
+                specials(t, here, f, true, false, &path);
+                specialSetup = 0;
+            }
         }
         if (path.land <= window) {
             const int t = hi(path.land + s.land[0], actFrom);
@@ -631,13 +843,16 @@ struct Planner {
             grounded(Stand, t + 1, path.pos[path.land], -f);
         }
     }
-    void airborne(int t0, Point origin, float vx, float vy, int f, int jumps, int actFrom, int drift) {
-        aerials(t0, origin, vx, vy, f, jumps, actFrom, drift);
-        if (jumps > 0) for (int j = actFrom + 1; j < window; j += j >= 10 ? 6 : 4)
+    void airborne(int t0, Point origin, float vx, float vy, int f, int jumps, int actFrom, int drift,
+                  bool hop = false) {
+        aerials(t0, origin, vx, vy, f, jumps, actFrom, drift, 99, 99, false, hop);
+        int nextJump = actFrom + 1;
+        if (multiJumping()) nextJump += hi(0, multi()->next - now - 1);
+        if (jumps > 0) for (int j = nextJump; j < window; j += j >= 10 ? 6 : 4)
             aerials(t0, origin, vx, vy, f, jumps, j, drift, j);
         const int apex = t0 + hi(1, int(vy / body.gravity));
         for (int k = hi(actFrom + 1, apex); k < window; k += k >= 10 ? 6 : 4)
-            aerials(t0, origin, vx, vy, f, jumps, actFrom, drift, 99, k);
+            aerials(t0, origin, vx, vy, f, jumps, actFrom, drift, 99, k, false, hop);
         if (s.id == Peach)
             aerials(t0, origin, vx, 0, f, jumps, actFrom, drift, 99, 99, true);
     }
@@ -645,8 +860,8 @@ struct Planner {
         if (leave >= window) return;
         for (int drift = -1; drift <= 1; ++drift) {
             const float vx = limit(s.momentum * groundVx + drift * s.jumpX, -s.jumpMax, s.jumpMax);
-            airborne(leave, origin, vx, s.hop + body.gravity, f, s.jumps - 1, leave, drift);
-            airborne(leave, origin, vx, s.jumpY + body.gravity, f, s.jumps - 1, leave, drift);
+            airborne(leave, origin, vx, s.hop + body.gravity, f, s.jumps - 1, leave + 1, drift, true);
+            airborne(leave, origin, vx, s.jumpY + body.gravity, f, s.jumps - 1, leave + 1, drift, true);
         }
     }
     void ground(int t0, bool shielding) {
@@ -734,6 +949,41 @@ struct Planner {
         }
     }
 
+    void reflector(int frozen) {
+        // Startup, loop, reflect, release and turn have different interrupt
+        // rules. A 3-frame turn is not a fresh 3-frame startup. A release
+        // must finish before the player can attack or jump again.
+        const int phase = (action - 360) % 5;
+        const int remaining = phase == 0 ? 3 : phase == 1 ? 0 : phase == 4 ? 2 : move(action).length - 1;
+        const int wait = frozen + hi(0, remaining - now);
+        if (wait >= window) return;
+        if (phase == 3) {
+            if (p.grounded) ground(wait, false);
+            else for (int d = -1; d <= 1; ++d)
+                airborne(frozen, {}, p.vx, p.vy, face, int(p.jumps), wait, d);
+            return;
+        }
+        if (p.grounded) {
+            hops(wait + s.squat, {}, 0, face);
+        } else if (p.jumps) {
+            Point pos{};
+            float vx = p.vx, vy = p.vy;
+            for (int t = frozen; t < wait; ++t) {
+                vx = slow(vx, s.airFriction);
+                if (phase != 0) vy = hi(-body.fall, vy - .026666667f);
+                pos.x += vx; pos.y += vy;
+            }
+            for (int d = -1; d <= 1; ++d)
+                aerials(wait, pos, vx, vy, face, int(p.jumps), wait + 1, d, wait + 1);
+        }
+        // Releasing the button is also an option, even without an air jump.
+        const int free = wait + move(p.grounded ? 363 : 368).length;
+        if (free >= window) return;
+        if (p.grounded) ground(free, false);
+        else for (int d = -1; d <= 1; ++d)
+            airborne(wait, {}, p.vx, p.vy, face, int(p.jumps), free, d);
+    }
+
     void plan() {
         const int frozen = int(p.hitlag), stun = int(p.hitstun);
         if (frozen >= window || action < 14 || (action >= 35 && action <= 37)) return;
@@ -742,10 +992,11 @@ struct Planner {
         const bool shield = action >= 178 && action <= 182 && action != 180;
         const bool shine = spaceAnimal && action >= 360 && action <= 369;
         const bool floatMove = s.id == Peach && action >= 341 && action <= 343;
-        const bool multiJump = s.id == Puff && action >= 341 && action <= 345;
-        const bool neutral = action <= 41 || (action >= 244 && action <= 246) || action == 251 || floatMove || multiJump;
+        const bool neutral = action <= 41 || (action >= 244 && action <= 246) || action == 251 || floatMove || multiJumping();
         const Move& m = move(action);
-        int wait = frozen + (damage || action == 181 ? stun : 0);
+        // Damage_Anim clears the last tick of hitstun before IASA checks
+        // inputs in that same tick. Shield stun is a separate animation.
+        int wait = frozen + (damage ? hi(0, stun - 1) : action == 181 ? stun : 0);
         if (wait >= window) return;
         if (ledge) {
             if (action == 252) wait += hi(0, int(m.length) - now);
@@ -754,6 +1005,13 @@ struct Planner {
                 airborne(wait+1, {-float(face),-1}, 0, -.5f, face, s.jumps-1, wait+2, d);
                 airborne(wait+10, {}, face*s.ledgeX, s.ledgeY, face, s.jumps-1, wait+10, d);
             }
+            return;
+        }
+        if (s.id == Yoshi && action >= 341 && action <= 345) {
+            // Egg shield can grab, but cannot jump-cancel into attacks.
+            if (action == 344) return;
+            if (action != 343) attack(212, frozen, {}, face);
+            ground(frozen + hi(0, int(move(343).length) - (action == 343 ? now : 0)), false);
             return;
         }
         if (action == 24) {
@@ -767,7 +1025,8 @@ struct Planner {
         }
         // Continue mandatory transitions without giving the fighter a fresh
         // choice of moves at the end of the first state's animation.
-        if (action == 50 && p.grounded) boostGrabs(frozen, {}, face, now);
+        if ((action == 50 || (s.id == Kirby && action == 351)) && p.grounded)
+            boostGrabs(frozen, {}, face, now);
         if (spaceAnimal && action >= 341 && action <= 346) {
             blaster(frozen);
             return;
@@ -800,21 +1059,53 @@ struct Planner {
             attack(360, frozen + hi(0, int(m.length)-now), pos, face);
             return;
         }
-        if (s.id == Marth && (action == 341 || action == 345)) {
-            attack(action+2, frozen + hi(0, int(m.length)-now), {}, face);
+        if ((s.id == Marth || s.id == Roy) && (action == 341 || action == 345)) {
+            attack(action+2, frozen + hi(0, int(m.length)-now-1), {}, face);
             return;
         }
         if (s.id == Luigi && (action == 343 || action == 349)) {
             attack(action+4, frozen + hi(0, int(m.length)-now), {}, face);
             return;
         }
+        if ((s.id == Pikachu || s.id == Pichu) && (action == 343 || action == 348)) {
+            attack(action+4, frozen + hi(0, int(m.length)-now), {}, face);
+            return;
+        }
+        if ((s.id == Pikachu || s.id == Pichu) && action == 350) {
+            // The travel transition keeps the animation tick and hitboxes
+            // from the startup state, even though state 350 has no script.
+            attack(action, frozen, {}, face, nullptr, now);
+            return;
+        }
+        if (s.id == Pikachu && (action == 353 || action == 356)) {
+            quickAttack(frozen, {}, face, action == 356, lo(13, now));
+            return;
+        }
+        if (s.id == Kirby && (action == 385 || action == 389 || action == 396)) {
+            attack(action == 396 ? 397 : 390, frozen + hi(0, int(m.length)-now-1), {}, face);
+            return;
+        }
+        if (s.id == DonkeyKong && action == 383) {
+            attack(384, frozen + hi(0, int(m.length)-now), {}, face);
+            return;
+        }
+        if (s.id == Mewtwo && (action == 341 || action == 346)) {
+            attack(action+1, frozen + hi(0, int(m.length)-now-1), {}, face);
+            return;
+        }
+        if (s.id == GameWatch && action >= 350 && action <= 352) {
+            const int aerialLag[] = {1, 3, 4};
+            if (m.count) attack(action, frozen, {}, face, nullptr, now);
+            ground(frozen + hi(0, s.land[aerialLag[action-350]]-now-1), false);
+            return;
+        }
         if (m.count) {
-            if (action >= 65 && action <= 69) {
+            if (aerial(action) || tether(action)) {
                 Path path;
                 fly(path, {}, frozen, p.vx, p.vy, 0, 99, 99, 0, false, &m);
                 attack(action, frozen, {}, face, &path, now);
                 if (path.land <= window && path.land < frozen + int(m.interrupt) - now) {
-                    const int next = path.land + s.land[action-69] / 2;
+                    const int next = path.land + (tether(action) ? s.land[0] : s.land[aerial(action)-64] / 2);
                     grounded(Stand, next, path.pos[path.land], face);
                     grounded(Stand, next + 1, path.pos[path.land], -face);
                     return;
@@ -830,11 +1121,7 @@ struct Planner {
             const int lag = action == 42 ? s.land[0] : action == 43 ? 10 : s.land[action-69] / 2;
             wait += hi(0, lag - now - 1);
         } else if (shine) {
-            wait += hi(0, 3 - now);
-            if (p.grounded) { hops(wait+s.squat, {}, 0, face); return; }
-            if (!p.jumps) return;
-            for (int d = -1; d <= 1; ++d)
-                aerials(frozen, {}, p.vx, p.vy, face, int(p.jumps), wait + 1, d, wait + 1);
+            reflector(frozen);
             return;
         } else if (!neutral && !damage && !shield) {
             // No invented free attacks for unknown states, captures, throws
@@ -861,7 +1148,7 @@ bool valid(const ReachQuery& q) {
         && between(p.groundVx,-100,100) && code(p.jumps,0,10) && between(p.percent,0,9999)
         && between(p.hitlag,0,9999) && between(p.hitstun,0,9999) && code(q.defenderCharacter,-1,255)
         && between(q.defenderPercent,0,9999) && code(q.stage,0,65535) && code(q.frames,1,Horizon)
-        && code(q.mode,0,2) && code(q.attacks,1,3) && code(q.port,1,4)
+        && code(q.mode,0,2) && (code(q.attacks,1,3) || (p.character == Popo && code(q.attacks,5,7))) && code(q.port,1,4)
         && between(q.left,-10000,10000) && between(q.right,-10000,10000)
         && between(q.top,-10000,10000) && between(q.bottom,-10000,10000);
 }
@@ -869,19 +1156,24 @@ bool valid(const ReachQuery& q) {
 
 extern "C" int reach_supported(int id) { return slot(id) >= 0; }
 
-extern "C" int reach_render(const ReachQuery* q, Byte* rgba, Byte* details) {
+extern "C" int reach_render_motion(const ReachQuery* q, Byte* rgba, Byte* details, float kbX, float kbY) {
     if (!rgba) return 0;
     clear(rgba, W * H * 4);
     if (details) clear(details, W * H * 4);
-    if (!q || !valid(*q)) return 0;
+    if (!q || !valid(*q) || !(absf(kbX) <= 100 && absf(kbY) <= 100)) return 0;
     const int i = slot(int(q->attacker.character));
     if (i < 0) return 0;
     const Stage stage = stageFor(*q);
     Canvas canvas(*q, stage, rgba, details);
+    canvas.knockbackMotion(kbX, kbY);
     Planner planner(canvas, i);
     planner.plan();
     canvas.color();
     return 1;
+}
+
+extern "C" int reach_render(const ReachQuery* q, Byte* rgba, Byte* details) {
+    return reach_render_motion(q, rgba, details, 0.f, 0.f);
 }
 
 #include "style.inc"

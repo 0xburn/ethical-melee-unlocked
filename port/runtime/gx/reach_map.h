@@ -11,20 +11,36 @@
 namespace gx::reach_overlay {
 
 // Only the choices affecting computation travel to the worker.
+constexpr unsigned attacks_shift = 5, ports_shift = 7;
 inline unsigned encode(const Options& o) {
   return o.enabled && o.ports
-      ? unsigned(o.mode | (o.frames << 2) | (o.attacks << 7) | (o.ports << 9)) : 0;
+      ? unsigned(o.frames | (o.attacks << attacks_shift) | (o.ports << ports_shift)) : 0;
 }
 
-inline ReachQuery query(const MuReachSnapshot& state, int port, unsigned config) {
-  const auto& p = state.fighters[port];
+// Layer 0..3 holds the main fighters, 4..7 their live partners. Both
+// Climbers get their own reach and target, but share a port color and toggle.
+inline int port_of(int slot) { return slot % MU_REACH_PORTS; }
+
+inline const MuReachFighter& fighter(const MuReachFrame& frame, int slot) {
+  return slot < MU_REACH_PORTS ? frame.match.fighters[slot] : frame.partners[port_of(slot)];
+}
+
+inline bool can_attack(const MuReachFighter& p) {
+  return p.present && reach_supported(p.kind);
+}
+
+inline ReachQuery query(const MuReachFrame& frame, int slot, unsigned config) {
+  const auto& state = frame.match;
+  const auto& p = fighter(frame, slot);
   ReachQuery q{};
   q.attacker = {float(p.kind), float(p.motion), p.frame, p.x, p.y, p.facing,
                 float(p.grounded), p.vx, p.vy, p.ground_vx, float(p.jumps), p.percent, p.hitlag, p.stun};
   q.defenderCharacter = -1;
   float nearest = std::numeric_limits<float>::infinity();
-  for (const auto& opponent : state.fighters) {
-    if (!opponent.present || &opponent == &p || (state.teams && opponent.team == p.team)) continue;
+  for (int other = 0; other < MU_REACH_FIGHTERS; ++other) {
+    if (port_of(other) == port_of(slot)) continue;
+    const auto& opponent = fighter(frame, other);
+    if (!opponent.present || (state.teams && opponent.team == p.team)) continue;
     const float dx = opponent.x - p.x, dy = opponent.y - p.y;
     const float distance = dx * dx + dy * dy;
     if (distance < nearest) {
@@ -34,10 +50,19 @@ inline ReachQuery query(const MuReachSnapshot& state, int port, unsigned config)
     }
   }
   q.stage = float(state.stage);
-  q.frames = float((config >> 2) & 31);
-  q.mode = float(config & 3);
-  q.attacks = float((config >> 7) & 3);
-  q.port = float(port + 1);
+  q.frames = float(config & 31);
+  q.mode = REACH_TIME;
+  unsigned attacks = (config >> attacks_shift) & REACH_BOTH;
+  // The joint Squall Hammer starts at Popo. A missing, distant or stunned
+  // Nana leaves the slower solo version. Keep this out of saved preferences.
+  if (slot < MU_REACH_PORTS && p.kind == 10) {
+    const auto& nana = frame.partners[slot];
+    const float dx = nana.x - p.x, dy = nana.y - p.y;
+    if (nana.present && nana.kind == 11 && nana.hitlag <= 0 && nana.stun <= 0 &&
+        dx * dx + dy * dy < 400.0f) attacks |= REACH_PAIRED;
+  }
+  q.attacks = float(attacks);
+  q.port = float(port_of(slot) + 1);
   q.left = state.left; q.right = state.right;
   q.top = state.top; q.bottom = state.bottom;
   return q;
@@ -104,10 +129,10 @@ inline void mesh(Map& map, const Pixels& pixels) {
   }
 }
 
-inline Map render_map(const ReachQuery& q, Pixels& pixels, Paths& paths) {
+inline Map render_map(const ReachQuery& q, Pixels& pixels, Paths& paths, MuReachKnockback kb = {}) {
   Map map;
   auto* rgba = reinterpret_cast<unsigned char*>(pixels.data());
-  if (!reach_render(&q, rgba, nullptr)) return map;
+  if (!reach_render_motion(&q, rgba, nullptr, kb.x, kb.y)) return map;
   const int used = reach_paint(rgba, int(q.mode), paths.data());
   if (used > 0 && used <= REACH_PATH_FLOATS) map.paths.assign(paths.begin(), paths.begin() + used);
   mesh(map, pixels);
@@ -147,10 +172,12 @@ struct Projection {
 
 // Reuse at most one immediately preceding picture while a new map is being
 // computed. A cut, a new action, a turn, a hit or a change of target breaks it.
-inline bool adjacent(const ReachQuery& a, const ReachQuery& b) {
+inline bool adjacent(const ReachQuery& a, const ReachQuery& b,
+                     MuReachKnockback old_kb = {}, MuReachKnockback new_kb = {}) {
   const auto& p = a.attacker;
   const auto& q = b.attacker;
-  return a.stage == b.stage && a.defenderCharacter == b.defenderCharacter &&
+  return old_kb.x == new_kb.x && old_kb.y == new_kb.y &&
+      a.stage == b.stage && a.attacks == b.attacks && a.defenderCharacter == b.defenderCharacter &&
       a.defenderPercent == b.defenderPercent && p.character == q.character &&
       p.action == q.action && p.facing == q.facing && p.grounded == q.grounded &&
       p.jumps == q.jumps && p.percent == q.percent && p.hitlag == q.hitlag &&

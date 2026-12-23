@@ -2481,7 +2481,6 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       const int n = std::atoi(value.c_str());
       if (key == "reach_enabled") reach.enabled = value == "1";
       if (key == "reach_frames") reach.frames = std::clamp(n, 1, int(REACH_MAX_FRAMES));
-      if (key == "reach_mode") reach.mode = std::clamp(n, 0, 2);
       if (key == "reach_attacks") reach.attacks = n == REACH_GRABS || n == REACH_STRIKES ? n : REACH_BOTH;
       if (key == "reach_ports") reach.ports = n == 1 || n == 2 || n == 4 || n == 8 ? n : 15;
       if (key == "reach_opacity") reach.opacity = std::clamp(n, 10, 100);
@@ -5688,7 +5687,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nplayernicknames " << (options.show_player_nicknames ? 1 : 0)
        << "\nmatchmakinghint " << (options.matchmaking_hint ? 1 : 0) << "\npracticestyle " << options.practice_style << "\npracticechord " << std::hex << options.practice_chord << std::dec << "\npracticeopens " << options.practice_opens
        << "\nreach_enabled " << options.reach.enabled << "\nreach_frames " << options.reach.frames
-       << "\nreach_mode " << options.reach.mode << "\nreach_attacks " << options.reach.attacks
+       << "\nreach_attacks " << options.reach.attacks
        << "\nreach_ports " << options.reach.ports << "\nreach_opacity " << options.reach.opacity
        << "\nreach_legend " << options.reach.legend
        << "\ninputoverlay " << options.input_overlay << "\ninputoverlayports " << options.input_overlay_ports
@@ -12755,19 +12754,17 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         if (target && std::strcmp(target, "reach") == 0) ImGui::SetScrollHereY(0.0f);
         ++scroll_frames;
       }
-      wrapped_tooltip("The line marks where each player could land an attack.\n"
-                      "Fox, Falco, Marth, Sheik, Jigglypuff, Captain Falcon, Peach, Luigi and Dr. Mario.");
+      wrapped_tooltip("Each outline shows where that player could land a hit or grab. Projectiles are excluded.");
       if (reach.enabled) {
         if (reach_overlay::module_outdated()) settings_hint("Update the game module to see Bubble Theory.");
         else if (options.lab_view) settings_hint("Turn off Lab view to see Bubble Theory.");
         ImGui::Indent(22.0f);
-        static const char* const modes[] = {"Risk", "Timing", "Crouch"};
         static const char* const attacks[] = {"Strikes and grabs", "Strikes", "Grabs"};
         static const char* const players[] = {"All players", "P1", "P2", "P3", "P4"};
-        changed |= settings_combo("Bubble colors", &reach.mode, modes, 3);
-        wrapped_tooltip("Risk uses the nearest opponent's percent and weight. Crouch estimates grounded crouch cancels.\n"
-                        "KO risk assumes no DI. In Timing, brighter areas can be hit sooner.");
-        changed |= settings_slider("Frames ahead", &reach.frames, 1, REACH_MAX_FRAMES, "%d", ImGuiSliderFlags_AlwaysClamp);
+        settings_hint("Brighter spots can be hit sooner. Purple marks grabs.");
+        char window[32];
+        std::snprintf(window, sizeof window, "%%df (%d ms)", (reach.frames * 1000 + 30) / 60);
+        changed |= settings_slider("Frames ahead", &reach.frames, 1, REACH_MAX_FRAMES, window, ImGuiSliderFlags_AlwaysClamp);
         int player = 0;
         for (int p = 0; p < 4; ++p) if (reach.ports == (1 << p)) player = p + 1;
         if (settings_combo("Show bubbles for", &player, players, 5)) {

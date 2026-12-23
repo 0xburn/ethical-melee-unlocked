@@ -11,7 +11,7 @@ using settings_search::matches;
 int main() {
   check(matches("bubble theory", "Bubble Theory Overlays"), "Bubble Theory");
   check(matches("range", "Bubble Theory Overlays"), "find Bubble Theory by range");
-  check(matches("risk", "Bubble Theory Overlays"), "find Bubble Theory by risk");
+  check(matches("timing", "Bubble Theory Overlays"), "find Bubble Theory by timing");
   check(matches("hitbox", "Hitbox colours by ID Game"), "a whole word");
   check(matches("hit", "Hitbox colours by ID Game"), "a part of a word");
   check(matches("hitbx", "Hitbox colours by ID Game"), "a letter missing");

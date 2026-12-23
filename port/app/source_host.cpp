@@ -5357,7 +5357,15 @@ int run(void (*shutdown)(int)) {
 #endif
 #endif
   static gx::reach_overlay::Read reach_snapshot;
-  reach_snapshot = (gx::reach_overlay::Read)game_proc("mu_reach_snapshot_v1");
+  reach_snapshot = (gx::reach_overlay::Read)game_proc("mu_reach_snapshot_v2");
+  if (!reach_snapshot) {
+    static int (*legacy_reach_snapshot)(MuReachSnapshot*);
+    legacy_reach_snapshot = (int (*)(MuReachSnapshot*))game_proc("mu_reach_snapshot_v1");
+    if (legacy_reach_snapshot) reach_snapshot = [](MuReachFrame* out) {
+      *out = {};
+      return legacy_reach_snapshot(&out->match);
+    };
+  }
   gx::reach_overlay::set_available(reach_snapshot != nullptr);
   gx::prepare_attack_reach = [] {
     if (!g_resim && !host::tick_redo_active()) gx::reach_overlay::prepare(reach_snapshot);

@@ -17,8 +17,8 @@ sys.dont_write_bytecode = True
 import check_full as check
 
 
-RISK_COLORS = ('43dcc2', 'ffb547', 'ff414e', 'be91ff')
 PORT_COLORS = ('ff7998', '62b5ff')
+GRAB_COLOR = 'be91ff'
 
 
 def check_fields(off, on):
@@ -47,7 +47,7 @@ def reach_counts(work):
     if not rows:
         raise SystemExit(f'No range diagnostics in {work}')
     counts = {}
-    for i in range(4):
+    for i in range(8):
         bit = 1 << i
         count = dict(checked=0, expected=0, missing=0, fallback=0, extra=0, unresolved=0)
         for _, _, active, _, fallback, shown, done, expected in rows:
@@ -62,7 +62,8 @@ def reach_counts(work):
             count['missing'] += bool(expected & ~shown & bit)
             count['extra'] += bool(shown & ~expected & bit)
         if count['checked'] or count['unresolved']:
-            counts[f'P{i + 1}'] = count
+            label = f'P{i % 4 + 1}' + (' partner' if i >= 4 else '')
+            counts[label] = count
     return counts
 
 
@@ -73,7 +74,8 @@ def exercise(name, enabled, options, peers=(), index=0):
              '--true-widescreen=16:9', '--scale', '2', '--threaded-renderer',
              '--time-base', '0', '--rng-seed', '0x12345678',
              '--state-digest', str(work / 'digest.csv'), '--frames', '1050']
-    # Exercise the public switches against opposite saved preferences.
+    # Exercise public switches against opposite saved preferences. The old
+    # color mode must be ignored, even when it is present in a saved file.
     args += ['--bubble-theory' if enabled else '--no-bubble-theory',
              '--bubble-frames', str(options.frames_ahead)]
     (work / 'settings.ini').write_text(
@@ -95,7 +97,7 @@ def exercise(name, enabled, options, peers=(), index=0):
         raise SystemExit(f'Game failed. See {work / "console.log"}')
 
     # Check GPU output, independent of the host-side preferences.
-    swatches = [bytes.fromhex(rgb) for rgb in RISK_COLORS]
+    swatches = [bytes.fromhex(rgb) for rgb in (*PORT_COLORS, GRAB_COLOR)]
     shots = sorted(work.glob('present-*.ppm'))
     legends = 0
     for shot in shots:
@@ -130,7 +132,7 @@ def main():
     parser.add_argument('--loopback', action='store_true')
     parser.add_argument('--trace', action='store_true',
                         help='Compare ranges at first presentation with completed predictions.')
-    parser.add_argument('--frames-ahead', type=int, choices=range(1, 31), default=7)
+    parser.add_argument('--frames-ahead', type=int, choices=range(1, 31), default=11)
     args = parser.parse_args()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     off = exercise('off', False, args)

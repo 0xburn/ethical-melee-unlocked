@@ -63,7 +63,7 @@ inline const std::vector<std::vector<const char*>>& synonyms() {
       {"skin", "skins", "costume", "costumes", "outfit"},
       {"ui", "menu", "menus", "interface", "hud", "overlay", "overlays"},
       {"cam", "camera", "view"},
-      {"bubble", "bubbles", "reach", "range", "threat", "risk"},
+      {"bubble", "bubbles", "reach", "range", "threat", "timing"},
       {"hitbox", "hitboxes", "hurtbox", "hurtboxes", "boxes"},
       {"graphics", "video", "display", "picture", "visual", "visuals"},
       {"online", "netplay", "slippi", "internet", "multiplayer"},

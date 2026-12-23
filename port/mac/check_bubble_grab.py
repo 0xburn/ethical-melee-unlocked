@@ -20,7 +20,7 @@ def play(boost):
                MELEE_REACH_TRACE='1', MELEE_TEST_CSS_CHAR='19,2', MELEE_TEST_VS_STAGE='32',
                MELEE_TEST_SHOT=str(work) + ':348,349,350,351,352,353,359,360,361,362,365')
     (work / 'settings.ini').write_text(
-        'reach_ports 1\nreach_attacks 2\nreach_mode 0\nreach_legend 1\nredesigned_ui 0\n')
+        'reach_ports 1\nreach_attacks 2\nreach_legend 1\nredesigned_ui 0\n')
     # Same Z press in both trials. After 44 run ticks, either start dash
     # attack and cancel on its third tick or spend those ticks running.
     (work / 'script.txt').write_text('1\n@matchrt\n180 sx=80\n' +

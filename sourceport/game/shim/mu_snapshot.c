@@ -39,10 +39,62 @@ int mu_is_game_memory(const void* p, unsigned long size);   /* shim/mu_entry.c *
 extern StaticPlayer player_slots[];
 extern struct GameSceneInfo* gm_804D6720;
 
+static int mu_read_reach_fighter(MuReachFighter* dst, int slot, int partner,
+                                 MuReachKnockback* velocities)
+{
+    /* Index 0 follows the active fighter through a transformation. Index 1
+     * may alias it, so only accept a separate, live Ice Climbers follower. */
+    HSD_GObj* gobj = Player_GetEntityAtIndex(slot, partner);
+    const Fighter* fp;
+    if (!gobj || !mu_is_game_memory(gobj, sizeof *gobj)) return 0;
+    if (partner) {
+        const HSD_GObj* live;
+        if (!HSD_GObjPLinkHead) return 0;
+        for (live = HSD_GObjPLinkHead[HSD_GOBJ_PLINK_FIGHTER]; live && live != gobj; live = live->next) {}
+        if (!live || gobj == Player_GetEntity(slot)) return 0;
+    }
+    fp = gobj->user_data;
+    if (!fp || !mu_is_game_memory(fp, sizeof *fp) || fp->gobj != gobj ||
+        fp->player_idx != slot || fp->is_sleeping || fp->motion_id < 14) return 0;
+    if (partner && (fp->kind != Ft_Kind_Nana || !fp->is_sub_fighter)) return 0;
+    dst->present = 1;
+    dst->team = Player_GetTeam(slot);
+    dst->kind = fp->kind;
+    dst->motion = fp->motion_id;
+    dst->frame = fp->cur_anim_frame;
+    dst->x = fp->cur_pos.x;
+    dst->y = fp->cur_pos.y;
+    dst->facing = fp->facing_dir;
+    dst->grounded = fp->ground_or_air == GA_Ground;
+    dst->jumps = fp->co_attrs.max_jumps > fp->x1968_jumpsUsed
+        ? fp->co_attrs.max_jumps - fp->x1968_jumpsUsed : 0;
+    dst->vx = fp->self_vel.x;
+    dst->vy = fp->self_vel.y;
+    if (velocities) {
+        MuReachKnockback* kb = &velocities[slot + partner * MU_REACH_PORTS];
+        kb->x = fp->x8c_kb_vel.x;
+        kb->y = fp->x8c_kb_vel.y;
+    }
+    dst->ground_vx = fp->gr_vel;
+    dst->percent = fp->dmg.x1830_percent;
+    dst->hitlag = fp->dmg.x195c_hitlag_frames;
+    /* The motion-variable union means something else outside damage.
+     * GuardSetOff instead ends when its rate-adjusted animation ends. */
+    if (fp->motion_id >= 75 && fp->motion_id <= 91 && fp->x221C_b6)
+        dst->stun = fp->mv.co.damage.x0;
+    if (fp->motion_id == 181 && fp->frame_speed_mul > 0 && gobj->hsd_obj &&
+        mu_is_game_memory(gobj->hsd_obj, sizeof(HSD_JObj))) {
+        float left = lbGetJObjEndFrame(gobj->hsd_obj) - fp->cur_anim_frame;
+        if (left > 0) dst->stun = left / fp->frame_speed_mul;
+    }
+    return 1;
+}
+
 /* Sample only the picture being handed to the native renderer. Read the
  * already-evaluated CObj, including its pan and shake. Calling camera setup
  * or advancing an animation here would change the game being measured. */
-MU_EXPORT int mu_reach_snapshot_v1(MuReachSnapshot* out)
+static int mu_read_reach(MuReachSnapshot* out, MuReachFighter* partners,
+                         MuReachKnockback* velocities)
 {
     const HSD_GObj* camera;
     int scene;
@@ -78,45 +130,25 @@ MU_EXPORT int mu_reach_snapshot_v1(MuReachSnapshot* out)
     out->right = Stage_GetBlastZoneRightOffset();
     out->top = Stage_GetBlastZoneTopOffset();
     out->bottom = Stage_GetBlastZoneBottomOffset();
-    for (slot = 0; slot < 4; ++slot) {
-        HSD_GObj* gobj;
-        const Fighter* fp;
-        MuReachFighter* dst = &out->fighters[slot];
+    for (slot = 0; slot < MU_REACH_PORTS; ++slot) {
         if (Player_GetPlayerState(slot) != 2) continue;
-        /* Player_GetEntity follows the active fighter through a transform. */
-        gobj = Player_GetEntity(slot);
-        if (!gobj || !mu_is_game_memory(gobj, sizeof *gobj)) continue;
-        fp = gobj->user_data;
-        if (!fp || !mu_is_game_memory(fp, sizeof *fp) || fp->gobj != gobj ||
-            fp->is_sleeping || fp->motion_id < 14) continue;
-        dst->present = 1;
-        dst->team = Player_GetTeam(slot);
-        dst->kind = fp->kind;
-        dst->motion = fp->motion_id;
-        dst->frame = fp->cur_anim_frame;
-        dst->x = fp->cur_pos.x;
-        dst->y = fp->cur_pos.y;
-        dst->facing = fp->facing_dir;
-        dst->grounded = fp->ground_or_air == GA_Ground;
-        dst->jumps = fp->co_attrs.max_jumps > fp->x1968_jumpsUsed
-            ? fp->co_attrs.max_jumps - fp->x1968_jumpsUsed : 0;
-        dst->vx = fp->self_vel.x;
-        dst->vy = fp->self_vel.y;
-        dst->ground_vx = fp->gr_vel;
-        dst->percent = fp->dmg.x1830_percent;
-        dst->hitlag = fp->dmg.x195c_hitlag_frames;
-        /* The motion-variable union means something else outside damage.
-         * GuardSetOff instead ends when its rate-adjusted animation ends. */
-        if (fp->motion_id >= 75 && fp->motion_id <= 91 && fp->x221C_b6)
-            dst->stun = fp->mv.co.damage.x0;
-        if (fp->motion_id == 181 && fp->frame_speed_mul > 0 && gobj->hsd_obj &&
-            mu_is_game_memory(gobj->hsd_obj, sizeof(HSD_JObj))) {
-            float left = lbGetJObjEndFrame(gobj->hsd_obj) - fp->cur_anim_frame;
-            if (left > 0) dst->stun = left / fp->frame_speed_mul;
-        }
-        ++count;
+        count += mu_read_reach_fighter(&out->fighters[slot], slot, 0, velocities);
+        if (partners && Player_GetPlayerCharacter(slot) == CKind_PopoNana)
+            count += mu_read_reach_fighter(&partners[slot], slot, 1, velocities);
     }
     return count;
+}
+
+MU_EXPORT int mu_reach_snapshot_v1(MuReachSnapshot* out)
+{
+    return mu_read_reach(out, NULL, NULL);
+}
+
+MU_EXPORT int mu_reach_snapshot_v2(MuReachFrame* out)
+{
+    __builtin_memset(out->partners, 0, sizeof out->partners);
+    __builtin_memset(out->knockback, 0, sizeof out->knockback);
+    return mu_read_reach(&out->match, out->partners, out->knockback);
 }
 
 /* Optional read-only item snapshot. Lab styles replace the 3D scene, so their projectiles

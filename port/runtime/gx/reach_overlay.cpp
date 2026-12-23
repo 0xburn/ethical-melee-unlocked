@@ -22,9 +22,9 @@ struct Layer {
 };
 
 struct Result {
-  MuReachSnapshot state{};
+  MuReachFrame state{};
   uint64_t revision = 0;
-  std::array<Layer, 4> layers;
+  std::array<Layer, MU_REACH_FIGHTERS> layers;
 };
 
 // Keep a long prediction for one fighter from delaying the other players.
@@ -49,10 +49,15 @@ class Worker {
       }
       const unsigned config = unsigned(job->revision & kMask);
       if (job->revision != settings.load(std::memory_order_acquire)) continue;
-      auto& layer = job->layers[port];
-      const ReachQuery q = query(job->state, port, config);
-      layer.map = render_map(q, *pixels, *paths);
-      layer.ready.store(true, std::memory_order_release);
+      // Publish the leader independently. Reuse this port's scratch buffers
+      // for its partner without creating any threads during a match.
+      for (int slot = port; slot < MU_REACH_FIGHTERS; slot += MU_REACH_PORTS) {
+        if (!can_attack(fighter(job->state, slot))) continue;
+        auto& layer = job->layers[slot];
+        const ReachQuery q = query(job->state, slot, config);
+        layer.map = render_map(q, *pixels, *paths, job->state.knockback[slot]);
+        layer.ready.store(true, std::memory_order_release);
+      }
     }
   }
 
@@ -79,22 +84,27 @@ Worker& worker(int port) {
 std::shared_ptr<const Result> pending_picture, last_picture;
 uint64_t last_sequence = 0;
 
-std::shared_ptr<const Result> submit(const MuReachSnapshot& snapshot, uint64_t key) {
+std::shared_ptr<const Result> submit(const MuReachFrame& snapshot, uint64_t key) {
   auto result = std::make_shared<Result>();
   result->state = snapshot;
   result->revision = key;
-  for (int port = 0; port < 4; ++port) {
-    const auto& p = snapshot.fighters[port];
-    if ((key & (1u << (port + 9))) && p.present && reach_supported(p.kind)) worker(port).push(result);
+  for (int port = 0; port < MU_REACH_PORTS; ++port) {
+    if ((key & (1u << (port + ports_shift))) &&
+        (can_attack(snapshot.match.fighters[port]) || can_attack(snapshot.partners[port])))
+      worker(port).push(result);
   }
   return result;
 }
 
 // Camera motion only changes projection. The actual view for this picture is
 // sampled at handoff, once the match camera has run, even on a cache hit.
-bool same_inputs(const MuReachSnapshot& a, const MuReachSnapshot& b) {
+bool same_inputs(const MuReachFrame& first, const MuReachFrame& second) {
+  const auto& a = first.match;
+  const auto& b = second.match;
   return a.stage == b.stage && a.teams == b.teams && a.left == b.left && a.right == b.right &&
-         a.top == b.top && a.bottom == b.bottom && !std::memcmp(a.fighters, b.fighters, sizeof a.fighters);
+         a.top == b.top && a.bottom == b.bottom && !std::memcmp(a.fighters, b.fighters, sizeof a.fighters) &&
+         !std::memcmp(first.partners, second.partners, sizeof first.partners) &&
+         !std::memcmp(first.knockback, second.knockback, sizeof first.knockback);
 }
 
 uint64_t configure(const Options& options) {
@@ -112,8 +122,7 @@ uint64_t configure(const Options& options) {
 
 constexpr ImU32 ports[] = {IM_COL32(255,121,152,255), IM_COL32(98,181,255,255),
                            IM_COL32(255,219,104,255), IM_COL32(84,230,170,255)};
-constexpr ImU32 light = IM_COL32(67,220,194,255), grab = IM_COL32(190,145,255,255);
-constexpr ImU32 tumble = IM_COL32(255,181,71,255), danger = IM_COL32(255,65,78,255);
+constexpr ImU32 grab = IM_COL32(190,145,255,255);
 
 void draw_fill(ImDrawList* list, const Projection& projection, const Map& map,
                const MuReachFighter& p, int opacity) {
@@ -141,7 +150,7 @@ void draw_paths(ImDrawList* list, const Projection& projection, const Map& map, 
                 int port, float weight, int opacity, std::vector<ImVec2>& points) {
   const auto& paths = map.paths;
   for (size_t i = 0; i + 2 <= paths.size();) {
-    const int kind = int(paths[i]), count = int(paths[i + 1]);
+    const int count = int(paths[i + 1]);
     i += 2;
     if (count < 3 || size_t(count) > (paths.size() - i) / 2) break;
     points.resize(count);
@@ -153,44 +162,36 @@ void draw_paths(ImDrawList* list, const Projection& projection, const Map& map, 
     }
     i += count * 2;
     if (!visible) continue;
-    const auto color = kind == 4 ? danger : kind == 3 ? tumble : kind == 2 ? grab : ports[port];
+    const auto color = ports[port];
     const ImU32 stroke = (color & ~IM_COL32_A_MASK) | (unsigned(255 * opacity / 100) << IM_COL32_A_SHIFT);
     list->AddPolyline(points.data(), count, IM_COL32(6,9,17,146 * opacity / 100), weight + 1.6f, ImDrawFlags_Closed);
     list->AddPolyline(points.data(), count, stroke, weight, ImDrawFlags_Closed);
   }
 }
 
-void draw_legend(ImDrawList* list, const Options& o, const MuReachSnapshot& state,
+void draw_legend(ImDrawList* list, const Options& o, const MuReachFrame& state,
                  float x, float y, float w, float h) {
   struct Swatch { ImU32 color; const char* label; };
   Swatch swatches[5];
   int count = 0;
   constexpr const char* labels[] = {"P1", "P2", "P3", "P4"};
-  bool supported = false;
   char missing[32] = {};
-  for (int i = 0; i < 4; ++i) {
-    const auto& p = state.fighters[i];
-    if (!p.present || !(o.ports & (1 << i))) continue;
-    if (!reach_supported(p.kind)) {
+  for (int i = 0; i < MU_REACH_PORTS; ++i) {
+    const auto& p = state.match.fighters[i];
+    const auto& partner = state.partners[i];
+    if (!(o.ports & (1 << i)) || !(p.present || partner.present)) continue;
+    if (!can_attack(p) && !can_attack(partner)) {
       const size_t used = std::strlen(missing);
       std::snprintf(missing + used, sizeof missing - used, "%s%s", used ? ", " : "", labels[i]);
       continue;
     }
-    supported = true;
-    if (o.mode == REACH_TIME && (o.attacks & REACH_STRIKES))
-      swatches[count++] = {ports[i], labels[i]};
+    swatches[count++] = {ports[i], labels[i]};
   }
-  if (!supported && !missing[0]) return;
-  if (supported && (o.attacks & REACH_STRIKES) && o.mode != REACH_TIME) {
-    swatches[count++] = {light, settings_lang::text("Light")};
-    swatches[count++] = {tumble, settings_lang::text("Tumble")};
-    swatches[count++] = {danger, settings_lang::text("KO risk")};
-  }
-  if (supported && (o.attacks & REACH_GRABS))
+  if (!count && !missing[0]) return;
+  if (count && (o.attacks & REACH_GRABS))
     swatches[count++] = {grab, settings_lang::text("Grab")};
   char title[96], unsupported[96];
-  const char* mode = o.mode == REACH_TIME ? "Timing" : o.mode == REACH_RISK ? "Risk" : "Crouch";
-  std::snprintf(title, sizeof title, "Bubble Theory   %s  %df", settings_lang::text(mode), o.frames);
+  std::snprintf(title, sizeof title, "Bubble Theory   %df", o.frames);
   std::snprintf(unsupported, sizeof unsupported, "%s  %s", settings_lang::text("No data"), missing);
   ImFont* font = ImGui::GetFont();
   float size = std::clamp(h / 53.0f, 11.0f, 21.0f);
@@ -222,7 +223,7 @@ void draw_legend(ImDrawList* list, const Options& o, const MuReachSnapshot& stat
 // Bound the lifetime to the corresponding submitted picture. A result never
 // points to another ticket, so retaining one prior result cannot form a chain.
 struct Ticket {
-  MuReachSnapshot state{};
+  MuReachFrame state{};
   std::shared_ptr<const Result> current, previous;
   uint64_t sequence = 0;
   bool precomputed = false;
@@ -234,7 +235,7 @@ bool module_outdated() { return outdated.load(std::memory_order_relaxed); }
 void prepare(Read read) {
   const uint64_t key = settings.load(std::memory_order_acquire);
   if (!(key & kMask) || !read) return;
-  MuReachSnapshot snapshot{};
+  MuReachFrame snapshot{};
   pending_picture = read(&snapshot) > 0 ? submit(snapshot, key) : nullptr;
 }
 
@@ -242,7 +243,7 @@ Picture capture(Read read, uint64_t sequence, bool discontinuous) {
   const uint64_t key = settings.load(std::memory_order_acquire);
   if (!(key & kMask) || !read) return {};
   auto early = std::move(pending_picture);
-  MuReachSnapshot snapshot{};
+  MuReachFrame snapshot{};
   if (read(&snapshot) <= 0) return {};
   auto ticket = std::make_shared<Ticket>();
   ticket->state = snapshot;
@@ -299,23 +300,24 @@ void finish() {
   list->_ResetForNewFrame();
   list->PushTexture(ImGui::GetIO().Fonts->TexRef);
   list->PushClipRect({x, y}, {x + w, y + h}, false);
-  Projection projection(picture->state, x, y, w, h, widen);
-  std::array<const Map*, 4> maps{};
+  Projection projection(picture->state.match, x, y, w, h, widen);
+  std::array<const Map*, MU_REACH_FIGHTERS> maps{};
   unsigned active = 0, ready = 0, fallback = 0, shown = 0;
-  for (int port = 0; port < 4; ++port) {
-    const auto& p = now.state.fighters[port];
-    if (!p.present || !(options.ports & (1 << port)) || !reach_supported(p.kind)) continue;
-    active |= 1u << port;
-    const auto* layer = &now.layers[port];
+  for (int slot = 0; slot < MU_REACH_FIGHTERS; ++slot) {
+    const auto& p = fighter(now.state, slot);
+    if (!(options.ports & (1 << port_of(slot))) || !can_attack(p)) continue;
+    active |= 1u << slot;
+    const auto* layer = &now.layers[slot];
     if (!layer->ready.load(std::memory_order_acquire)) {
       const auto* previous = picture->previous.get();
-      if (!previous || !previous->layers[port].ready.load(std::memory_order_acquire) ||
-          !adjacent(query(previous->state, port, unsigned(key)), query(now.state, port, unsigned(key)))) continue;
-      layer = &previous->layers[port];
-      fallback |= 1u << port;
-    } else ready |= 1u << port;
-    maps[port] = &layer->map;
-    if (!layer->map.paths.empty()) shown |= 1u << port;
+      if (!previous || !previous->layers[slot].ready.load(std::memory_order_acquire) ||
+          !adjacent(query(previous->state, slot, unsigned(key)), query(now.state, slot, unsigned(key)),
+                    previous->state.knockback[slot], now.state.knockback[slot])) continue;
+      layer = &previous->layers[slot];
+      fallback |= 1u << slot;
+    } else ready |= 1u << slot;
+    maps[slot] = &layer->map;
+    if (!layer->map.paths.empty()) shown |= 1u << slot;
     draw_fill(list, projection, layer->map, p, options.opacity);
   }
   // Put every contour above every fill, even when two players overlap.
@@ -324,9 +326,9 @@ void finish() {
   list->Flags &= ~ImDrawListFlags_AntiAliasedLinesUseTex;
   const float weight = std::clamp(h / 405.0f, 1.45f, 2.25f);
   std::vector<ImVec2> points;
-  for (int port = 0; port < 4; ++port)
-    if (maps[port]) draw_paths(list, projection, *maps[port], now.state.fighters[port],
-                               port, weight, options.opacity, points);
+  for (int slot = 0; slot < MU_REACH_FIGHTERS; ++slot)
+    if (maps[slot]) draw_paths(list, projection, *maps[slot], fighter(now.state, slot),
+                               port_of(slot), weight, options.opacity, points);
   list->Flags = flags;
   list->PopClipRect();
   list->PopTexture();
@@ -342,9 +344,18 @@ void finish() {
     struct Check { Picture picture; unsigned active, ready, fallback, shown; };
     static Check prior{};
     if (prior.picture && prior.picture->sequence == picture->sequence) return;
+    for (int slot = 0; slot < MU_REACH_FIGHTERS; ++slot) {
+      const auto& p = fighter(now.state, slot);
+      if (!p.present) continue;
+      if (prior.picture) {
+        const auto& old = fighter(prior.picture->current->state, slot);
+        if (old.present && old.kind == p.kind && old.jumps == p.jumps) continue;
+      }
+      std::fprintf(stderr, "reach-fighter %d %d %d\n", slot, p.kind, p.jumps);
+    }
     if (prior.picture) {
       unsigned done = 0, expected = 0;
-      for (int i = 0; i < 4; ++i) {
+      for (int i = 0; i < MU_REACH_FIGHTERS; ++i) {
         const auto& layer = prior.picture->current->layers[i];
         if (layer.ready.load(std::memory_order_acquire)) {
           done |= 1u << i;

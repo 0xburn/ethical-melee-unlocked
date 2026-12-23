@@ -13,7 +13,7 @@ This fork of [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) remove
 
 ## Bubble Theory
 
-Open **F1 → Overlays → Bubble Theory** to see where a fighter could hit or grab during local and online play. The default shows the next seven frames. Red marks potential KOs. See the [controls, supported fighters and limits](docs/attack-reach.md).
+Open **F1 → Overlays → Bubble Theory** to see where any of the 26 playable characters could hit or grab during local and online play. The overlay starts off. Turn it on to see the next 11 frames. Brighter spots can be hit sooner. Purple marks grabs. See the [controls, supported fighters and limits](docs/attack-reach.md).
 
 ## Recommended Settings (Closest to CRT)
 

@@ -11,12 +11,12 @@ namespace gx::reach_overlay {
 
 struct Options {
   bool enabled = false, legend = true;
-  int mode = REACH_RISK, frames = 7, attacks = REACH_BOTH, ports = 15, opacity = 100;
+  int frames = 11, attacks = REACH_BOTH, ports = 15, opacity = 100;
 };
 
 struct Ticket;
 using Picture = std::shared_ptr<const Ticket>;
-using Read = int (*)(MuReachSnapshot*);
+using Read = int (*)(MuReachFrame*);
 
 // Simulation thread. Prepare on first draw and capture at picture handoff.
 void set_available(bool supported);

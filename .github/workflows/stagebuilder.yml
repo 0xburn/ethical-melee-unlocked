@@ -373,6 +373,7 @@ jobs:
         run: |
           python3 tools/build_stagebuilder_kit.py --source _sb --work "$RUNNER_TEMP/sbkit"
           mkdir -p kit && cp -r "$RUNNER_TEMP/sbkit/StageBuilder" kit/
+          mkdir -p overlays && cp kit/StageBuilder/*.dat "$RUNNER_TEMP"/sbkit/extra-bases/*.dat overlays/
           mkdir -p /tmp/plans /tmp/hsdtool && cp "$RUNNER_TEMP"/sbkit/plans/* /tmp/plans/ && cp -r "$RUNNER_TEMP"/sbkit/hsdtool/* /tmp/hsdtool/
           ls -la kit/StageBuilder
 
@@ -387,15 +388,15 @@ jobs:
           for host in battlefield finaldestination dreamland yoshistory fountain; do
             for kind in plain rich; do
               $h synth-base /tmp/host.dat $host $kind
-              /tmp/merge /tmp/host.dat kit/StageBuilder/base_$host.overlay.dat /tmp/joined.dat
+              /tmp/merge /tmp/host.dat overlays/base_$host.overlay.dat /tmp/joined.dat
               $h verify /tmp/joined.dat /tmp/plans/base_$host.plan.json
               $h bake /tmp/host.dat /tmp/plans/base_$host.plan.json /tmp/baked.dat
               $h dump-deep /tmp/joined.dat > /tmp/joined.txt
               $h dump-deep /tmp/baked.dat > /tmp/baked.txt
               diff -u /tmp/baked.txt /tmp/joined.txt
             done
-            /tmp/merge /tmp/joined.dat kit/StageBuilder/base_$host.overlay.dat   # refuses a Stage Builder stage
-            /tmp/merge --fuzz /tmp/host.dat kit/StageBuilder/base_$host.overlay.dat 20000
+            /tmp/merge /tmp/joined.dat overlays/base_$host.overlay.dat   # refuses a Stage Builder stage
+            /tmp/merge --fuzz /tmp/host.dat overlays/base_$host.overlay.dat 20000
           done
 
       - uses: actions/upload-artifact@v4

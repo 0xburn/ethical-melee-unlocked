@@ -123,9 +123,9 @@ std::string asset_digest(const nlohmann::json& asset) {
   return value;
 }
 // A download that does not match the digest the release lists is refused (size alone cannot tell a
-// damaged archive of the same length). Releases without a listed digest keep the size check only.
+// damaged archive of the same length), and so is one with no digest to compare it to (listed_digest finds it).
 bool digest_matches(const std::string& body, const std::string& digest) {
-  return digest.empty() || sha256_hex(body) == digest;
+  return !digest.empty() && sha256_hex(body) == digest;
 }
 
 // "Downloading update... 45% (110 of 241 MB)": the release zip is a few hundred MB, and a line that
@@ -263,6 +263,44 @@ bool release_url(const std::string& url) {
   return url.rfind("https://github.com/Hero88go/melee-unlocked/releases/download/", 0) == 0 ||
          url.rfind("https://github.com/hero88go/melee-unlocked/releases/download/", 0) == 0;
 }
+// The SHA-256 GitHub's release page shows beside the asset `tag`/`name` (the page's HTML), empty when it shows none.
+// Only the text between that asset's own link and the next asset's link counts.
+std::string digest_from_page(const std::string& html, const std::string& tag, const std::string& name) {
+  static const std::string marker = "/releases/download/";
+  const std::string link = marker + tag + "/" + name + "\"";
+  const size_t at = html.find(link);
+  if (at == std::string::npos) return {};
+  const size_t from = at + link.size(), end = std::min(html.find(marker, from), html.size());
+  const size_t digest = html.find("sha256:", from);
+  if (digest == std::string::npos || digest + 7 + 64 > end) return {};
+  return asset_digest(nlohmann::json{{"digest", html.substr(digest, 7 + 64)}});
+}
+// The digest of a release download whose list came without one (the releases feed, used when GitHub's API refuses
+// the check): from the release's page on github.com, which has no hourly limit, else from the API's entry for that
+// one release. Empty when neither answers: then nothing is installed.
+std::string listed_digest(const std::string& url) {
+  static const std::string marker = "/releases/download/";
+  if (!release_url(url)) return {};
+  const size_t at = url.find(marker) + marker.size(), slash = url.find('/', at);
+  if (slash == std::string::npos) return {};
+  const std::string tag = url.substr(at, slash - at), name = url.substr(slash + 1);
+  if (!safe_version(tag) || !safe_version(name)) return {};
+  std::string body; int status = 0;
+  if (http_get((test_base().empty() ? std::string("https://github.com") : test_base()) +
+               "/Hero88go/melee-unlocked/releases/expanded_assets/" + tag, &body, &status) && status == 200)
+    if (const std::string digest = digest_from_page(body, tag, name); !digest.empty()) return digest;
+  body.clear(); status = 0;
+  if (http_get((test_base().empty() ? std::string("https://api.github.com") : test_base()) +
+               "/repos/hero88go/melee-unlocked/releases/tags/" + tag, &body, &status) && status == 200) {
+    const auto release = nlohmann::json::parse(body, nullptr, false);
+    if (release.is_object() && release.count("assets") && release["assets"].is_array())
+      for (const auto& a : release["assets"])
+        if (a.is_object() && a.count("name") && a["name"].is_string() && a["name"].get<std::string>() == name) return asset_digest(a);
+  }
+  host::log("updater: no SHA-256 found for %s", name.c_str());
+  return {};
+}
+constexpr const char* kNoDigest = "GitHub did not give this version's checksum, so it was not installed. Try again in a few minutes.";
 void rollback_message(const std::string& s) { std::lock_guard<std::mutex> lk(g_mutex); g_rollback_message = s; }
 // The Mac updater replaces a signed app, and does not support side-by-side installs.
 #ifdef _WIN32
@@ -535,7 +573,7 @@ bool unpack_tar_gz(const std::filesystem::path& archive, const std::filesystem::
 // list is longer than one page). Players who share an address (a mobile or a carrier network, a house of
 // players) ran out and their update check failed with HTTP 403 (player report 11-20). The releases feed on
 // github.com itself has no such limit: its ten newest releases, turned into the API's shape with this
-// platform's download at its usual address (no size or digest: the API alone lists those).
+// platform's download at its usual address (no size or digest: listed_digest asks for that before a download).
 const std::string kReleasesFeed = (test_base().empty() ? std::string("https://github.com") : test_base()) + "/hero88go/melee-unlocked/releases.atom";
 // &lt; &gt; &quot; &apos; &amp; and &#NN; (ASCII) back to their characters; anything else stays as written.
 std::string unescape_entities(const std::string& s) {
@@ -624,6 +662,8 @@ std::string releases_from_feed(const std::string& feed) {
 }  // namespace
 
 std::string releases_from_feed_for_test(const std::string& feed) { return releases_from_feed(feed); }
+std::string digest_from_page_for_test(const std::string& html, const std::string& tag, const std::string& name) { return digest_from_page(html, tag, name); }
+std::string listed_digest_for_test(const std::string& url) { return listed_digest(url); }
 
 void check(const std::string& current_version, bool install_experimental) {
   join();
@@ -840,10 +880,13 @@ bool install_release(const std::string& version, bool experimental, const std::s
     };
     const std::string url = experimental ? chosen.experimental_url : chosen.legacy_url;
     const size_t expected = experimental ? chosen.experimental_size : chosen.legacy_size;
+    std::string digest = experimental ? chosen.experimental_digest : chosen.legacy_digest;
+    if (digest.empty()) digest = listed_digest(url);
+    if (digest.empty()) { fail(kNoDigest); return; }
     std::string body; int status = 0;
     if (!http_get(url, &body, &status) || status != 200 || body.size() < 1000000 ||
         (expected && body.size() != expected)) { fail("Version download failed or was incomplete"); return; }
-    if (!digest_matches(body, experimental ? chosen.experimental_digest : chosen.legacy_digest)) {
+    if (!digest_matches(body, digest)) {
       fail("Version download is damaged (checksum does not match the release)"); return;
     }
     const fs::path zip = stage / "release.zip";
@@ -862,6 +905,18 @@ bool install_release(const std::string& version, bool experimental, const std::s
     rollback_message("Version " + chosen.release.version + " is ready"); g_rollback_state = RollbackState::Ready;
   });
   return true;
+}
+
+// What update.bat starts again, percent signs doubled (the batch interpreter would eat them). A launcher opened by a
+// meleeunlocked:// link has that link in its command line, and whoever wrote the link chose its characters: a quote
+// in it ended the argument and the rest ran as commands in update.bat. So with a link in it only the program itself
+// is started, as if it had been opened by hand.
+std::string relaunch_line(const std::wstring& command_line, const std::wstring& exe) {
+  std::wstring lower = command_line;
+  for (wchar_t& c : lower) if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+  std::string relaunch = utf8(lower.find(L"meleeunlocked:") == std::wstring::npos ? command_line : L"\"" + exe + L"\"");
+  for (size_t i = relaunch.find('%'); i != std::string::npos; i = relaunch.find('%', i + 2)) relaunch.insert(i, 1, '%');
+  return relaunch;
 }
 
 // The script an update hands over to. It waits for this process and the installation's games to
@@ -1083,6 +1138,8 @@ void download_and_install() {
   g_thread = std::thread([] {
     std::string url, digest, tag; size_t expected;
     { std::lock_guard<std::mutex> lk(g_mutex); url = g_zip_url; expected = g_zip_size; digest = g_zip_digest; tag = g_latest; }
+    if (digest.empty()) digest = listed_digest(url);
+    if (digest.empty()) { set_message(kNoDigest); g_state = State::Failed; return; }
     std::string body; int status = 0;
     if (!http_get(url, &body, &status, "Downloading update...") || status != 200 || body.size() < 1000000 || (expected && body.size() != expected)) { set_message("Download failed or incomplete"); g_state = State::Failed; return; }
     set_message("Checking the download...");
@@ -1180,10 +1237,8 @@ void download_and_install() {
     }
 #endif
     // Relaunch exactly what was started, so this works the same from the release batch file, the
-    // launcher, or a development shortcut with its own arguments. Percent signs would be eaten by
-    // the batch interpreter.
-    std::string relaunch = utf8(GetCommandLineW());
-    for (size_t i = relaunch.find('%'); i != std::string::npos; i = relaunch.find('%', i + 2)) relaunch.insert(i, 1, '%');
+    // launcher, or a development shortcut with its own arguments (never a link's: relaunch_line).
+    const std::string relaunch = relaunch_line(GetCommandLineW(), exe);
     std::string batch_dir = dir;
     for (size_t i = batch_dir.find('%'); i != std::string::npos; i = batch_dir.find('%', i + 2)) batch_dir.insert(i, 1, '%');
 

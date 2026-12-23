@@ -28,7 +28,7 @@ bool install_release(const std::string& version, bool experimental, const std::s
 void download_and_install();                      // background download, then writes update.bat and exits the game to run it
 void shutdown();                                  // joins the background thread; call before process exit
 // The checks a download passes before it is installed (exposed for the unit test): the SHA-256 the
-// release lists ("" = none listed, size check only), and every archive entry inside `root`.
+// release lists ("" = none found: refused), and every archive entry inside `root`.
 bool download_matches(const std::string& body, const std::string& sha256_hex);
 bool archive_inside(const std::string& zip_path_utf8, const std::string& root);
 // Unpacks a release zip in process (no tar.exe, which Wine and Proton lack). Exposed for the unit test.
@@ -44,6 +44,8 @@ std::string place_error(const std::string& what, const std::filesystem::path& di
 // The batch script an update hands over to (exposed for the unit test): `self` and `others` are
 // the processes it waits for, `relaunch` the command line it starts when the files are in place.
 // `show_failure` opens a console window with the reason when the update cannot be put in place.
+// `relaunch` comes from relaunch_line: this program's own command line, or the program alone when a link opened it.
+std::string relaunch_line(const std::wstring& command_line, const std::wstring& exe);
 std::string install_script(const std::string& batch_dir, unsigned long self, const std::vector<unsigned long>& others,
                            const std::string& relaunch, bool show_failure);
 #ifndef _WIN32
@@ -132,4 +134,7 @@ std::string fsr_message();
 constexpr const char* kFsrSize = "about 160 MB";
 // The releases feed turned into the API's list (the fallback when the API refuses), for the updater test.
 std::string releases_from_feed_for_test(const std::string& feed);
+// The SHA-256 of one asset on GitHub's release page (its HTML), and the whole lookup by download address.
+std::string digest_from_page_for_test(const std::string& html, const std::string& tag, const std::string& name);
+std::string listed_digest_for_test(const std::string& url);
 }  // namespace host::updater

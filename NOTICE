@@ -72,6 +72,9 @@ Built into the program:
   Exception)
 
 Code ported or adapted from other projects:
+- Bubble Theory movement model in port/app/melee_reach/core/reach.cpp, adapted from
+  Nick Rossi's original code (7456d4e), used with the author's permission.
+  https://github.com/NickRossiProjects/MeleeHeatmap_v27
 - Based on Squad Strike by Chris (x9x9x9x9x9), https://github.com/x9x9x9x9x9/squad-strike v1.0.0
   (idea: Chris's friend Tyler, Squad Strike Gecko codes). Optional MELEE_SQUAD_STRIKE mode.
   Includes fixes from v1.0.1; the author's confirmation for those is pending.

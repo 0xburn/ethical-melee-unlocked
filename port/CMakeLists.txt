@@ -112,6 +112,7 @@ if(MELEE_NO_SLIPPI)
   add_library(runtime_ns STATIC ${RUNTIME_NS_SOURCES} app/source_noslippi.cpp
     third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)   # mu_net: keys, signatures, packet sealing
   mu_squad_target(runtime_ns)
+  target_sources(runtime_ns PRIVATE app/melee_reach/core/reach.cpp)
   target_include_directories(runtime_ns PUBLIC third_party/monocypher)
   target_compile_definitions(runtime_ns PRIVATE MELEE_NO_SLIPPI MELEE_PORT_VERSION="${MELEE_PORT_VERSION}"
     MELEE_PLAYBACK_GCT_BASE=0u MELEE_PLAYBACK_GCT_SIZE=0u)
@@ -869,6 +870,7 @@ endwhile()
 list(SUBLIST MELEE_VERSION_PARTS 0 4 MELEE_VERSION_PARTS)
 list(JOIN MELEE_VERSION_PARTS "," MELEE_VERSION_COMMAS)
 add_library(runtime STATIC ${RUNTIME_SOURCES} third_party/slippilib/SlippiGame.cpp)
+target_sources(runtime PRIVATE app/melee_reach/core/reach.cpp)
 mu_squad_target(runtime)
 target_compile_definitions(runtime PRIVATE MELEE_PORT_VERSION="${MELEE_PORT_VERSION}"
 )

@@ -62,6 +62,7 @@
 #include "gx_shader.h"
 #include "render_options.h"
 #include "training_overlay.h"
+#include "reach_overlay.h"
 #include "ghost_ai.h"
 #include "practice_cpu.h"
 #include "lcancel.h"
@@ -5355,6 +5356,16 @@ int run(void (*shutdown)(int)) {
     g_loaded_game_path = game_info.dli_fname;
 #endif
 #endif
+  static gx::reach_overlay::Read reach_snapshot;
+  reach_snapshot = (gx::reach_overlay::Read)game_proc("mu_reach_snapshot_v1");
+  gx::reach_overlay::set_available(reach_snapshot != nullptr);
+  gx::prepare_attack_reach = [] {
+    if (!g_resim && !host::tick_redo_active()) gx::reach_overlay::prepare(reach_snapshot);
+  };
+  gx::capture_attack_reach = [](gx::Frame& frame) {
+    if (!g_resim && !host::tick_redo_active())
+      frame.reach = gx::reach_overlay::capture(reach_snapshot, frame.sequence, frame.discontinuous || frame.hard_cut);
+  };
   g_look_snapshot = (void (*)(MuLookSnapshot*))game_proc("mu_look_snapshot_v1");
   g_look_items = (void (*)(MuLookItems*))game_proc("mu_look_items_v1");
   g_look_extras = (void (*)(MuLookExtras*))game_proc("mu_look_extras_v1");

@@ -328,6 +328,7 @@ void settings_guest_options_frame(uint8_t menu, uint16_t selection, uint32_t but
 namespace {
 float g_overlay_game_aspect = 73.0f / 60.0f;
 std::array<HudPlayerSnapshot, 4> g_hud_players{};
+reach_overlay::Picture g_reach_picture;
 std::array<std::string, 4> g_hud_player_names{};
 bool g_hud_match = false;
 // The fight itself (sudden death included), without the results screen after a VS match: what the quit
@@ -406,6 +407,7 @@ void settings_set_hud_snapshot(const Frame& frame) {
   g_hud_match = frame_in_match(frame);
   g_hud_fight = frame_in_app_match(frame);
   g_hud_players = frame.hud_players;
+  g_reach_picture = frame.reach;
   g_hud_player_names = frame.player_names;
   combo_track(frame.sequence);
   gx::redesigned_ui::set_online_names(frame.player_names.data());
@@ -2474,6 +2476,18 @@ void load_pc_settings(RenderOptions& options, int& volume) {
     }
     if (value.empty()) continue;
     if (source_port::mods::parse_choice(key, value, &options.mod_choices)) continue;
+    if (key.compare(0, 6, "reach_") == 0) {
+      auto& reach = options.reach;
+      const int n = std::atoi(value.c_str());
+      if (key == "reach_enabled") reach.enabled = value == "1";
+      if (key == "reach_frames") reach.frames = std::clamp(n, 1, int(REACH_MAX_FRAMES));
+      if (key == "reach_mode") reach.mode = std::clamp(n, 0, 2);
+      if (key == "reach_attacks") reach.attacks = n == REACH_GRABS || n == REACH_STRIKES ? n : REACH_BOTH;
+      if (key == "reach_ports") reach.ports = n == 1 || n == 2 || n == 4 || n == 8 ? n : 15;
+      if (key == "reach_opacity") reach.opacity = std::clamp(n, 10, 100);
+      if (key == "reach_legend") reach.legend = value != "0";
+      continue;
+    }
     if (load_rtx_key(key, value)) continue;
     if (load_redesigned_key(key, value)) { redesigned_seen = redesigned_seen || key == "redesigned_ui"; continue; }
     try {
@@ -4024,6 +4038,7 @@ void settings_context_create(void* window, bool open_at_startup) {
 #endif
 
 void settings_context_destroy() {
+  reach_overlay::shutdown();
   gx::redesigned_ui::shutdown();
   for (auto& preview : g_cosmetic_previews)
     if (preview.second) ImGui::UnregisterUserTexture(preview.second.get());
@@ -5672,6 +5687,10 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\ndamagehudscale " << options.damage_hud_scale
        << "\nplayernicknames " << (options.show_player_nicknames ? 1 : 0)
        << "\nmatchmakinghint " << (options.matchmaking_hint ? 1 : 0) << "\npracticestyle " << options.practice_style << "\npracticechord " << std::hex << options.practice_chord << std::dec << "\npracticeopens " << options.practice_opens
+       << "\nreach_enabled " << options.reach.enabled << "\nreach_frames " << options.reach.frames
+       << "\nreach_mode " << options.reach.mode << "\nreach_attacks " << options.reach.attacks
+       << "\nreach_ports " << options.reach.ports << "\nreach_opacity " << options.reach.opacity
+       << "\nreach_legend " << options.reach.legend
        << "\ninputoverlay " << options.input_overlay << "\ninputoverlayports " << options.input_overlay_ports
        << "\nclean_replays " << (options.clean_replays ? 1 : 0)
        << "\nreplay_hide_names " << (host::g_replay_hide_names.load(std::memory_order_relaxed) ? 1 : 0)
@@ -6334,6 +6353,9 @@ static mu_plugin::Widgets plugin_widgets() {
   return w;
 }
 
+static int g_reach_transparency = 0;
+static void settings_present_colors(int transparency);
+
 bool settings_frame(SettingsState& state, RenderOptions& options) {
   // Character select edits the same saved choices as the Game settings page.
   for (int port = 0; port < 4; ++port) {
@@ -6911,6 +6933,13 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   // overlay already shows the controllers: with it on, TE's own display is not drawn as well.
   const bool te_input_row = training_overlay::input_display() && !options.input_overlay;
   const bool clean_replay = gx::clean_replay_active();   // "Clean replays": nothing of ours over a replay
+  {
+    auto reach = options.reach;
+    reach.enabled &= options.native_source && !state.fill_window && !clean_replay && !lab::covering();
+    const auto bounds = overlay_bounds();
+    reach_overlay::draw(reach, g_reach_picture, bounds.left, bounds.top, bounds.right - bounds.left,
+                        bounds.bottom - bounds.top, true_widescreen_active() ? true_widescreen_factor() : 1.0f);
+  }
   training_overlay::draw(!clean_replay && options.native_source &&
                              ((RenderOptions::live_te_options() & 0x48000u) == 0x48000u || te_input_row) &&
                              !state.fill_window,
@@ -12718,6 +12747,43 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       if (settings_toggle("Network and timing", &net)) { net_overlay::set_enabled(net); changed = true; }
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", settings_lang::text("Online only: the last 10 seconds as you got them. Frame time, waits for the\nother player's inputs, rollbacks, time sync and ping. Display only."));
     }
+    if (options.native_source) {
+      auto& reach = options.reach;
+      changed |= settings_toggle("Bubble Theory", &reach.enabled);
+      if (static int scroll_frames = 0; scroll_frames < 30) {
+        const char* target = std::getenv("MELEE_SETTINGS_SCROLL_TO");
+        if (target && std::strcmp(target, "reach") == 0) ImGui::SetScrollHereY(0.0f);
+        ++scroll_frames;
+      }
+      wrapped_tooltip("The line marks where each player could land an attack.\n"
+                      "Fox, Falco, Marth, Sheik, Jigglypuff, Captain Falcon, Peach, Luigi and Dr. Mario.");
+      if (reach.enabled) {
+        if (reach_overlay::module_outdated()) settings_hint("Update the game module to see Bubble Theory.");
+        else if (options.lab_view) settings_hint("Turn off Lab view to see Bubble Theory.");
+        ImGui::Indent(22.0f);
+        static const char* const modes[] = {"Risk", "Timing", "Crouch"};
+        static const char* const attacks[] = {"Strikes and grabs", "Strikes", "Grabs"};
+        static const char* const players[] = {"All players", "P1", "P2", "P3", "P4"};
+        changed |= settings_combo("Bubble colors", &reach.mode, modes, 3);
+        wrapped_tooltip("Risk uses the nearest opponent's percent and weight. Crouch estimates grounded crouch cancels.\n"
+                        "KO risk assumes no DI. In Timing, brighter areas can be hit sooner.");
+        changed |= settings_slider("Frames ahead", &reach.frames, 1, REACH_MAX_FRAMES, "%d", ImGuiSliderFlags_AlwaysClamp);
+        int player = 0;
+        for (int p = 0; p < 4; ++p) if (reach.ports == (1 << p)) player = p + 1;
+        if (settings_combo("Show bubbles for", &player, players, 5)) {
+          reach.ports = player ? 1 << (player - 1) : 15;
+          changed = true;
+        }
+        int attacks_index = reach.attacks == REACH_BOTH ? 0 : reach.attacks;
+        if (settings_combo("Attacks", &attacks_index, attacks, 3)) {
+          reach.attacks = attacks_index ? attacks_index : REACH_BOTH;
+          changed = true;
+        }
+        changed |= settings_slider("Bubble opacity", &reach.opacity, 10, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+        changed |= settings_toggle("Bubble legend", &reach.legend);
+        ImGui::Unindent(22.0f);
+      }
+    }
     // Render latency, a developer readout, is under Advanced at the bottom of this tab.
     // The Lab view switch is on the Video page, with the other look settings (owner 11-20).
     // Screenshot tooling (MELEE_SETTINGS_SCROLL_TO=controller): bring the controller overlay's rows into view.
@@ -13565,10 +13631,36 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
               w ? w->Scroll.y : 0.f, w ? w->ScrollMax.y : 0.f);
   }
   ImGui::Render();
+  if (reach_overlay::pending()) g_reach_transparency = options.settings_transparency;
+  else settings_present_colors(options.settings_transparency);
+  if (state.legacy_presentation) {
+    options.overlay_style = state.legacy_saved_appearance;
+    if (!state.open) {
+      state.legacy_presentation = false;
+      // The legacy view has no slide-out. Finish the close now, or the restored modern
+      // appearance (pink Clean side) is drawn sliding out for a few frames behind it.
+      state.panel_anim_target_open = false;
+      state.panel_anim_frame = 12.0f;
+      state.panel_slide_x = -720.0f;
+      state.panel_slide_start_x = -720.0f;
+    }
+  }
+  return changed;
+}
+
+// Collect worker output after recording the game scene. Color conversion
+// still happens once per frame and covers every layer, including reach.
+void settings_finish_reach() {
+  if (!reach_overlay::pending()) return;
+  reach_overlay::finish();
+  settings_present_colors(g_reach_transparency);
+}
+
+static void settings_present_colors(int transparency) {
   // Apply opacity after ImGui has built the overlay: this includes the game-facing custom
   // geometry and images as well as standard widgets, leaving the emulated frame visible beneath.
-  if (options.settings_transparency > 0) {
-    const float alpha_scale = 1.0f - options.settings_transparency / 100.0f;
+  if (transparency > 0) {
+    const float alpha_scale = 1.0f - transparency / 100.0f;
     ImDrawData* data = ImGui::GetDrawData();
     for (int list_index = 0; list_index < data->CmdListsCount; ++list_index) {
       ImDrawList* list = data->CmdLists[list_index];
@@ -13663,19 +13755,6 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       }
     }
   }
-  if (state.legacy_presentation) {
-    options.overlay_style = state.legacy_saved_appearance;
-    if (!state.open) {
-      state.legacy_presentation = false;
-      // The legacy view has no slide-out. Finish the close now, or the restored modern
-      // appearance (pink Clean side) is drawn sliding out for a few frames behind it.
-      state.panel_anim_target_open = false;
-      state.panel_anim_frame = 12.0f;
-      state.panel_slide_x = -720.0f;
-      state.panel_slide_start_x = -720.0f;
-    }
-  }
-  return changed;
 }
 
 #ifdef _WIN32
@@ -13687,6 +13766,7 @@ void PcSettingsUI::draw(ID3D12GraphicsCommandList* list) {
   // so a capture shows what the game itself drew (live-3d.md phase L-A criterion 9).
   static const bool game_only = [] { const char* v = host::test_env::getenv("MELEE_TEST_CAPTURE_GAME_ONLY"); return v && *v == '1'; }();
   if (game_only) return;
+  settings_finish_reach();
   ID3D12DescriptorHeap* heap = impl_->heap.Get(); list->SetDescriptorHeaps(1, &heap);
   ImGui_ImplDX12_RenderDrawData(data, list);
 }

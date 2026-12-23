@@ -21,6 +21,8 @@ bool consume_lag_test_launch(const std::string& settings_path);
 void settings_set_game_aspect(float aspect);
 // Copy the same simulation frame's HUD anchors used by the presented image.
 void settings_set_hud_snapshot(const Frame& frame);
+// Finish the range layer just before uploading UI vertices for this picture.
+void settings_finish_reach();
 // True once after a texture pack is switched on or off, so the backend can drop the textures it
 // uploaded under the old set. Reading it clears it.
 bool settings_textures_dirty();

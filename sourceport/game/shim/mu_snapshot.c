@@ -1,5 +1,8 @@
 /* Native half of the per-retrace state comparison. Keep game headers out of mu_entry.c:
  * the console's ssize_t conflicts with the Windows host ABI headers there. */
+#include <melee/cm/camera.h>
+#include <melee/gr/stage.h>
+#include <melee/lb/lb_00B0.h>
 #include <melee/gm/gm_1A3F.h>
 #include <melee/gm/gmvs.h>
 #include <melee/gm/gmscene.h>
@@ -15,6 +18,7 @@
 #include <melee/mp/mplib.h>
 #include <melee/mp/types.h>
 #include "../../../port/runtime/abi/mu_look_snapshot.h"
+#include "../../../port/runtime/abi/mu_reach_snapshot.h"
 
 /* Optional read-only host probe. An older module without it is never assumed safe. */
 MU_EXPORT int mu_update_ranked_busy_v1(void)
@@ -33,6 +37,87 @@ _Static_assert(GM_TITLE == 0x00 && GM_MENU == 0x01 && GM_HANYU_CSS == 0x08,
 
 int mu_is_game_memory(const void* p, unsigned long size);   /* shim/mu_entry.c */
 extern StaticPlayer player_slots[];
+extern struct GameSceneInfo* gm_804D6720;
+
+/* Sample only the picture being handed to the native renderer. Read the
+ * already-evaluated CObj, including its pan and shake. Calling camera setup
+ * or advancing an animation here would change the game being measured. */
+MU_EXPORT int mu_reach_snapshot_v1(MuReachSnapshot* out)
+{
+    const HSD_GObj* camera;
+    int scene;
+    const HSD_CObj* c;
+    int slot, count = 0;
+    __builtin_memset(out, 0, sizeof *out);
+    /* The scene kind also covers direct VS starts and online games, whose
+     * scene indices differ from the usual VS menu sequence. */
+    scene = gm_804D6720 ? (int) gm_804D6720->scene_kind : -1;
+    if (scene != GS_VS && scene != GS_SUDDEN_DEATH &&
+        scene != GS_TRAINING && scene != GS_CAMERA_VS) return 0;
+    if (gmVs_GetSceneController()->state.match_result != OUTCOME_NONE) return 0;
+    camera = Camera_80030A50();
+    if (!camera || !mu_is_game_memory(camera, sizeof *camera)) return 0;
+    c = camera->hsd_obj;
+    if (!c || !mu_is_game_memory(c, sizeof *c)) return 0;
+    __builtin_memcpy(out->view, c->view_mtx, sizeof out->view);
+    if (c->projection_type == PROJ_PERSPECTIVE) {
+        out->fov = c->projection_param.perspective.fov;
+        out->aspect = c->projection_param.perspective.aspect;
+    } else if (c->projection_type == PROJ_ORTHO) {
+        out->orthographic = 1;
+        out->ortho_left = c->projection_param.ortho.left;
+        out->ortho_right = c->projection_param.ortho.right;
+        out->ortho_top = c->projection_param.ortho.top;
+        out->ortho_bottom = c->projection_param.ortho.bottom;
+    } else {
+        return 0;
+    }
+    out->stage = Stage_80225194();
+    out->teams = gm_8016B168();
+    out->left = Stage_GetBlastZoneLeftOffset();
+    out->right = Stage_GetBlastZoneRightOffset();
+    out->top = Stage_GetBlastZoneTopOffset();
+    out->bottom = Stage_GetBlastZoneBottomOffset();
+    for (slot = 0; slot < 4; ++slot) {
+        HSD_GObj* gobj;
+        const Fighter* fp;
+        MuReachFighter* dst = &out->fighters[slot];
+        if (Player_GetPlayerState(slot) != 2) continue;
+        /* Player_GetEntity follows the active fighter through a transform. */
+        gobj = Player_GetEntity(slot);
+        if (!gobj || !mu_is_game_memory(gobj, sizeof *gobj)) continue;
+        fp = gobj->user_data;
+        if (!fp || !mu_is_game_memory(fp, sizeof *fp) || fp->gobj != gobj ||
+            fp->is_sleeping || fp->motion_id < 14) continue;
+        dst->present = 1;
+        dst->team = Player_GetTeam(slot);
+        dst->kind = fp->kind;
+        dst->motion = fp->motion_id;
+        dst->frame = fp->cur_anim_frame;
+        dst->x = fp->cur_pos.x;
+        dst->y = fp->cur_pos.y;
+        dst->facing = fp->facing_dir;
+        dst->grounded = fp->ground_or_air == GA_Ground;
+        dst->jumps = fp->co_attrs.max_jumps > fp->x1968_jumpsUsed
+            ? fp->co_attrs.max_jumps - fp->x1968_jumpsUsed : 0;
+        dst->vx = fp->self_vel.x;
+        dst->vy = fp->self_vel.y;
+        dst->ground_vx = fp->gr_vel;
+        dst->percent = fp->dmg.x1830_percent;
+        dst->hitlag = fp->dmg.x195c_hitlag_frames;
+        /* The motion-variable union means something else outside damage.
+         * GuardSetOff instead ends when its rate-adjusted animation ends. */
+        if (fp->motion_id >= 75 && fp->motion_id <= 91 && fp->x221C_b6)
+            dst->stun = fp->mv.co.damage.x0;
+        if (fp->motion_id == 181 && fp->frame_speed_mul > 0 && gobj->hsd_obj &&
+            mu_is_game_memory(gobj->hsd_obj, sizeof(HSD_JObj))) {
+            float left = lbGetJObjEndFrame(gobj->hsd_obj) - fp->cur_anim_frame;
+            if (left > 0) dst->stun = left / fp->frame_speed_mul;
+        }
+        ++count;
+    }
+    return count;
+}
 
 /* Optional read-only item snapshot. Lab styles replace the 3D scene, so their projectiles
  * must come from live items rather than relying on recording events being enabled. */

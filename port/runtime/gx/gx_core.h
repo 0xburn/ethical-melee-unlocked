@@ -231,6 +231,8 @@ struct UninitAllocator : std::allocator<T> {
 };
 using VertexVector = std::vector<Vertex, UninitAllocator<Vertex>>;
 
+namespace reach_overlay { struct Ticket; }
+
 struct Frame {
   VertexVector vertices;
   std::vector<DrawSegment> segments;
@@ -238,6 +240,7 @@ struct Frame {
   std::vector<EfbCopy> copies;
   std::vector<FrameCommand> commands;
   std::array<HudPlayerSnapshot, 4> hud_players{};
+  std::shared_ptr<const reach_overlay::Ticket> reach;  // prediction attached to this picture only
   std::array<std::string, 4> player_names{};
   uint64_t sequence = 0;
   uint32_t source_retrace = 0, source_match_frame = 0;
@@ -289,8 +292,12 @@ struct Frame {
   // and the renderer decides when to present by comparing sequences. Leaving a stale one on a
   // buffer that is about to be refilled is only harmless while every producer remembers to assign
   // one before pushing.
-  void clear() { vertices.clear(); segments.clear(); draws.clear(); copies.clear(); commands.clear(); hud_players = {}; player_names = {}; sequence = 0; source_retrace = source_match_frame = 0; time = 0.0; tick = {}; discontinuous = false; hard_cut = false; test_fill = -1; under_hand_command = -1; rtx.clear(); }
+  void clear() { vertices.clear(); segments.clear(); draws.clear(); copies.clear(); commands.clear(); reach.reset(); hud_players = {}; player_names = {}; sequence = 0; source_retrace = source_match_frame = 0; time = 0.0; tick = {}; discontinuous = false; hard_cut = false; test_fill = -1; under_hand_command = -1; rtx.clear(); }
 };
+
+// Optional Source Port reader. Installed on the simulation thread before the first picture.
+inline void (*prepare_attack_reach)() = nullptr;
+inline void (*capture_attack_reach)(Frame&) = nullptr;
 
 // Display latency test for photodiode testers that press X + D-pad Down (LDAT, pico lag testers;
 // the Lossless adapter's test is the separate lag test launch, shim/mu_lagtest.c): while on, X + D-pad Down on any controller turns the picture all black, then switches it

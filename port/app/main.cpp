@@ -748,6 +748,9 @@ static void usage() {
   std::printf(USAGE_EXE " --iso <path> [--frames N] [--fast] [--headless] [--scale N|auto] [--window WxH] [--vsync]\n"
               "           [--dlss-mode 0..5 --frame-generation[=2x|3x|4x|5x|6x|dynamic]] [--ssao 0..1]\n"
               "           [--aspect auto|73:60|4:3|16:9|stretch] [--widescreen|--true-widescreen]\n"
+#ifdef MELEE_SOURCE_PORT
+              "           [--bubble-theory|--no-bubble-theory] [--bubble-frames 1..30]\n"
+#endif
               "           [--fps N|monitor|unlocked] [--frame-mode extrapolate|interpolate|authored|off] [--threaded-renderer]\n"
               "           [--fullscreen] [--backend d3d12|d3d11|vulkan] [--dlss off|dlaa|quality|balanced|performance|ultra] [--frame-times out.csv] [--music 0-100|--no-music] [--volume 0-100] [--audio-dump out.wav]\n"
               "           [--vanilla-only] [--no-mod-autodetect]\n"
@@ -2021,6 +2024,18 @@ static int melee_main(int argc, char** argv) {
     // takes the on-screen overlays with it; this brings them back without capturing the pad, so a
     // scripted run can screenshot an overlay.
     else if (a == "--pc-settings") gfx.pc_settings = true;
+#ifdef MELEE_SOURCE_PORT
+    else if (a == "--bubble-theory" || a == "--no-bubble-theory") {
+      gfx.reach.enabled = a == "--bubble-theory";
+      if (gfx.reach.enabled) gfx.pc_settings = true;
+    }
+    else if (a == "--bubble-frames" || a == "--reach-frames") {
+      char* end = nullptr;
+      const long value = std::strtol(next(), &end, 10);
+      if (!end || *end || value < 1 || value > REACH_MAX_FRAMES) { usage(); return 2; }
+      gfx.reach.frames = int(value);
+    }
+#endif
     else if (a == "--fullscreen") gfx.fullscreen = true;
     else if (a == "--backend") { std::string v = next();
       if (v == "d3d11" || v == "dx11" || v == "11") gfx.api = gx::RenderApi::D3D11;

@@ -45,6 +45,7 @@ bool PcSettingsUIGL::begin(RenderOptions& options) {
 
 void PcSettingsUIGL::draw() {
   if (!impl_->ready) return;
+  settings_finish_reach();
   ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
 }
 

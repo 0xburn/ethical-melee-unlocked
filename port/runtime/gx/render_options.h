@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
 #include "../host/gameplay_policy.h"
+#include "reach_overlay.h"
 #include <atomic>
 #include <array>
 #include <cstdint>
@@ -143,6 +144,7 @@ struct RenderOptions {
   int practice_style = 0;
   // Times the Practice menu has been opened: the "Start + D-pad Up + Z" hint stops after the third.
   int practice_opens = 0;
+  reach_overlay::Options reach;
   bool input_overlay = false;     // on-screen controller display, for streaming
   // Clean replays: while a replay plays, none of ours is drawn over the game (controller and input
   // displays, readouts, graphs, notices, hitboxes, the combo counter) and the replay bar starts

@@ -1811,7 +1811,7 @@ class VulkanBackend final : public Backend {
     {
       bool ui_drawn = false;   // the settings panel open: frames are shown as rendered (no generated panel)
 #ifdef GX_PC_SETTINGS
-      if (settings_ui_ready()) if (const ImDrawData* d = ImGui::GetDrawData()) ui_drawn = d->TotalVtxCount > 0;
+      if (settings_ui_ready()) if (const ImDrawData* d = ImGui::GetDrawData()) ui_drawn = d->TotalVtxCount > 0 || reach_overlay::pending();
 #endif
       update_fsr_frame_generation(ui_drawn);
     }
@@ -2804,6 +2804,7 @@ class VulkanBackend final : public Backend {
     if (ui && settings_ui_ready()) {
       VkViewport viewport{0, 0, float(w), float(h), 0, 1};
       vkCmdSetViewport(f.cmd, 0, 1, &viewport);
+      settings_finish_reach();
       ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), f.cmd);
     }
 #endif

@@ -11,6 +11,21 @@ include(port/tests/session_diagnostics.cmake)
 
 enable_testing()
 find_package(Threads REQUIRED)
+# Native reach uses the same CPU map and ImGui commands on every graphics backend.
+add_executable(port_reach_overlay_test port/tests/reach_overlay_test.cpp
+  port/runtime/gx/reach_overlay.cpp port/app/melee_reach/core/reach.cpp
+  port/third_party/imgui/imgui.cpp port/third_party/imgui/imgui_draw.cpp
+  port/third_party/imgui/imgui_tables.cpp port/third_party/imgui/imgui_widgets.cpp)
+target_include_directories(port_reach_overlay_test PRIVATE port/runtime/gx port/third_party/imgui)
+target_compile_features(port_reach_overlay_test PRIVATE cxx_std_17)
+target_link_libraries(port_reach_overlay_test PRIVATE Threads::Threads)
+if(WIN32)
+  target_compile_definitions(port_reach_overlay_test PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
+  target_link_libraries(port_reach_overlay_test PRIVATE imm32)
+endif()
+add_test(NAME port_reach_overlay COMMAND port_reach_overlay_test)
+set_tests_properties(port_reach_overlay PROPERTIES TIMEOUT 30)
+
 add_executable(port_controls_session_test port/tests/controls_session_test.cpp port/runtime/host/controls.cpp)
 target_include_directories(port_controls_session_test PRIVATE port/runtime/host port/runtime/ppc port/runtime/hle port/runtime/gx port/runtime/abi)
 target_compile_features(port_controls_session_test PRIVATE cxx_std_17)

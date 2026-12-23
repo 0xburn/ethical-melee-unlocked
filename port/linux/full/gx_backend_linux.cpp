@@ -142,7 +142,7 @@ Backend* create_render_backend(void* hwnd, int client_w, int client_h, const Ren
     if (!p.settings) return;
     int w = 0, h = 0;
     host::window_client_size(&w, &h);
-    settings_set_game_aspect(presented_aspect(p.options, w, h, false));
+    settings_set_game_aspect(presented_aspect(p.options, w, h, frame_has_widenable_scene(frame)));
     settings_set_hud_snapshot(frame);
     if (p.settings->begin(p.options)) {
       host::window_set_fullscreen(p.options.fullscreen);

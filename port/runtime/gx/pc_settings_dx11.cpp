@@ -277,6 +277,7 @@ bool PcSettingsUID3D11::begin(RenderOptions& options) {
 
 void PcSettingsUID3D11::draw() {
   if (!impl_->ready) return;
+  settings_finish_reach();
   render_draw_data(impl_->renderer, ImGui::GetDrawData());
 }
 

@@ -11,6 +11,10 @@ This fork of [Melee Unlocked](https://github.com/Hero88go/melee-unlocked) remove
 - **Fewer online rollbacks (Early inputs):** Sends meaningful controller state changes between frames so opponents predict more accurately while staying 100% compatible with stock Slippi Dolphin and match checksums.
 - **Lower audio latency:** Timer-driven WASAPI audio with tight buffering and immediate audio DMA forwarding.
 
+## Bubble Theory
+
+Open **F1 → Overlays → Bubble Theory** to see where a fighter could hit or grab during local and online play. The default shows the next seven frames. Red marks potential KOs. See the [controls, supported fighters and limits](docs/attack-reach.md).
+
 ## Recommended Settings (Closest to CRT)
 
 Open **PC Settings** in-game with **F1** (or **Start + D-pad Down + Z**):

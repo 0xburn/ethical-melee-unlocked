@@ -790,6 +790,10 @@ static void note_rtx_semantics_frame(const Frame& frame) {
 }
 
 void record_draw(uint32_t primitive, uint32_t first, uint32_t count, uint32_t components) {
+  // The game has advanced the fighters. Overlap map generation with normal
+  // draw recording, then check the inputs again at the final XFB copy.
+  if (g_frame.draws.empty() && prepare_attack_reach && !replay_control::skip_render() && !clean_replay_active())
+    prepare_attack_reach();
   const bool line = primitive == 0xA8 || primitive == 0xB0;
   if (g_merge_next_primitive && !g_frame.commands.empty() &&
       g_frame.commands.back().kind == FrameCommand::Draw) {
@@ -1009,6 +1013,8 @@ void bp_write(uint32_t value) {
         // handed to the renderer, and the next frame that is shown is not the last shown one's neighbour.
         note_rtx_semantics_frame(g_frame);
         const bool unseen = replay_control::skip_render();
+        if (capture_attack_reach && !unseen && !clean_replay_active())
+          capture_attack_reach(g_frame);
         g_vertex_decoder.join();   // the frame's vertices are complete before anyone else sees them
         if (g_backend && !unseen) {
           host::perf::Scope submit_cost(host::perf::Stage::Submit);

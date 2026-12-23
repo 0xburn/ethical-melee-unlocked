@@ -74,7 +74,7 @@ def main():
     sources += [Path(p) for p in ['port/third_party/slippilib/SlippiGame.cpp', 'port/linux/compat/compat.cpp',
         'port/linux/compat/winhttp_ws.cpp', 'port/linux/xinput_sdl.cpp', 'port/linux/hid_linux.cpp', 'port/linux/renderer_gl.cpp',
         'port/linux/renderer_presenter.cpp', 'port/mac/mac_gl.mm', 'port/mac/file_picker.mm', 'port/mac/elf_loader.cpp', str(BUILD.relative_to(ROOT)/'gen/FObjHost.cpp'),
-        'port/app/main.cpp', 'port/app/source_host.cpp', 'port/app/source_guest_boundary.cpp', 'port/app/source_p2p.cpp']]
+        'port/app/melee_reach/core/reach.cpp', 'port/app/main.cpp', 'port/app/source_host.cpp', 'port/app/source_guest_boundary.cpp', 'port/app/source_p2p.cpp']]
     sources += sorted(p for p in Path('port/linux/full').glob('*.cpp') if p.name != 'video_export_ffmpeg.cpp')
     sources += sorted(Path('port/third_party/enet').glob('*.c'))
     sources += sorted(Path('port/third_party/monocypher').glob('*.c'))

@@ -15,6 +15,9 @@ namespace {
 std::atomic<bool> outdated{false};
 std::atomic<uint64_t> settings{0};  // revision (high bits), packed options (low 16)
 constexpr uint64_t kMask = 0xffff;
+// Only edited from the UI thread. Publish a new immutable selection before
+// its revision so work from a previous edit can never pass draw()'s check.
+std::shared_ptr<const Picks> published;
 
 struct Layer {
   Map map;
@@ -24,6 +27,7 @@ struct Layer {
 struct Result {
   MuReachFrame state{};
   uint64_t revision = 0;
+  std::shared_ptr<const Picks> picks;
   std::array<Layer, MU_REACH_FIGHTERS> layers;
 };
 
@@ -55,7 +59,7 @@ class Worker {
         if (!can_attack(fighter(job->state, slot))) continue;
         auto& layer = job->layers[slot];
         const ReachQuery q = query(job->state, slot, config);
-        layer.map = render_map(q, *pixels, *paths, job->state.knockback[slot]);
+        layer.map = render_map(q, *pixels, *paths, job->state.knockback[slot], job->picks.get());
         layer.ready.store(true, std::memory_order_release);
       }
     }
@@ -88,6 +92,7 @@ std::shared_ptr<const Result> submit(const MuReachFrame& snapshot, uint64_t key)
   auto result = std::make_shared<Result>();
   result->state = snapshot;
   result->revision = key;
+  if (key & custom_bit) result->picks = std::atomic_load(&published);
   for (int port = 0; port < MU_REACH_PORTS; ++port) {
     if ((key & (1u << (port + ports_shift))) &&
         (can_attack(snapshot.match.fighters[port]) || can_attack(snapshot.partners[port])))
@@ -112,8 +117,11 @@ uint64_t configure(const Options& options) {
   // creation off the simulation thread and off the disabled startup path.
   uint64_t key = settings.load(std::memory_order_relaxed);
   const unsigned config = encode(options);
-  if ((key & kMask) != config) {
+  static const auto empty = std::make_shared<const Picks>();
+  const auto& next = options.picks ? options.picks : empty;
+  if ((key & kMask) != config || ((config & custom_bit) && std::atomic_load(&published) != next)) {
     if (config) (void)worker(0);
+    if (config & custom_bit) std::atomic_store(&published, next);
     key = ((key & ~kMask) + kMask + 1) | config;
     settings.store(key, std::memory_order_release);
   }
@@ -175,6 +183,7 @@ void draw_legend(ImDrawList* list, const Options& o, const MuReachFrame& state,
   Swatch swatches[5];
   int count = 0;
   constexpr const char* labels[] = {"P1", "P2", "P3", "P4"};
+  int visible_kinds = o.custom ? 0 : o.attacks;
   char missing[32] = {};
   for (int i = 0; i < MU_REACH_PORTS; ++i) {
     const auto& p = state.match.fighters[i];
@@ -185,10 +194,15 @@ void draw_legend(ImDrawList* list, const Options& o, const MuReachFrame& state,
       std::snprintf(missing + used, sizeof missing - used, "%s%s", used ? ", " : "", labels[i]);
       continue;
     }
+    if (o.custom) {
+      const int kinds = o.picks ? o.picks->kinds(can_attack(p) ? p.kind : partner.kind) : 0;
+      if (!kinds) continue;
+      visible_kinds |= kinds;
+    }
     swatches[count++] = {ports[i], labels[i]};
   }
   if (!count && !missing[0]) return;
-  if (count && (o.attacks & REACH_GRABS))
+  if (count && (visible_kinds & REACH_GRABS))
     swatches[count++] = {grab, settings_lang::text("Grab")};
   char title[96], unsupported[96];
   std::snprintf(title, sizeof title, "Bubble Theory   %df", o.frames);
@@ -231,6 +245,14 @@ struct Ticket {
 
 void set_available(bool supported) { outdated.store(!supported, std::memory_order_relaxed); }
 bool module_outdated() { return outdated.load(std::memory_order_relaxed); }
+
+int first_fighter(const Picture& picture, int ports_mask) {
+  if (picture) for (int i = 0; i < MU_REACH_PORTS; ++i) {
+    const auto& p = picture->state.match.fighters[i];
+    if ((ports_mask & (1 << i)) && can_attack(p)) return Picks::fighter(p.kind);
+  }
+  return -1;
+}
 
 void prepare(Read read) {
   const uint64_t key = settings.load(std::memory_order_acquire);

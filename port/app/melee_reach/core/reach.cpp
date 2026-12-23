@@ -35,10 +35,13 @@ struct Profile { short damage, angle, growth, fixed, base, element, targets, dx,
 struct Offset { short x, y; }; // 1/32 unit
 struct Stamp { short x, y; U16 profile; Byte radius, frame, back; }; // radius in eighths
 struct Move { U16 start, count, root, bottom; Byte length, interrupt; };
+struct BoxRange { U16 start, count, boostShift; };
 #include "data.inc"
 
 template<class T, decltype(sizeof(0)) N> constexpr int countOf(const T (&)[N]) { return int(N); }
 static_assert(countOf(fighters) == countOf(byAction), "one move index per fighter");
+static_assert(countOf(stampBoxes) == countOf(stamps) && countOf(boxRanges) == countOf(fighters), "hitbox index");
+static_assert(sizeof(ReachFilter) == 64, "hitbox mask ABI");
 static_assert(countOf(fighters) == countOf(defenders) && countOf(fighters) == Roy + 1, "full roster");
 constexpr int nProfiles = countOf(profiles);
 int slot(int id) {
@@ -408,6 +411,7 @@ struct Planner {
     const Stats& s;
     const Defender& body;
     const U16* index;
+    const ReachFilter* filter;
     const int window, face, action, now, mask;
     const bool spaceAnimal;
     // Specials have their own motion after the jump. Retain just the
@@ -418,14 +422,19 @@ struct Planner {
     // earlier start when the lookahead window expands.
     using Key = unsigned long long;
     Key seen[4096];
-    Planner(Canvas& c, int i)
-      : out(c), p(c.q.attacker), s(fighters[i]), body(defenders[s.id]), index(byAction[i]),
+    Planner(Canvas& c, int i, const ReachFilter* selected = nullptr)
+      : out(c), p(c.q.attacker), s(fighters[i]), body(defenders[s.id]), index(byAction[i]), filter(selected),
         window(int(c.q.frames)), face(p.facing > 0 ? 1 : -1), action(int(p.action)), now(hi(0, int(p.frame))),
         mask(int(c.q.attacks)),
         spaceAnimal(s.id == Fox || s.id == Falco) {
         clear(seen, sizeof(seen));
     }
     const Move& move(int a) const { return moves[a >= 0 && a < countOf(byAction[0]) ? index[a] : 0]; }
+    bool includes(int actionId, int stamp) const {
+        if (!filter) return true;
+        const int bit = stampBoxes[stamp] + (actionId == REACH_BOOST_GRAB ? boxRanges[s.id].boostShift : 0);
+        return filter->bits[bit >> 3] & (1u << (bit & 7));
+    }
     bool commandGrab() const {
         return s.id == Falcon || s.id == Ganondorf || s.id == Mewtwo || s.id == Kirby ||
             s.id == Bowser || s.id == Yoshi;
@@ -492,6 +501,7 @@ struct Planner {
             if (t > window || (path && t >= path->land)) break;
             const Profile& hit = profiles[h.profile];
             if (!(mask & (hit.element == 8 ? REACH_GRABS : REACH_STRIKES))) continue;
+            if (!includes(a, i)) continue;
             const Offset root = rootAt(m, h.frame);
             Point base = path ? path->pos[t] : origin;
             // CatchDash applies friction on entry (animation tick zero).
@@ -572,6 +582,7 @@ struct Planner {
     void quickAttack(int t, Point pos, int f, bool air, int elapsed = 0) {
         if (!(mask & REACH_STRIKES) || t + 13 - elapsed > window) return;
         const int a = air ? 356 : 353;
+        if (!includes(a, move(a).start)) return;
         const Stamp& h = stamps[move(a).start];
         const int start = t + 13 - elapsed;
         const Point origin{pos.x + f * h.x/32.f, pos.y + h.y/32.f};
@@ -1155,8 +1166,13 @@ bool valid(const ReachQuery& q) {
 } // namespace
 
 extern "C" int reach_supported(int id) { return slot(id) >= 0; }
+extern "C" int reach_hitbox_count(int id) { return slot(id) < 0 ? 0 : boxRanges[id].count; }
+extern "C" const ReachHitbox* reach_hitboxes(int id) {
+    return slot(id) < 0 ? nullptr : hitboxes + boxRanges[id].start;
+}
 
-extern "C" int reach_render_motion(const ReachQuery* q, Byte* rgba, Byte* details, float kbX, float kbY) {
+extern "C" int reach_render_filtered(const ReachQuery* q, Byte* rgba, Byte* details, float kbX, float kbY,
+                                     const ReachFilter* filter) {
     if (!rgba) return 0;
     clear(rgba, W * H * 4);
     if (details) clear(details, W * H * 4);
@@ -1166,10 +1182,14 @@ extern "C" int reach_render_motion(const ReachQuery* q, Byte* rgba, Byte* detail
     const Stage stage = stageFor(*q);
     Canvas canvas(*q, stage, rgba, details);
     canvas.knockbackMotion(kbX, kbY);
-    Planner planner(canvas, i);
+    Planner planner(canvas, i, filter);
     planner.plan();
     canvas.color();
     return 1;
+}
+
+extern "C" int reach_render_motion(const ReachQuery* q, Byte* rgba, Byte* details, float kbX, float kbY) {
+    return reach_render_filtered(q, rgba, details, kbX, kbY, nullptr);
 }
 
 extern "C" int reach_render(const ReachQuery* q, Byte* rgba, Byte* details) {
@@ -1179,6 +1199,8 @@ extern "C" int reach_render(const ReachQuery* q, Byte* rgba, Byte* details) {
 #include "style.inc"
 
 #ifdef __wasm__
+static_assert(sizeof(ReachHitbox) == 16, "wasm hitbox ABI");
+extern "C" ReachFilter* reach_filter() { static ReachFilter filter; return &filter; }
 extern "C" float* reach_paths() { static float paths[REACH_PATH_FLOATS]; return paths; }
 extern "C" ReachQuery* reach_query() { static ReachQuery query; return &query; }
 extern "C" Byte* reach_pixels() { static Byte pixels[W * H * 4]; return pixels; }

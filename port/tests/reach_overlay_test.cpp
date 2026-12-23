@@ -416,6 +416,49 @@ void live_partner() {
   CHECK(!vertices(o, picture));
 }
 
+void custom_hitboxes() {
+  Options o;
+  o.enabled = true; o.legend = false; o.custom = true;
+  o.picks = Picks::load("9:51206 7:1047559 10:51206 99:53 9:999999");
+  CHECK(o.picks->kinds(9) == REACH_STRIKES && o.picks->kinds(7) == REACH_GRABS);
+  CHECK(o.picks->kinds(10) == o.picks->kinds(11));
+  CHECK(o.picks->kinds(18) == 0);
+  CHECK(o.picks->save().find("999999") == std::string::npos);
+  CHECK(o.picks->save() == Picks::load(o.picks->save())->save());
+  CHECK(encode(o) & custom_bit);
+  CHECK(!vertices(o, {}));
+  source = match();
+  auto& p = source.match.fighters[0];
+  p.kind = 9; p.motion = 50; p.frame = 4;
+  auto early = capture(read, 278, true);
+  CHECK(first_fighter(early, 1) == 9 && first_fighter(early, 2) == 18);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!vertices(o, early, 1)) {
+    CHECK(std::chrono::steady_clock::now() < until);
+    std::this_thread::yield();
+  }
+  CHECK(!vertices(o, early, 2));
+  // Same mode, port, frame and game state. An edit must still evict the old map.
+  o.picks = Picks::load("9:51209");
+  CHECK(!vertices(o, early));
+  p.frame = 8;
+  auto late = capture(read, 279, false);
+  while (!vertices(o, late, 1)) {
+    CHECK(std::chrono::steady_clock::now() < until);
+    std::this_thread::yield();
+  }
+  Pixels pixels{};
+  Paths paths{};
+  const auto q = query(source, 0, encode(o));
+  CHECK(!render_map(q, pixels, paths, {}, o.picks.get()).paths.empty());
+  o.picks = Picks::load("9:51206");
+  CHECK(render_map(q, pixels, paths, {}, o.picks.get()).paths.empty());
+  CHECK(!vertices(o, early) && !vertices(o, late));
+  o.custom = false;
+  CHECK(!(encode(o) & custom_bit));
+  CHECK(!vertices(o, early));
+}
+
 void four_players() {
   Options o;
   o.enabled = true; o.legend = false; o.frames = 30;
@@ -475,6 +518,7 @@ int main() {
   io.Fonts->Build();
   renderer();
   live_partner();
+  custom_hitboxes();
   four_players();
   shutdown();
   CHECK(!pending());

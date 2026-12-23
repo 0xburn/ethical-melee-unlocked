@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "reach_overlay.h"
+#include "reach_picks.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -12,9 +13,10 @@ namespace gx::reach_overlay {
 
 // Only the choices affecting computation travel to the worker.
 constexpr unsigned attacks_shift = 5, ports_shift = 7;
+constexpr unsigned custom_bit = 1u << 11;
 inline unsigned encode(const Options& o) {
   return o.enabled && o.ports
-      ? unsigned(o.frames | (o.attacks << attacks_shift) | (o.ports << ports_shift)) : 0;
+      ? unsigned(o.frames | (o.attacks << attacks_shift) | (o.ports << ports_shift)) | (o.custom ? custom_bit : 0) : 0;
 }
 
 // Layer 0..3 holds the main fighters, 4..7 their live partners. Both
@@ -129,10 +131,13 @@ inline void mesh(Map& map, const Pixels& pixels) {
   }
 }
 
-inline Map render_map(const ReachQuery& q, Pixels& pixels, Paths& paths, MuReachKnockback kb = {}) {
+inline Map render_map(const ReachQuery& q, Pixels& pixels, Paths& paths, MuReachKnockback kb = {},
+                      const Picks* picks = nullptr) {
   Map map;
   auto* rgba = reinterpret_cast<unsigned char*>(pixels.data());
-  if (!reach_render_motion(&q, rgba, nullptr, kb.x, kb.y)) return map;
+  const auto id = Picks::fighter(int(q.attacker.character));
+  if (picks && (id < 0 || id >= Picks::count)) return map;
+  if (!reach_render_filtered(&q, rgba, nullptr, kb.x, kb.y, picks ? &picks->masks[id] : nullptr)) return map;
   const int used = reach_paint(rgba, int(q.mode), paths.data());
   if (used > 0 && used <= REACH_PATH_FLOATS) map.paths.assign(paths.begin(), paths.begin() + used);
   mesh(map, pixels);

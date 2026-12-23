@@ -8,7 +8,11 @@ For spacing practice, choose the opponent under **Show bubbles for**. By default
 
 The outline and fill use the attacker’s port color. Purple marks grabs. Where several moves overlap, the map shows the earliest contact. No single move covers the whole map.
 
-Choose **Grabs** under **Attacks** to see grabs even where a strike would land first. **Frames ahead** ranges from 1 to 30. **Bubble opacity** fades the map without changing the legend.
+**Hitboxes** starts on **All**. Choose **Hits** to hide grabs or **Grabs** to see them even where a strike would land first. **Frames ahead** ranges from 1 to 30. **Bubble opacity** fades the map without changing the legend.
+
+Choose **Custom** to practice against specific hitboxes. Pick a fighter, a move type and a move. Toggle **Whole move** or select individual hits. For Peach’s strong dash attack, choose **Peach → Ground → Dash attack → Early upward** (12%, frames 6–8). You can add a grab under **Grabs** without losing the dash attack. The frame numbers on each hit refer to the move itself.
+
+Choices are saved per fighter. Mirror matches share a selection. A fighter with no selected hitboxes has no custom bubble. Use **Clear fighter** to start over or **All** to show everything without erasing your picks.
 
 For **Sheik’s boost grab**, choose **Grabs** and set **Frames ahead** to **12** during a full run or **16** from a standstill. Bubble Theory checks grabs after the first, second and third frames of dash attack. If Sheik has already started the move, a shorter window can show the same grab.
 

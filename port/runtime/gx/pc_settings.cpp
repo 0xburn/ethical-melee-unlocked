@@ -8,6 +8,7 @@
 #include "test_env.h"
 #include "squad_stage_rules.h"
 #include "pc_settings.h"
+#include "reach_picks.h"
 #include "settings_imgui_input.h"
 #include "settings_page_navigation.h"
 #ifdef __APPLE__
@@ -2478,7 +2479,12 @@ void load_pc_settings(RenderOptions& options, int& volume) {
     if (source_port::mods::parse_choice(key, value, &options.mod_choices)) continue;
     if (key.compare(0, 6, "reach_") == 0) {
       auto& reach = options.reach;
+      if (key == "reach_hitboxes") {
+        reach.picks = reach_overlay::Picks::load(value);
+        continue;
+      }
       const int n = std::atoi(value.c_str());
+      if (key == "reach_custom") reach.custom = value == "1";
       if (key == "reach_enabled") reach.enabled = value == "1";
       if (key == "reach_frames") reach.frames = std::clamp(n, 1, int(REACH_MAX_FRAMES));
       if (key == "reach_attacks") reach.attacks = n == REACH_GRABS || n == REACH_STRIKES ? n : REACH_BOTH;
@@ -3206,6 +3212,7 @@ static void draw_settings_icon(int index, ImVec2 p, ImU32 color) {
 
 #include "ui_sources/gd_melee/text.inl"
 #include "pc_settings_visuals.inl"
+#include "reach_settings.inl"
 
 // A change that applies at the next start (a mod look, an audio driver, a graphics backend): a button
 // that saves the settings and restarts the game, instead of the player closing and reopening it. The
@@ -5688,6 +5695,8 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nmatchmakinghint " << (options.matchmaking_hint ? 1 : 0) << "\npracticestyle " << options.practice_style << "\npracticechord " << std::hex << options.practice_chord << std::dec << "\npracticeopens " << options.practice_opens
        << "\nreach_enabled " << options.reach.enabled << "\nreach_frames " << options.reach.frames
        << "\nreach_attacks " << options.reach.attacks
+       << "\nreach_custom " << options.reach.custom
+       << "\nreach_hitboxes" << (options.reach.picks ? options.reach.picks->save() : "")
        << "\nreach_ports " << options.reach.ports << "\nreach_opacity " << options.reach.opacity
        << "\nreach_legend " << options.reach.legend
        << "\ninputoverlay " << options.input_overlay << "\ninputoverlayports " << options.input_overlay_ports
@@ -12759,7 +12768,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         if (reach_overlay::module_outdated()) settings_hint("Update the game module to see Bubble Theory.");
         else if (options.lab_view) settings_hint("Turn off Lab view to see Bubble Theory.");
         ImGui::Indent(22.0f);
-        static const char* const attacks[] = {"Strikes and grabs", "Strikes", "Grabs"};
+        static const char* const attacks[] = {"All", "Hits", "Grabs", "Custom"};
         static const char* const players[] = {"All players", "P1", "P2", "P3", "P4"};
         settings_hint("Purple marks grabs.");
         char window[32];
@@ -12771,11 +12780,13 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           reach.ports = player ? 1 << (player - 1) : 15;
           changed = true;
         }
-        int attacks_index = reach.attacks == REACH_BOTH ? 0 : reach.attacks;
-        if (settings_combo("Attacks", &attacks_index, attacks, 3)) {
-          reach.attacks = attacks_index ? attacks_index : REACH_BOTH;
+        int attacks_index = reach.custom ? 3 : reach.attacks == REACH_BOTH ? 0 : reach.attacks;
+        if (settings_combo("Hitboxes", &attacks_index, attacks, 4)) {
+          reach.custom = attacks_index == 3;
+          reach.attacks = reach.custom || !attacks_index ? REACH_BOTH : attacks_index;
           changed = true;
         }
+        if (reach.custom) changed |= reach_picker(reach);
         changed |= settings_slider("Bubble opacity", &reach.opacity, 10, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
         changed |= settings_toggle("Bubble legend", &reach.legend);
         ImGui::Unindent(22.0f);

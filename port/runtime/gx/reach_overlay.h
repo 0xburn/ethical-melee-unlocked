@@ -9,9 +9,12 @@
 
 namespace gx::reach_overlay {
 
+struct Picks;
 struct Options {
   bool enabled = false, legend = true;
   int frames = 11, attacks = REACH_BOTH, ports = 15, opacity = 100;
+  bool custom = false;
+  std::shared_ptr<const Picks> picks;
 };
 
 struct Ticket;
@@ -25,6 +28,7 @@ Picture capture(Read read, uint64_t sequence, bool discontinuous);
 
 // UI thread. A separate settings-only process need not have loaded a game yet.
 bool module_outdated();
+int first_fighter(const Picture& picture, int ports);
 // Build the legend with the other widgets. Collect range geometry once the
 // game scene has been recorded, immediately before drawing the UI.
 bool pending();

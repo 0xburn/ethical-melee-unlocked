@@ -16,6 +16,7 @@
 #include <ctime>
 #include <windows.h>
 #include <objidl.h>
+#include <shlwapi.h>   // SHCreateMemStream (launcher_stage_picture.inl)
 #include <gdiplus.h>   // the settings page's smooth switches (launcher_hub.inl)
 #include <tlhelp32.h>
 #include <windowsx.h>
@@ -72,6 +73,7 @@
 #include "../runtime/gx/settings_search.h"
 #include "launcher_lobby_p2p.h"
 #include "launcher_yougame.h"
+#include "launcher_stages.h"
 #include "launcher_yougame_app.h"   // helper_main: the hidden copy that talks to the YouGame app
 #include "launcher_yougame_web.h"   // raise_sign_in: Connect pressed while the sign-in window is open
 #include "launcher_theme.h"
@@ -277,7 +279,7 @@ std::atomic<bool> g_building{false}, g_playing{false};
 // the versions menu and the update prompt's checkbox turn it on. Never while a game runs.
 bool g_auto_update = false;
 bool g_lobby_beta_saved = false;   // the ini's line, kept while this build does not offer the beta
-bool g_sb_downloads = false;   // launcher.ini sbdownloads=1: "Opponent stages", Stage Builder custom stages downloaded
+bool g_sb_downloads = true;    // "Opponent stages", Stage Builder custom stages downloaded (launcher.ini sbdownloads=0: off)
                                // from Slippi Direct opponents (MELEE_SB_DOWNLOADS; off: never downloaded)
 HWND g_sb_downloads_btn = nullptr;
 bool g_lobby_beta = launcher::beta::kShips;   // on by default (owner 12-13); launcher.ini lobbybeta=0: the player left it
@@ -558,7 +560,7 @@ void load_ini() {
       }
       else if (line == "warmcache=1") g_warm_cache_on_play = true;
       else if (line == "autoupdate=1") g_auto_update = true;
-      else if (line == "sbdownloads=1") g_sb_downloads = true;
+      else if (line == "sbdownloads=0") g_sb_downloads = false;
       else if (line == launcher::beta::kIniLine) { g_lobby_beta_saved = true; g_lobby_beta = launcher::beta::kShips; }
       else if (line == launcher::beta::kIniOff) { g_lobby_beta_saved = false; g_lobby_beta = false; }
       else if (line.rfind("selectionlauncher=", 0) == 0) saved_launcher_version = line.substr(18);
@@ -633,7 +635,7 @@ void save_ini() {
     if (g_auto_update) f << "autoupdate=1\n";
     if (launcher::beta::kShips ? g_lobby_beta : g_lobby_beta_saved) f << launcher::beta::kIniLine << "\n";
     else if (launcher::beta::kShips) f << launcher::beta::kIniOff << "\n";   // left: stays off (the default is on)
-    if (g_sb_downloads) f << "sbdownloads=1\n";
+    if (!g_sb_downloads) f << "sbdownloads=0\n";
     if (!g_notes_seen.empty()) f << "notesseen=" << g_notes_seen << "\n";
     if (g_dlss5_asked) f << "dlss5asked=1\n";
     if (g_replay_as_played) f << "replayasplayed=1\n";
@@ -2844,6 +2846,7 @@ std::string static_recomp_exe() {
   if (want_compat && compat_current(dir + "\\melee_port_compat.exe")) return dir + "\\melee_port_compat.exe";
   return dir + "\\melee_port.exe";
 }
+#include "launcher_stage_picture.inl"
 void launch_game_now() {
   // A processor without AVX2 needs its own build, a separate download since 0.9.98: the start waits
   // for it (the timer below starts the game when it is in place) instead of starting the AVX2 build,
@@ -2956,6 +2959,7 @@ void launch_game_now() {
   // Stage Builder: a Slippi Direct opponent's custom stage is downloaded only with "Opponent stages" on (sb_stage_wire.h).
   SetEnvironmentVariableW(L"MELEE_SB_DOWNLOADS", g_sb_downloads ? L"1" : nullptr);
   log_line("stage builder: opponent stages %s", g_sb_downloads ? "on (downloaded)" : "off (never downloaded)");
+  launcher::stages::fetch_bases(g_sb_downloads);   // so an opponent's Dream Land, Yoshi's Story or Fountain stage works too
   if (g_lobby_beta) log_line("beta: new lobby system on: the game starts with it (MELEE_LOBBY_BETA=1)");
   // The game's Friends row waits for the app's channel (YouGame's friend flow) only when the app is there to come up.
   SetEnvironmentVariableW(L"MELEE_YOUGAME_APP_EXPECTED", hybrid && launcher::yougame::app_expected() ? L"1" : nullptr);
@@ -4621,6 +4625,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   launcher::melee_assets::set_disc(g_iso);   // Melee's hand, frames and font, read from the player's own disc
   if (g_launcher_test && std::getenv("MELEE_LAUNCHER_TEST_ASSETS")) launcher::melee_assets::dump(g_dir);
   launcher::pad::init(hwnd);   // a GameCube controller (or XInput pad) moves Melee's hand around the launcher
+  launcher::stages::start({[] { return std::filesystem::u8path(narrow(widen(work_dir()))); }, [] { launcher::skin::repaint(); },
+                           [](const std::wstring& say) { launcher::skin::toast_from_worker(say); }, [](const std::string& line) { log_line("stages: %s", line.c_str()); }, stage_picture::run_game, stage_picture::to_jpeg});
   launcher::skin::init(hwnd, {[] { start_game(); },
                               [](int page) { HoldDrawing hold; if (page < 0) { show_skin(); return; } if (page == 0) { g_tab = -1; select_tab(0); } else if (page == 1) { g_tab = -1; select_tab(3); refresh_replays(); } else if (page == 2) mod_manager::open(); else { g_tab = -1; select_tab(1); } launcher::skin::compact(page + 2); },
                               [] { if (test_scripted()) test_action("settings"); open_settings(); }, [] { show_look_menu(); },

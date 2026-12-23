@@ -8,6 +8,7 @@
  * Online (Slippi Direct) the tile works the same, but the pick goes to sb_online.c: the match is played on it only
  * if the opponent has the very same file, else on the plain host stage (sb_online.c). */
 #include <mu_native.h>
+#include <mu_test_env.h>
 #include <sysdolphin/baselib/sislib.h>
 #include <sysdolphin/baselib/jobj.h>
 #include <sysdolphin/baselib/dobj.h>
@@ -101,6 +102,14 @@ static void sb_sss_list(void)
     /* exports, imports, the launcher's downloads, then stages downloaded from online opponents (sb_online.c) */
     static const char* const dirs[4] = { SB_EXPORT_DIR, SB_IMPORT_DIR, SB_LIBRARY_DIR, "Mods/StageBuilder/downloads" };
     s_count = 0;
+    /* The launcher's Stages page takes a stage's picture by playing it hidden: that file is the whole list. */
+    const char* only = mu_test_getenv("MELEE_SB_ONLY");
+    if (only != NULL && only[0] != '\0' && strlen(only) < sizeof(s_paths[0])) {
+        snprintf(s_names[0], sizeof(s_names[0]), "stage.sbstage");
+        snprintf(s_paths[0], sizeof(s_paths[0]), "%s", only);
+        s_count = 1;
+        return;
+    }
     for (int d = 0; d < 4 && s_count < SB_SSS_MAX; d++) {
         uint32_t room = (uint32_t) (SB_SSS_MAX - s_count);
         uint32_t k = sb_list_sbstage(dirs[d], &s_names[s_count], room < SB_IMPORT_MAX ? room : SB_IMPORT_MAX);

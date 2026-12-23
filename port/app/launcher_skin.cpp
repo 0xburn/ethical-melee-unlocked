@@ -19,6 +19,7 @@
 #include "launcher_yglobby.h"
 #include "launcher_friend_reply.h"
 #include "launcher_yougame.h"
+#include "launcher_stages.h"
 #include <shellapi.h>
 #include "launcher_room.h"
 #include "../runtime/hle/lobby_code.h"
@@ -53,6 +54,7 @@ namespace {
 #include "launcher_skin_icons.inc"
 
 HWND g_main = nullptr, g_window = nullptr, g_code = nullptr, g_live_search = nullptr, g_search = nullptr, g_dm_edit = nullptr, g_pub_edit = nullptr;
+HWND g_st_search = nullptr, g_st_name = nullptr, g_st_about = nullptr;   // the Stages page's boxes (launcher_skin_stages.inl)
 // Owner 12-12 ("I still can't @ players"): typing @ in the public chat box lists the matching players (the ones online and
 // everyone in the chat, filled at each paint); Tab or a click puts in the whole name.
 std::vector<std::wstring> g_mention_pool, g_mention_hits;
@@ -144,7 +146,7 @@ std::vector<std::wstring> g_watch_codes;   // the painted Watch hit keeps its ro
 // Test captures only (MELEE_LAUNCHER_TEST + MELEE_LAUNCHER_TEST_BUSY=1): the Play buttons as while a game starts.
 bool launcher_test_busy() { static const bool on = std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_BUSY"); return on; }
 COLORREF g_theme = RGB(0x4C, 0x5F, 0xD5);   // Melee blue
-int g_page = 0;      // 0 Play, 1 Spectate
+int g_page = 0;      // 0 Play, 1 Spectate, 2 Stages
 bool g_compact = false; int g_compact_nav = 2;   // only the sidebar, beside a launcher page
 int g_rail_tab = 0;  // 0 Online, 1 Friends
 // The status line's type, being chosen (A label in the page's font with the value in Melee's, B the page's font, C Melee's font); test runs pick it.
@@ -163,7 +165,7 @@ enum Act { A_BUILD_MENU, A_PLAY_MENU, A_PLAYER_MENU, A_ADD_TYPED, A_SIGN_IN, A_S
            A_CHAT_TIMES, A_PMENU_CLOSE, A_PMENU_KEEP, A_PMENU_ITEM,
            A_DM_TAB, A_DM_FOCUS, A_DM_CLOSE, A_DM_STYLE, A_DM_ADD, A_DM_SEND, A_DM_JOIN, A_CHAT_PARTY, A_CHAT_RAIL_KEEP,
            A_DM_PICK, A_DM_PICK_ITEM, A_DM_PICK_KEEP, A_DM_DRAG, A_SPLIT,
-           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS, A_MENTION, A_REACT_LINE, A_REACT_ADD, A_REACT_CHIP, A_CHAT_DELETE, A_REACT_QUICK, A_MSG_TRANSLATE, A_MSG_REPLY, A_MSG_MORE, A_MSG_CANCEL };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
+           A_CR_KEEP, A_CR_STEP, A_CR_CANCEL, A_CR_GO, A_INV_ACCEPT, A_INV_DECLINE, A_CHAT_NEWEST, A_BETA, A_SB_DOWNLOADS, A_ST_TAB, A_ST_CARD, A_ST_GET, A_ST_BUTTON, A_ST_STAR, A_ST_PICK, A_ST_KEEP, A_MENTION, A_REACT_LINE, A_REACT_ADD, A_REACT_CHIP, A_CHAT_DELETE, A_REACT_QUICK, A_MSG_TRANSLATE, A_MSG_REPLY, A_MSG_MORE, A_MSG_CANCEL };   // A_CR_*: the Create room dialog (launcher_skin_beta.inl)   // the last four: the lobby beta (launcher_skin_beta.inl)
 // The lobby beta (set_beta, launcher_beta.h): the RS7 Play page and the PF2 rail. Off: this look exactly as before.
 bool g_beta = false;
 bool g_sb_downloads = false;               // Stage Builder: "Opponent stages" (launcher.cpp toggle_sb_downloads)
@@ -263,7 +265,7 @@ void fonts() {
   g_f13 = font(13, FW_NORMAL); g_f12 = font(12, FW_NORMAL); g_f13b = font(13, FW_SEMIBOLD); g_f15 = font(15, FW_NORMAL);
   g_f30 = font(30, FW_NORMAL); g_f11 = font(11.5, FW_NORMAL); g_f11b = font(11, FW_SEMIBOLD);
   g_chat_name = font(13, FW_BOLD, L"Georgia");
-  for (HWND e : {g_code, g_search, g_live_search, g_dm_edit, g_pub_edit}) if (e) SendMessageW(e, WM_SETFONT, (WPARAM)g_f13, FALSE);   // never a deleted font
+  for (HWND e : {g_code, g_search, g_live_search, g_dm_edit, g_pub_edit, g_st_search, g_st_name, g_st_about}) if (e) SendMessageW(e, WM_SETFONT, (WPARAM)g_f13, FALSE);   // never a deleted font
 }
 Gdiplus::Color gc(COLORREF c, int a = 255) { return Gdiplus::Color((BYTE)a, GetRValue(c), GetGValue(c), GetBValue(c)); }
 void round_path(Gdiplus::GraphicsPath& p, double x, double y, double w, double h, double r) {
@@ -463,7 +465,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   // The Beta switch and Stage Builder's "Opponent stages" switch sit under the pages, 42 each.
   const double beta_h = (g_beta_toggle ? 42 : 0) + (g_sb_downloads_toggle ? 42 : 0);
   // Reserve the account and footer first. The four secondary rows use 90% spacing.
-  const double step = std::min(40., (height - 94 - start - beta_h - 10) / 9.6);
+  const double step = std::min(40., (height - 94 - start - beta_h - 10) / 9.9) - 3;
   const int icons[6] = {I_PLAY, I_EYE, I_RULES, I_FILM, I_MODS, I_BUILD};
   const wchar_t* names[6] = {L"Play", L"Spectate", L"Game", L"Replays", L"Mods", L"Build"};
   for (int i = 0; i < 6; ++i) {
@@ -482,15 +484,16 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   const double row = step;   // owner 12-14: Leaderboard and Friends the same size and look as the pages above them
   // Match history moved to the Replays page (owner 12-12: one place for what you played).
   // Rulesets is hidden until it is finished (owner 12-12: it only opened Create room).
-  const wchar_t* links[]={L"Leaderboard",L"Friends"};
-  const int acts[]={10,7}, art[]={I_PERSON,I_FRIEND};
-  for(int i=0;i<2;i++) {
+  const wchar_t* links[]={L"Stages",L"Leaderboard",L"Friends"};   // Stages: people's custom stages (owner 12-22)
+  const int acts[]={11,10,7}, art[]={I_GLOBE,I_PERSON,I_FRIEND};
+  for(int i=0;i<3;i++) {
     const double y=tools_y+row*i;
+    if(i==0 && !g_compact && g_page==2) { fill_box(dc,12,y,191+o,row,7,P.raised); launcher::melee_look::button(dc, R(12,y,191+o,row), P.raised, P.raised, P.accent, true); }
     if(is_hot(A_TOOL,acts[i])) fill_box(dc,12,y,191+o,row,7,P.raised);
     icon(dc,art[i],24,y+row/2-10,20,P.text2);
     mt(dc,links[i],56,y+row/2-8.2,21,RGB(201,201,201),120+o);
     hit(R(12,y,191+o,row),A_TOOL,acts[i]);
-    if (i == 1) {   // Owner 12-14: a red bubble with the friend requests and unread messages waiting (as Discord)
+    if (i == 2) {   // Owner 12-14: a red bubble with the friend requests and unread messages waiting (as Discord)
       int waiting = 0;
       for (const auto* list : {&d.players, &d.offline_friends}) for (const auto& q : *list) waiting += q.link == launcher::friend_reply::Incoming;
       for (const auto& c : launcher::yglobby::dm_chats()) waiting += c.unread;
@@ -518,7 +521,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     if (d.known) primed = true;   // the requests already waiting at start are counted by the bubble, not announced
     if (!fresh.empty()) toast(fresh.size() == 1 ? fresh[0] : fresh[0] + L" (+" + std::to_wstring(fresh.size() - 1) + L" more)");
   }
-  const double switches_y = tools_y + row * 2 + 10;   // under Leaderboard and Friends
+  const double switches_y = tools_y + row * 3 + 10;   // under Stages, Leaderboard and Friends
   if (g_beta_toggle) frame_button(dc, 12, switches_y, 191 + o, 34, g_beta ? L"Leave the lobby Beta" : L"Try the lobby Beta", 16, A_BETA);
   if (g_sb_downloads_toggle)   // Stage Builder's "Opponent stages" switch, under the Beta's
     frame_button(dc, 12, switches_y + (g_beta_toggle ? 42 : 0), 191 + o, 34,
@@ -527,7 +530,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   const double my = (H * 96.0 / dpi()) - 88.5;   // 622.5 in a 711 px window
   // Bailey between the pages and your card, whole, centred in that space (as on the Classic rail)
   if (g_art && g_art_w > 0 && g_art_h > 0) {
-    const double top = tools_y + 4 * row, bottom = my - 10, bw = 191 + o - 16, bh = bottom - 14 - top;   // she fits between the pages and the card
+    const double top = tools_y + 5 * row, bottom = my - 10, bw = 191 + o - 16, bh = bottom - 14 - top;   // she fits between the pages and the card
     if (bh >= 56) {   // too little room (a short page): no Bailey rather than over the pages
       const double k = std::min(bw / g_art_w, bh / g_art_h) * dpi() / 96.0, k2 = std::min(k, 1.0);   // never larger than the picture as loaded (it would blur)
       const int dw = (int)std::lround(g_art_w * k2), dh = (int)std::lround(g_art_h * k2);
@@ -1242,6 +1245,7 @@ void grain(HDC dc, RECT r) {
 
 void toast(const std::wstring& s);
 #include "launcher_skin_beta.inl"
+#include "launcher_skin_stages.inl"
 
 void paint_note() {
   const bool test = std::getenv("MELEE_LAUNCHER_TEST") != nullptr;
@@ -1293,7 +1297,9 @@ void paint(HDC target) {
   { LARGE_INTEGER t = now_qpc(); sidebar(dc, d, H); g_paint_ms[1] = ms_since(t); }
   const double bottom = H * 96.0 / dpi();
   g_pub_drawn = false;
-  if (g_page == 0) { ShowWindow(g_live_search,SW_HIDE); LARGE_INTEGER t = now_qpc(); play_page(dc,d,bottom); g_paint_ms[2] = ms_since(t); }
+  if (g_page != 2) { stages_hide_edits(); g_st_area = RECT{}; }
+  if (g_page == 2) { for (HWND e : {g_live_search, g_code}) if (e && IsWindowVisible(e)) ShowWindow(e, SW_HIDE); g_list_scroll = {}; g_pub_area = RECT{}; LARGE_INTEGER t = now_qpc(); stages_page(dc, bottom); g_paint_ms[2] = ms_since(t); }
+  else if (g_page == 0) { ShowWindow(g_live_search,SW_HIDE); LARGE_INTEGER t = now_qpc(); play_page(dc,d,bottom); g_paint_ms[2] = ms_since(t); }
   else {
     box(dc,732,28,232,33,7,&P.shell,&P.line_strong);
     place_edit(g_live_search,R(744,35,210,18));
@@ -1369,6 +1375,7 @@ void paint(HDC target) {
 void toast(const std::wstring& s) { g_toast = L10(s); g_toast_until = GetTickCount64() + 4000; SetTimer(g_window, 1, 4100, nullptr); InvalidateRect(g_window, nullptr, FALSE); }
 }  // namespace
 void set_play_listed(std::function<std::wstring(const std::string&)> handler) { g_play_listed = std::move(handler); }
+void toast_from_worker(const std::wstring& s) { if (g_window) PostMessageW(g_window, WM_APP + 3, 0, (LPARAM)new std::wstring(s)); }
 void toast_text(const std::wstring& s) { if (g_window) toast(s); }
 int room_split() { return (int)std::lround(g_split); }
 void set_room_split(int w) { g_split = std::clamp((double)w, 360.0, 478.0); }
@@ -1530,7 +1537,10 @@ void act(int a, int arg) {
       return;
     }
     case A_MY_MAIN: { POINT p{}; GetCursorPos(&p); launcher::yglobby::pick_main(g_window, p); break; }
+    case A_ST_TAB: case A_ST_CARD: case A_ST_GET: case A_ST_BUTTON: case A_ST_STAR: case A_ST_PICK: stages_act(a, arg); InvalidateRect(g_window, nullptr, FALSE); return;
+    case A_ST_KEEP: return;
     case A_TOOL:
+      if (arg == 11) { stages_open_page(); if (g_compact && g_cb.open_page) { g_cb.open_page(-1); return; } break; }
       if(arg>=4) { PostMessageW(g_main,WM_APP+184,arg==4?9:arg,0); return; }
       if (arg == 0 && g_cb.settings) g_cb.settings();
       if (arg == 1 && g_cb.look_menu) g_cb.look_menu();
@@ -1560,7 +1570,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(w, &ps); LARGE_INTEGER t = now_qpc(); paint(dc); g_paint_ms[5] = ms_since(t); EndPaint(w, &ps); paint_note(); return 0; }
     case WM_PRINT: case WM_PRINTCLIENT: paint((HDC)wp);
-      for (HWND e : {g_code, g_search, g_live_search, g_dm_edit}) if (m == WM_PRINT && e && IsWindowVisible(e)) {
+      for (HWND e : {g_code, g_search, g_live_search, g_dm_edit, g_st_search, g_st_name, g_st_about}) if (m == WM_PRINT && e && IsWindowVisible(e)) {
         RECT r{}; GetWindowRect(e, &r); MapWindowPoints(nullptr, w, (POINT*)&r, 2); const int s = SaveDC((HDC)wp);
         POINT o{}; GetViewportOrgEx((HDC)wp, &o); SetViewportOrgEx((HDC)wp, o.x + r.left, o.y + r.top, nullptr);
         SendMessageW(e, WM_PRINT, wp, PRF_CLIENT | PRF_ERASEBKGND); RestoreDC((HDC)wp, s); }
@@ -1585,6 +1595,7 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
         return 0;
       }
       if (wp == kTagTimer) { if (tag_should_move() && !g_tag_shots.empty()) move_tags(w); else KillTimer(w, wp); return 0; }
+      if (wp == kStageSearchTimer) { KillTimer(w, wp); stages_load(); InvalidateRect(w, nullptr, FALSE); return 0; }
       if (wp == kNativePartyTimer) {
         static bool had_party = false;
         const bool active = g_beta && launcher::yglobby::dm_style() == 1 && launcher::yglobby::game_lobby().active;
@@ -1601,9 +1612,11 @@ LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
       InvalidateRect(w, nullptr, FALSE); return 0; }
     case WM_APP + 3: { std::unique_ptr<std::wstring> say((std::wstring*)lp); toast(*say); return 0; }   // a friend request's answer
     case WM_COMMAND: if ((HWND)lp==g_live_search && HIWORD(wp)==EN_CHANGE) {g_list_scroll.skip=0; InvalidateRect(w,nullptr,FALSE);return 0;}
+      if ((HWND)lp == g_st_search && HIWORD(wp) == EN_CHANGE && g_st_asked) { SetTimer(w, kStageSearchTimer, 350, nullptr); return 0; }
       if ((HWND)lp == g_search && HIWORD(wp) == EN_CHANGE) { g_rail_scroll.skip = 0; InvalidateRect(w, nullptr, FALSE); } return 0;
     case WM_MOUSEWHEEL: {
       POINT p{(short)LOWORD(lp), (short)HIWORD(lp)}; ScreenToClient(w, &p);
+      if (stages_wheel(p, GET_WHEEL_DELTA_WPARAM(wp))) { InvalidateRect(w, nullptr, FALSE); return 0; }
       if (const bool in_chat = PtInRect(&g_pub_area, p); wheel(p, GET_WHEEL_DELTA_WPARAM(wp))) { if (in_chat) invalidate_chat(w); else InvalidateRect(w, nullptr, FALSE); }
       return 0;
     }
@@ -1749,7 +1762,7 @@ void init(HWND main_window, const Callbacks& callbacks) {
   WNDCLASSW wc{}; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(nullptr); wc.lpszClassName = L"MeleeUnlockedSkin"; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
   RegisterClassW(&wc);
   g_elo = launcher::yglobby::elo();
-  if (const char* pg = std::getenv("MELEE_LAUNCHER_TEST") ? std::getenv("MELEE_LAUNCHER_TEST_SKIN_PAGE") : nullptr) g_page = std::string(pg) == "spectate" ? 1 : 0;   // test runs only
+  if (const char* pg = std::getenv("MELEE_LAUNCHER_TEST") ? std::getenv("MELEE_LAUNCHER_TEST_SKIN_PAGE") : nullptr) g_page = std::string(pg) == "spectate" ? 1 : std::string(pg) == "stages" ? 2 : 0;   // test runs only
 }
 void show() {
   if (!g_main) return;
@@ -1773,6 +1786,7 @@ void show() {
       return DefSubclassProc(e, m, wp, lp);
     }, 1, 0);
     SendMessageW(g_search, EM_SETCUEBANNER, TRUE, (LPARAM)L10(L"Search players").c_str()); SendMessageW(g_search, EM_LIMITTEXT, 30, 0);
+    stages_edits();
     g_pub_edit = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, g_window, nullptr, GetModuleHandleW(nullptr), nullptr);
     g_cr_pass = CreateWindowExW(0, L"EDIT", L"", WS_CHILD | ES_AUTOHSCROLL, 0, 0, 10, 10, g_window, nullptr, GetModuleHandleW(nullptr), nullptr);
     SendMessageW(g_cr_pass, WM_SETFONT, (WPARAM)g_f13, FALSE); SendMessageW(g_cr_pass, EM_LIMITTEXT, 24, 0);   // YouGame: at most 24
@@ -2006,7 +2020,7 @@ void compact(int nav) {
   // The launcher's own rail controls go back (under this sidebar); the page's own are the launcher's to show.
   for (HWND c : g_hidden) if (IsWindow(c)) { RECT r{}; GetWindowRect(c, &r); MapWindowPoints(nullptr, g_main, (POINT*)&r, 2); if (r.left < rail) ShowWindow(c, SW_SHOWNA); }
   g_hidden.clear();
-  for (HWND e : {g_code, g_search, g_live_search, g_dm_edit}) if (e) ShowWindow(e, SW_HIDE);
+  for (HWND e : {g_code, g_search, g_live_search, g_dm_edit, g_st_search, g_st_name, g_st_about}) if (e) ShowWindow(e, SW_HIDE);
   g_compact = true; g_compact_nav = nav;
   RECT client{}; GetClientRect(g_main, &client);
   SetWindowPos(g_window, HWND_TOP, 0, 0, rail, client.bottom, SWP_NOACTIVATE | SWP_SHOWWINDOW); InvalidateRect(g_window, nullptr, FALSE);

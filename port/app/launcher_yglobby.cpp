@@ -402,6 +402,7 @@ std::string url_part(const std::string& s) {
 }
 // One visit: a ticket from the YouGame app, the world's state over its WebSocket, your key set when it differs.
 bool visit_mains_world(bool staging, const std::string& version) {
+  if (std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_STAGES")) return false;   // the Stages page's test runs never touch the world players share
   // Register usernames even when the launcher has never opened its social page.
   // mpCode is the service's canonical username and code, rather than a display-name guess.
   if (!launcher::yougame::account().app) {

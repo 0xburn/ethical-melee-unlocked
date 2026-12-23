@@ -73,6 +73,7 @@ void set_beta_switch(std::function<void()> toggle);
 // it (launcher.cpp toggle_sb_downloads), set_sb_downloads says which way it reads.
 void set_sb_downloads_switch(bool on, std::function<void()> toggle);
 void set_sb_downloads(bool on);
+void toast_from_worker(const std::wstring& s);   // toast_text from any thread
 void toast_text(const std::wstring& s);   // a short line over the page for 4 s
 // The lobby beta's party: invite a player from any thread (the game's players list); the players invited and not
 // in yet, with the seconds each has left (for the game's party chip).

@@ -465,7 +465,8 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   // The Beta switch and Stage Builder's "Opponent stages" switch sit under the pages, 42 each.
   const double beta_h = (g_beta_toggle ? 42 : 0) + (g_sb_downloads_toggle ? 42 : 0);
   // Reserve the account and footer first. The four secondary rows use 90% spacing.
-  const double step = std::min(40., (height - 94 - start - beta_h - 10) / 9.9) - 3;
+  const double room = height - 94 - start - beta_h - 10;
+  const double step = launcher::stages::offered() ? std::min(40., room / 9.9) - 3 : std::min(40., room / 9.6);   // one row more with Stages
   const int icons[6] = {I_PLAY, I_EYE, I_RULES, I_FILM, I_MODS, I_BUILD};
   const wchar_t* names[6] = {L"Play", L"Spectate", L"Game", L"Replays", L"Mods", L"Build"};
   for (int i = 0; i < 6; ++i) {
@@ -486,8 +487,9 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   // Rulesets is hidden until it is finished (owner 12-12: it only opened Create room).
   const wchar_t* links[]={L"Stages",L"Leaderboard",L"Friends"};   // Stages: people's custom stages (owner 12-22)
   const int acts[]={11,10,7}, art[]={I_GLOBE,I_PERSON,I_FRIEND};
-  for(int i=0;i<3;i++) {
-    const double y=tools_y+row*i;
+  const int first = launcher::stages::offered() ? 0 : 1;   // no Stages row before its listing exists
+  for(int i=first;i<3;i++) {
+    const double y=tools_y+row*(i-first);
     if(i==0 && !g_compact && g_page==2) { fill_box(dc,12,y,191+o,row,7,P.raised); launcher::melee_look::button(dc, R(12,y,191+o,row), P.raised, P.raised, P.accent, true); }
     if(is_hot(A_TOOL,acts[i])) fill_box(dc,12,y,191+o,row,7,P.raised);
     icon(dc,art[i],24,y+row/2-10,20,P.text2);
@@ -521,7 +523,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     if (d.known) primed = true;   // the requests already waiting at start are counted by the bubble, not announced
     if (!fresh.empty()) toast(fresh.size() == 1 ? fresh[0] : fresh[0] + L" (+" + std::to_wstring(fresh.size() - 1) + L" more)");
   }
-  const double switches_y = tools_y + row * 3 + 10;   // under Stages, Leaderboard and Friends
+  const double switches_y = tools_y + row * (3 - first) + 10;   // under Stages, Leaderboard and Friends
   if (g_beta_toggle) frame_button(dc, 12, switches_y, 191 + o, 34, g_beta ? L"Leave the lobby Beta" : L"Try the lobby Beta", 16, A_BETA);
   if (g_sb_downloads_toggle)   // Stage Builder's "Opponent stages" switch, under the Beta's
     frame_button(dc, 12, switches_y + (g_beta_toggle ? 42 : 0), 191 + o, 34,
@@ -530,7 +532,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   const double my = (H * 96.0 / dpi()) - 88.5;   // 622.5 in a 711 px window
   // Bailey between the pages and your card, whole, centred in that space (as on the Classic rail)
   if (g_art && g_art_w > 0 && g_art_h > 0) {
-    const double top = tools_y + 5 * row, bottom = my - 10, bw = 191 + o - 16, bh = bottom - 14 - top;   // she fits between the pages and the card
+    const double top = tools_y + (5 - first) * row, bottom = my - 10, bw = 191 + o - 16, bh = bottom - 14 - top;   // she fits between the pages and the card
     if (bh >= 56) {   // too little room (a short page): no Bailey rather than over the pages
       const double k = std::min(bw / g_art_w, bh / g_art_h) * dpi() / 96.0, k2 = std::min(k, 1.0);   // never larger than the picture as loaded (it would blur)
       const int dw = (int)std::lround(g_art_w * k2), dh = (int)std::lround(g_art_h * k2);

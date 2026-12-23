@@ -93,7 +93,7 @@ bool g_lobby_beta = false;        // launcher.ini lobbybeta=1: "Beta: new lobby 
 #ifdef __APPLE__
 bool g_lobby_beta_chosen = false; // preserve an explicit opt-out as lobbybeta=0
 #endif
-bool g_sb_downloads = true;       // Stage Builder "Opponent stages" (launcher.ini sbdownloads=0: off, as the Windows launcher)
+bool g_sb_downloads = launcher::stages::offered();   // Stage Builder "Opponent stages" (launcher.ini sbdownloads=0 or 1, as the Windows launcher)
 bool g_restart_self = false;      // the beta switch changed: start this launcher again on the way out
 std::string g_replay_folder;      // launcher.ini replaydir=: where replays are saved; empty = <g_dir>/Replays
 bool g_replay_as_played = false;
@@ -223,7 +223,7 @@ void load_ini() {
 #ifdef __APPLE__
   g_lobby_beta_chosen = false;
 #endif
-  g_sb_downloads = true;
+  g_sb_downloads = launcher::stages::offered();
   g_replay_folder.clear(); g_replay_as_played = false; g_replay_sort = 0; g_replay_hide_short = false;
   g_skin_color = -1; g_skin_w = g_skin_h = 0;
   g_cpu_build = launcher::CPU_AUTO; g_active_version.clear(); g_auto_update = false; g_notes_seen.clear(); g_vanilla = {};
@@ -243,6 +243,7 @@ void load_ini() {
 #endif
     else if (line == "compressreplays=1") g_compress_replays = true;
     else if (line == "sbdownloads=0") g_sb_downloads = false;
+    else if (line == "sbdownloads=1") g_sb_downloads = true;
     else if (line.rfind("replaydir=", 0) == 0) g_replay_folder = line.substr(10);
     else if (line == "replayasplayed=1") g_replay_as_played = true;
     else if (line == "replayhideshort=1") g_replay_hide_short = true;
@@ -298,7 +299,7 @@ void save_ini() {
   else if (g_lobby_beta_chosen) f << launcher::beta::kIniOff << "\n";
 #endif
   if (g_compress_replays) f << "compressreplays=1\n";
-  if (!g_sb_downloads) f << "sbdownloads=0\n";
+  if (g_sb_downloads != launcher::stages::offered()) f << (g_sb_downloads ? "sbdownloads=1\n" : "sbdownloads=0\n");
   if (!g_replay_folder.empty()) f << "replaydir=" << g_replay_folder << "\n";
   if (g_replay_as_played) f << "replayasplayed=1\n";
   if (g_replay_hide_short) f << "replayhideshort=1\n";
@@ -499,7 +500,7 @@ bool start_process(const std::vector<std::string>& argv, pid_t* foreground = nul
   // a Slippi Direct opponent's custom stage is never downloaded and the match is played on the plain stage.
   if (g_sb_downloads) env_store.push_back("MELEE_SB_DOWNLOADS=1");
   std::fprintf(stderr, "stage builder: opponent stages %s\n", g_sb_downloads ? "on (downloaded)" : "off (never downloaded)");
-  launcher::stages::fetch_bases(g_sb_downloads);   // so an opponent's Dream Land, Yoshi's Story or Fountain stage works too
+  launcher::stages::fetch_bases(g_sb_downloads && launcher::stages::offered());   // so an opponent's Dream Land, Yoshi's Story or Fountain stage works too
   std::vector<char*> env;
   for (auto& s : env_store) env.push_back(s.data());
   env.push_back(nullptr);

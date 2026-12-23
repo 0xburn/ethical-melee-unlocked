@@ -5,6 +5,7 @@
 #include "SkinPaint.h"
 #include "LobbyPaint.h"
 #include "Theme.h"
+#include "launcher_stages.h"
 
 #include <QPainter>
 
@@ -68,7 +69,8 @@ void paint_sidebar(Paint& c, const State& s, double sw, bool compact, const QIma
   // them. A short window packs the rows closer (the account card and the tools keep their room at the bottom).
   const double start = c.H < 530 ? 43 : 52.5;
   const double switches_h = (s.beta_switch ? 42 : 0) + 56;
-  const double step = std::max(26.0, std::min(40.0, (c.H - 94 - start - switches_h - 10) / 9.9) - 3);
+  const double room = c.H - 94 - start - switches_h - 10;
+  const double step = std::max(26.0, launcher::stages::offered() ? std::min(40.0, room / 9.9) - 3 : std::min(40.0, room / 9.6));   // one row more with Stages
   static const Icon icons[6] = {I_PLAY, I_EYE, I_RULES, I_FILM, I_MODS, I_BUILD};
   static const char* names[6] = {"Play", "Spectate", "Game", "Replays", "Mods", "Build"};
   auto selected_box = [&](double y, double h) {
@@ -92,8 +94,9 @@ void paint_sidebar(Paint& c, const State& s, double sw, bool compact, const QIma
   static const char* links[3] = {"Stages", "Leaderboard", "Friends"};
   static const int link_acts[3] = {kToolStages, kToolLeaderboard, kToolFriends};
   static const Icon link_icons[3] = {I_GLOBE, I_PERSON, I_FRIEND};
-  for (int i = 0; i < 3; ++i) {
-    const double y = tools_y + row * i;
+  const int first = launcher::stages::offered() ? 0 : 1;   // no Stages row before its listing exists
+  for (int i = first; i < 3; ++i) {
+    const double y = tools_y + row * (i - first);
     const bool sel = (i == 0 && s.nav == kNavStages) || (i == 1 && s.nav == 6);
     if (sel) selected_box(y, row);
     else if (c.hot(A_TOOL, link_acts[i])) fill_box(p, 12, y, 191 + o, row, 7, P.raised);
@@ -101,7 +104,7 @@ void paint_sidebar(Paint& c, const State& s, double sw, bool compact, const QIma
     melee_text::draw(p, QString::fromLatin1(links[i]), 56, y + row / 2 - 8, 18, sel ? QColor(Qt::white) : P.text, 140 + o);
     c.hit(QRectF(12, y, 191 + o, row), A_TOOL, link_acts[i]);
   }
-  const double switches_y = tools_y + row * 3 + 10;
+  const double switches_y = tools_y + row * (3 - first) + 10;
   double beta_h = 0;
   if (s.beta_switch) {
     frame_button(c, 12, switches_y, 191 + o, 34, s.beta ? QStringLiteral("Leave the lobby Beta") : QStringLiteral("Try the lobby Beta"), 16, A_BETA);

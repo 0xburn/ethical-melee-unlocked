@@ -2,6 +2,7 @@
 // player has downloaded, and an upload with its picture taken in the game. No window code: each launcher draws view().
 // SPDX-License-Identifier: GPL-2.0-or-later
 #pragma once
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -9,6 +10,14 @@
 #include <vector>
 
 namespace launcher::stages {
+// The page is offered once its YouGame listing exists. Until then no launcher shows it, "Opponent stages" stays off
+// unless the player turns it on, and nothing is asked of a listing or a release file that is not there. The page's own
+// test runs (MELEE_LAUNCHER_TEST with MELEE_LAUNCHER_TEST_STAGES) always have it.
+inline constexpr bool kListed = false;
+inline bool offered() {
+  static const bool on = kListed || (std::getenv("MELEE_LAUNCHER_TEST") && std::getenv("MELEE_LAUNCHER_TEST_STAGES"));
+  return on;
+}
 enum class Tab { Popular, New, Top, Mine, Reported };
 struct Card { std::string id, host; std::wstring name, by; double stars = 0; int votes = 0, gets = 0, reports = 0; bool pic = false; };
 struct Detail { Card card; std::wstring about; bool mine = false, can_remove = false, got = false; int my_rating = 0; };

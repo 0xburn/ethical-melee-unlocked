@@ -279,7 +279,7 @@ std::atomic<bool> g_building{false}, g_playing{false};
 // the versions menu and the update prompt's checkbox turn it on. Never while a game runs.
 bool g_auto_update = false;
 bool g_lobby_beta_saved = false;   // the ini's line, kept while this build does not offer the beta
-bool g_sb_downloads = true;    // "Opponent stages", Stage Builder custom stages downloaded (launcher.ini sbdownloads=0: off)
+bool g_sb_downloads = launcher::stages::offered();   // "Opponent stages", Stage Builder custom stages downloaded (launcher.ini sbdownloads=0 or 1)
                                // from Slippi Direct opponents (MELEE_SB_DOWNLOADS; off: never downloaded)
 HWND g_sb_downloads_btn = nullptr;
 bool g_lobby_beta = launcher::beta::kShips;   // on by default (owner 12-13); launcher.ini lobbybeta=0: the player left it
@@ -561,6 +561,7 @@ void load_ini() {
       else if (line == "warmcache=1") g_warm_cache_on_play = true;
       else if (line == "autoupdate=1") g_auto_update = true;
       else if (line == "sbdownloads=0") g_sb_downloads = false;
+      else if (line == "sbdownloads=1") g_sb_downloads = true;
       else if (line == launcher::beta::kIniLine) { g_lobby_beta_saved = true; g_lobby_beta = launcher::beta::kShips; }
       else if (line == launcher::beta::kIniOff) { g_lobby_beta_saved = false; g_lobby_beta = false; }
       else if (line.rfind("selectionlauncher=", 0) == 0) saved_launcher_version = line.substr(18);
@@ -635,7 +636,7 @@ void save_ini() {
     if (g_auto_update) f << "autoupdate=1\n";
     if (launcher::beta::kShips ? g_lobby_beta : g_lobby_beta_saved) f << launcher::beta::kIniLine << "\n";
     else if (launcher::beta::kShips) f << launcher::beta::kIniOff << "\n";   // left: stays off (the default is on)
-    if (!g_sb_downloads) f << "sbdownloads=0\n";
+    if (g_sb_downloads != launcher::stages::offered()) f << (g_sb_downloads ? "sbdownloads=1\n" : "sbdownloads=0\n");
     if (!g_notes_seen.empty()) f << "notesseen=" << g_notes_seen << "\n";
     if (g_dlss5_asked) f << "dlss5asked=1\n";
     if (g_replay_as_played) f << "replayasplayed=1\n";
@@ -2959,7 +2960,7 @@ void launch_game_now() {
   // Stage Builder: a Slippi Direct opponent's custom stage is downloaded only with "Opponent stages" on (sb_stage_wire.h).
   SetEnvironmentVariableW(L"MELEE_SB_DOWNLOADS", g_sb_downloads ? L"1" : nullptr);
   log_line("stage builder: opponent stages %s", g_sb_downloads ? "on (downloaded)" : "off (never downloaded)");
-  launcher::stages::fetch_bases(g_sb_downloads);   // so an opponent's Dream Land, Yoshi's Story or Fountain stage works too
+  launcher::stages::fetch_bases(g_sb_downloads && launcher::stages::offered());   // so an opponent's Dream Land, Yoshi's Story or Fountain stage works too
   if (g_lobby_beta) log_line("beta: new lobby system on: the game starts with it (MELEE_LOBBY_BETA=1)");
   // The game's Friends row waits for the app's channel (YouGame's friend flow) only when the app is there to come up.
   SetEnvironmentVariableW(L"MELEE_YOUGAME_APP_EXPECTED", hybrid && launcher::yougame::app_expected() ? L"1" : nullptr);

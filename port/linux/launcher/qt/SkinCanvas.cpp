@@ -173,7 +173,7 @@ void SkinCanvas::set_state(const skin::State& state) {
   state_.rail_skip = rail_skip;
   state_.list_skip = list_skip;
   state_.chat_scroll = chat_scroll;
-  if (compact()) pages_->setCurrentIndex(state_.nav - 2);
+  if (state_.nav >= 2) pages_->setCurrentIndex(state_.nav - 2);
   if (layout) place_children();
   update();
 }
@@ -205,7 +205,10 @@ void SkinCanvas::place_children() {
     if (chat_panel_) chat_panel_->hide();
     if (rail_panel_) rail_panel_->hide();
   } else {
-    pages_->hide();
+    if (state_.nav == skin::kNavStages) {   // the page between the sidebar and the rail, above the status line
+      const int left = int(skin::kSidebar * f), right = int(width() - skin::kRail * f);
+      pages_->setGeometry(left, 0, right - left, int(height() - 44 * f)); pages_->show();
+    } else pages_->hide();
     const double x0 = width() / f - skin::kRail + 13;
     search_->setGeometry(QRect(QPoint(int((x0 + 38) * f), int(66 * f)), QPoint(int((x0 + 236) * f), int(86 * f))));
     search_->setFont(theme::font_px(13 * f, QFont::Normal));
@@ -279,7 +282,7 @@ void SkinCanvas::paintEvent(QPaintEvent*) {
       const double w = std::max(190.0, melee_text::width(L10(QStringLiteral("Play Melee")), 26) + 48);
       skin::frame_button(c, c.R - w, 20, w, 44, L10(QStringLiteral("Play Melee")), 26, skin::A_PLAY_OFFLINE, 0, state_.busy);
       skin::paint_play_lobby(c, state_, bottom, &code_box, &chat_box);
-    } else {
+    } else if (state_.nav == 1) {
 #ifdef __APPLE__
       melee_text::draw(p, L10(QStringLiteral("Spectate")), 244, 24.1, 46, Qt::white, 320, 12);
 #else

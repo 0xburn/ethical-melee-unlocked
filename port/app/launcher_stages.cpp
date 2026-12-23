@@ -100,8 +100,8 @@ std::string random_id() {   // the seat's id for this run (YouGame asks every pl
   for (int i = 0; i < 36; ++i) s += i == 8 || i == 13 || i == 18 || i == 23 ? '-' : i == 14 ? '4' : i == 19 ? d[8 + rd() % 4] : d[rd() % 16];
   return s;
 }
-// A request without a sign-in: looking and downloading need none.
-int guest_post(const std::string& path, const std::string& body, std::string* out) {
+// A request of its own: without a sign-in (looking and downloading need none), or with the Stages approval's token.
+int http(const wchar_t* method, const std::string& path, const std::string& type, const std::string& token, const std::string& body, std::string* out) {
   std::string site = launcher::yougame::site_url();
   if (site.rfind("https://", 0) != 0) return 0;
   std::string host = site.substr(8); if (const size_t sl = host.find('/'); sl != std::string::npos) host.resize(sl);
@@ -110,8 +110,9 @@ int guest_post(const std::string& path, const std::string& body, std::string* ou
   if (!s) return 0;
   WinHttpSetTimeouts(s, 5000, 5000, 10000, 10000);
   HINTERNET c = WinHttpConnect(s, wide(host).c_str(), INTERNET_DEFAULT_HTTPS_PORT, 0);
-  HINTERNET r = c ? WinHttpOpenRequest(c, L"POST", wide(path).c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
-  if (r && WinHttpSendRequest(r, L"Content-Type: application/json\r\n", (DWORD)-1, (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0) && WinHttpReceiveResponse(r, nullptr)) {
+  HINTERNET r = c ? WinHttpOpenRequest(c, method, wide(path).c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : nullptr;
+  std::wstring head = L"Accept: application/json\r\n"; if (!type.empty()) head += L"Content-Type: " + wide(type) + L"\r\n"; if (!token.empty()) head += L"Authorization: Bearer " + wide(token) + L"\r\n";
+  if (r && WinHttpSendRequest(r, head.c_str(), (DWORD)-1, (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0) && WinHttpReceiveResponse(r, nullptr)) {
     DWORD code = 0, len = sizeof code;
     WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &len, WINHTTP_NO_HEADER_INDEX);
     status = (int)code;
@@ -120,6 +121,49 @@ int guest_post(const std::string& path, const std::string& body, std::string* ou
   }
   if (r) WinHttpCloseHandle(r); if (c) WinHttpCloseHandle(c); WinHttpCloseHandle(s);
   return status;
+}
+
+// ---------------------------------------------------------------- the approval (OAuth device code for the Stages listing)
+struct Approval { std::string refresh, access; std::chrono::steady_clock::time_point until{}; bool loaded = false; } g_approval;   // g_approval_mx
+std::mutex g_approval_mx; std::atomic<bool> g_approving{false};
+int form_post(const std::string& path, const std::string& form, json* answer) {
+  std::string body; const int st = http(L"POST", path, "application/x-www-form-urlencoded", {}, form, &body);
+  *answer = json::parse(body, nullptr, false); if (!answer->is_object()) *answer = json::object();
+  return st;
+}
+std::string client_id() {
+  static std::string id;   // g_approval_mx
+  if (const char* t = std::getenv("MELEE_LAUNCHER_TEST") ? std::getenv("MELEE_LAUNCHER_TEST_STAGES_CLIENT") : nullptr) return t;   // test runs: a private listing has no public id
+  if (id.empty()) { std::string body; if (http(L"GET", "/oauth/game-client?game=" + listing(), {}, {}, {}, &body) == 200) id = text_of(json::parse(body, nullptr, false), "client_id"); }
+  return id;
+}
+// Kept with the account it was given beside, so another player on this computer never uploads as the first one.
+void take_locked(const json& t) {
+  const std::string refresh = text_of(t, "refresh_token");
+  if (!refresh.empty()) {
+    g_approval.refresh = refresh;
+    std::function<void(const std::string&)> save; { std::lock_guard<std::mutex> lock(g_mx); save = g_hooks.save_secret; }
+    if (save) save(launcher::yougame::account().code + "\n" + refresh);
+  }
+  g_approval.access = text_of(t, "access_token"); g_approval.until = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(60, (int)number_of(t, "expires_in")) - 45);
+}
+std::string approval_token() {   // "" when there is none for this account
+  std::lock_guard<std::mutex> lock(g_approval_mx);
+  const std::string who = launcher::yougame::account().code;
+  if (!g_approval.loaded) {
+    g_approval.loaded = true;
+    std::function<std::string()> load; { std::lock_guard<std::mutex> l(g_mx); load = g_hooks.load_secret; }
+    const std::string kept = load ? load() : std::string(); const size_t cut = kept.find('\n');
+    if (cut != std::string::npos && kept.substr(0, cut) == who) g_approval.refresh = kept.substr(cut + 1);
+  }
+  if (g_approval.refresh.empty()) return {};
+  if (!g_approval.access.empty() && std::chrono::steady_clock::now() < g_approval.until) return g_approval.access;
+  const std::string id = client_id(); if (id.empty()) return {};
+  json t; const int st = form_post("/oauth/token", "grant_type=refresh_token&refresh_token=" + url_part(g_approval.refresh) + "&client_id=" + url_part(id), &t);
+  if (st == 200 && t.count("access_token")) { take_locked(t); return g_approval.access; }
+  note("the Stages approval was not renewed: " + std::to_string(st) + " " + text_of(t, "error"));
+  if (st == 400 && text_of(t, "error") == "invalid_grant") g_approval = {{}, {}, {}, true};   // ended: asked for once more
+  return {};
 }
 
 class World {
@@ -144,7 +188,7 @@ class World {
         if (!flag_of(answer, "ok")) {
           const std::string why = text_of(answer, "why");
           if (guest_ && signed_in && turn == 0 && why.rfind("Sign in", 0) == 0) { close(); continue; }   // it came in as a guest: once more by name
-          if (guest_ && signed_in && why.rfind("Sign in", 0) == 0) throw Problem{L"YouGame didn't take the launcher's sign-in for Stages. Try again later."};
+          if (guest_ && signed_in && why.rfind("Sign in", 0) == 0) { approve(); throw Problem{L""}; }
           throw Problem{wide(why)};
         }
         return answer;
@@ -171,7 +215,7 @@ class World {
       if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE || type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) return true;
     }
   }
-  bool send(const std::string& text) { return WinHttpWebSocketSend(ws_, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, (PVOID)text.data(), (DWORD)text.size()) == NO_ERROR; }
+  bool send(const std::string& text) { return WinHttpWebSocketSend(ws_, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, (void*)text.data(), (DWORD)text.size()) == NO_ERROR; }
   bool exchange(const json& q, json* answer) {
     if (!send(json{{"t", "msg"}, {"d", q}}.dump())) return false;
     std::string msg;
@@ -189,15 +233,22 @@ class World {
     if (signed_in) if (const auto name = launcher::yougame::account().name; !name.empty()) ask["name"] = name;
     std::string body; int status = 0; guest_ = true;
     if (signed_in) {
-      for (int turn = 0; turn < 3 && guest_; ++turn) {   // a slow answer is not a refusal: this player's name is needed to rate and upload
+      static std::string refused_for;   // the account whose own sign-in this listing does not take: not asked every time
+      const std::string who = launcher::yougame::account().code;
+      for (int turn = 0; turn < 3 && guest_ && (refused_for.empty() || refused_for != who); ++turn) {   // a slow answer is not a refusal: this player's name is needed to rate and upload
         if (turn) std::this_thread::sleep_for(std::chrono::seconds(turn * 2));
         std::string why; body.clear(); status = 0;
         if (launcher::yougame::site_call("POST", "/api/multiplayer/ticket", ask.dump(), &status, &body, &why) && status == 200) guest_ = false;
-        else { note("the signed-in ticket was not given: " + std::to_string(status) + " " + (why.empty() ? body.substr(0, 120) : why)); if (status >= 400 && status < 500 && status != 408 && status != 429) break; }
+        else { note("the signed-in ticket was not given: " + std::to_string(status) + " " + (why.empty() ? body.substr(0, 120) : why)); if (status >= 400 && status < 500 && status != 408 && status != 429) { refused_for = who; break; } }
       }
       if (guest_) { body.clear(); status = 0; }
     }
-    if (guest_) status = guest_post("/api/multiplayer/ticket", ask.dump(), &body);
+    if (guest_ && signed_in) if (const std::string token = approval_token(); !token.empty()) {
+      status = http(L"POST", "/api/multiplayer/ticket", "application/json", token, ask.dump(), &body);
+      if (status == 200) guest_ = false; else { note("the approved ticket was not given: " + std::to_string(status)); body.clear(); status = 0; }
+    }
+    { std::lock_guard<std::mutex> lock(g_mx); g_view.needs_approval = guest_ && signed_in; }
+    if (guest_) status = http(L"POST", "/api/multiplayer/ticket", "application/json", {}, ask.dump(), &body);
     const json t = json::parse(body, nullptr, false);
     const std::string url = text_of(t, "url"), ticket = text_of(t, "ticket");
     if (status == 404) throw Problem{L"Stages aren't open on YouGame yet."};
@@ -606,6 +657,37 @@ void send(const Local& stage, const std::wstring& name, const std::wstring& abou
     }
     if (problem.empty()) { say(L"Your stage is up. Everyone can get it now."); show(Tab::Mine, L""); }
   });
+}
+void approve() {
+  if (g_approving.exchange(true)) return;
+  std::thread([] {
+    struct Done { ~Done() { g_approving = false; { std::lock_guard<std::mutex> lock(g_mx); g_view.approving = false; } changed(); } } done;
+    json a; std::string id; { std::lock_guard<std::mutex> lock(g_approval_mx); id = client_id(); }
+    const int st = id.empty() ? 0 : form_post("/oauth/device_authorization", "client_id=" + url_part(id) + "&scope=player&device_label=" + url_part("Melee Unlocked: Stages"), &a);
+    const std::string device = text_of(a, "device_code"), link = text_of(a, "verification_uri_complete");
+    if (st != 200 || device.empty() || link.rfind("https://", 0) != 0) { note("the approval did not start: " + std::to_string(st)); say(L"YouGame had a problem. Try again in a moment."); return; }
+    std::function<void(const std::string&)> open; { std::lock_guard<std::mutex> lock(g_mx); g_view.approving = true; open = g_hooks.open_url; }
+    changed(); say(L"YouGame asks once for Stages: press Approve in your browser."); if (open) open(link);
+    int wait = std::max(1, (int)number_of(a, "interval"));
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(std::max(60, (int)number_of(a, "expires_in")));
+    while (std::chrono::steady_clock::now() < until) {
+      std::this_thread::sleep_for(std::chrono::seconds(wait));
+      json t; const int ts = form_post("/oauth/token", "grant_type=" + url_part("urn:ietf:params:oauth:grant-type:device_code") + "&device_code=" + url_part(device) + "&client_id=" + url_part(id), &t);
+      if (ts == 200 && t.count("access_token")) {
+        { std::lock_guard<std::mutex> lock(g_approval_mx); g_approval.loaded = true; take_locked(t); }
+        say(L"Stages is connected. You can upload and rate now.");
+        run([](World& w) { w.close(); });   // back in by name
+        std::string open_now; Tab tab; std::wstring query;
+        { std::lock_guard<std::mutex> lock(g_mx); tab = g_view.tab; query = g_view.query; if (g_view.open) open_now = g_view.detail.card.id; }
+        show(tab, query); if (!open_now.empty()) launcher::stages::open(open_now);
+        return;
+      }
+      const std::string error = text_of(t, "error");
+      if (error == "slow_down") wait = std::max(wait + 5, (int)number_of(t, "interval"));
+      else if (error != "authorization_pending" && ts != 503 && ts != 0 && ts != 429) { note("the approval ended: " + error); say(error == "access_denied" ? L"Stages wasn't approved. You can still look and download." : L"The code ran out. Try again."); return; }
+    }
+    say(L"The code ran out. Try again.");
+  }).detach();
 }
 void upload_close() { { std::lock_guard<std::mutex> lock(g_mx); g_view.upload = {}; ++g_upload_turn; } changed(); }
 void fetch_bases(bool want_all) {

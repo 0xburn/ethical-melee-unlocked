@@ -13,11 +13,11 @@ file(STRINGS "${PROJECT_SOURCE_DIR}/VERSION" MELEE_LAUNCHER_VERSION LIMIT_COUNT 
 
 # ---------------------------------------------------------------------------- core
 set(MELEE_LAUNCHER_CORE_COMPAT_SOURCES
-  core/launcher_core.cpp core/lobby_core.cpp core/mods_core.cpp core/lang_core.cpp core/links_core.cpp core/lunar_core.cpp
+  core/launcher_core.cpp core/lobby_core.cpp core/mods_core.cpp core/lang_core.cpp core/links_core.cpp core/lunar_core.cpp core/stages_core.cpp
   "${PORT}/app/launcher_melee_assets.cpp" "${PORT}/app/launcher_replay_data.cpp" "${PORT}/app/launcher_lobby_p2p.cpp" "${PORT}/app/launcher_yougame.cpp"
   "${PORT}/runtime/host/updater.cpp" "${COMPAT}/compat.cpp" "${COMPAT}/winhttp_ws.cpp"
   "${PORT}/app/launcher_mod_catalog.cpp" "${PORT}/runtime/host/mod_scan.cpp" "${PORT}/runtime/host/mod_profile.cpp"
-  "${PORT}/app/launcher_room.cpp")
+  "${PORT}/app/launcher_room.cpp" "${PORT}/app/launcher_stages.cpp")
 # The YouGame lobby's data (players, rooms, queues, the sign-in by code, messages, chat) lives beside its GDI page in
 # launcher_yglobby.cpp. Linux compiles that file unchanged with core/win_ui, whose window and drawing calls are
 # no-ops that are never reached (the Qt launcher draws the page).

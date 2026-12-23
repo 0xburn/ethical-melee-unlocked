@@ -59,7 +59,7 @@ struct Options {
   bool compress_replays = false;   // compressreplays=1
   bool yg_extension = false;       // ygextension=1
   bool lobby_beta = false;         // lobbybeta=1; changing it restarts the launcher
-  bool sb_downloads = false;       // sbdownloads=1: Stage Builder "Opponent stages" (MELEE_SB_DOWNLOADS from the next start)
+  bool sb_downloads = true;        // sbdownloads=0 turns it off: Stage Builder "Opponent stages" (MELEE_SB_DOWNLOADS from the next start)
   bool replay_as_played = false;   // replayasplayed=1
   bool replay_hide_short = false;  // replayhideshort=1
   int replay_sort = 0;             // replaysort=0..3
@@ -89,6 +89,7 @@ void choose_disc(const std::string& picked);
 // The Brawl Online look (launcher_skin.cpp on Windows): its colour, its window size, and Melee's own art from the
 // player's disc (launcher_melee_assets: the menu font and the rules box frame). The palette maths is in the plain
 // header port/app/launcher_skin_palette.h.
+namespace stages { std::string take_said(); }   // what the Stages page has to say, once (its data: launcher_stages.h)
 namespace look {
 uint32_t skin_color();                    // 0xRRGGBB: skincolor=, or the default (Melee blue; the beta's colour with lobbybeta)
 void set_skin_color(uint32_t rgb);        // saves skincolor=

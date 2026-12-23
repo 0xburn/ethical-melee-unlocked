@@ -24,6 +24,9 @@ struct Upload {
 struct View {
   Tab tab = Tab::Popular; std::wstring query;
   bool loading = false, moderator = false, signed_in = false;
+  // A sign-in by code is for the Melee Unlocked listing only (YouGame, 12-22): Stages is a listing of its own, so the
+  // first upload or rating opens YouGame once for a press on Approve. Looking and downloading never need it.
+  bool needs_approval = false, approving = false;
   int total = 0; std::vector<Card> cards; std::wstring problem;
   bool open = false, open_loading = false; Detail detail; std::wstring open_problem;
   Upload upload;
@@ -36,6 +39,8 @@ struct Hooks {
   // Runs the game hidden with these arguments and variables and waits: its exit code, -1 when it could not run.
   std::function<int(const std::vector<std::string>&, const std::map<std::string, std::string>&, int seconds)> run_game;
   std::function<std::string(const std::filesystem::path& ppm, size_t max_bytes)> to_jpeg;   // 16:9, small; "" on failure
+  std::function<void(const std::string& url)> open_url;
+  std::function<std::string()> load_secret; std::function<void(const std::string&)> save_secret;   // the approval, kept for this user only
 };
 void start(Hooks hooks);
 View view();
@@ -55,6 +60,7 @@ std::vector<Local> exported();                        // newest first
 void prepare(const Local& stage);                     // takes the picture and checks that the game plays it
 void send(const Local& stage, const std::wstring& name, const std::wstring& about);
 void upload_close();
+void approve();                                       // opens YouGame for the one Approve; does nothing while one is waited for
 // Dream Land, Yoshi's Story and Fountain of Dreams stages need a small file each that the game does not carry:
 // fetched once, in the background. want_all: all three, for a player whose opponents may send them any stage.
 void fetch_bases(bool want_all);

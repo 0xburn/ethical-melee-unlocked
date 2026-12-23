@@ -26,7 +26,8 @@ enum Act { A_NAV, A_BETA, A_RAIL_ART, A_ME, A_SIGN_IN, A_TOOL, A_STATUS, A_RAIL_
            A_CHAT_NEWEST, A_PICK };
 struct Hit { QRectF r; int act, arg; };
 // A_TOOL's args past the tools row (0 settings, 1 look, 2 logs, 3 Discord): the sidebar's links, as Windows numbers them.
-constexpr int kToolFriends = 7, kToolLeaderboard = 10;
+constexpr int kToolFriends = 7, kToolLeaderboard = 10, kToolStages = 11;
+constexpr int kNavStages = 7;   // beside the full sidebar and the rail, as Play and Spectate
 
 // What the frame shows, gathered from core once per tick (not per paint: some of it reads files).
 struct Status {
@@ -38,7 +39,7 @@ struct Me {
   QString name, code, message;
 };
 struct State {
-  int nav = 0;               // 0 Play, 1 Spectate, 2 Game, 3 Replays, 4 Mods, 5 Build, 6 Leaderboard
+  int nav = 0;               // 0 Play, 1 Spectate, 2 Game, 3 Replays, 4 Mods, 5 Build, 6 Leaderboard, 7 Stages
   bool beta_switch = false;  // launcher::beta::kShips: the sidebar's Beta button
   bool beta = false;         // lobbybeta
   bool sb_downloads = false; // sbdownloads: Stage Builder's "Opponent stages" button, under the Beta's

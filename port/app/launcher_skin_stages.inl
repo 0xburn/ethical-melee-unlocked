@@ -2,7 +2,7 @@
 // Its data is launcher_stages.cpp; this draws it and hands it the clicks.
 // SPDX-License-Identifier: GPL-2.0-or-later
 namespace stages = launcher::stages;
-enum StageButton { SB_BACK, SB_PLAY, SB_UNINSTALL, SB_REPORT, SB_TAKE_DOWN, SB_UPLOAD, SB_UP_CANCEL, SB_UP_GO, SB_RETRY, SB_GET, SB_CONNECT };
+enum StageButton { SB_BACK, SB_PLAY, SB_UNINSTALL, SB_REPORT, SB_TAKE_DOWN, SB_UPLOAD, SB_UP_CANCEL, SB_UP_GO, SB_RETRY, SB_GET, SB_CONNECT, SB_APPROVE };
 constexpr UINT_PTR kStageSearchTimer = 0x47D;
 double g_st_scroll = 0, g_st_scroll_max = 0; RECT g_st_area{};
 std::vector<std::string> g_st_ids;          // this paint's cards: a click opens the stage it was drawn for
@@ -101,12 +101,12 @@ void stage_detail(HDC dc, const stages::View& v, double bottom) {
   else if (have) tx(dc, L"\u2713 Installed. In the game: Custom stage.", 746, 311, g_f12, kOk, 210);
   line_box(dc, 244, 358, 720, 96, 10, P.line_strong);
   mt(dc, L"Rate it", 262, 374, 22, RGB(255, 255, 255));
-  const bool may = v.signed_in && have && !d.mine && !v.open_loading;
+  const bool named = v.signed_in && !v.needs_approval, may = v.signed_in && have && !d.mine && !v.open_loading;   // a star asks for the approval by itself
   int shown = d.my_rating; for (int i = 1; i <= 5; ++i) if (may && is_hot(A_ST_STAR, i)) shown = i;
   stars(dc, 262, 404, 30, shown);
   if (may) for (int i = 0; i < 5; ++i) hit(R(262 + i * 33.0, 402, 33, 34), A_ST_STAR, i + 1);
   tx(dc, d.my_rating ? fill(L"Your rating: {}", std::to_wstring(d.my_rating)) : may ? std::wstring(L"Click a star.") : std::wstring(), 440, 411, g_f13, P.text2, 180);
-  tx(dc, d.mine ? L"This is your stage." : !v.signed_in ? L"Connect YouGame to rate stages." : !have ? L"Get it and play it, then rate it." : L"You can change your rating any time.", 560, 411, g_f12, P.dim, 386, DT_RIGHT);
+  tx(dc, d.mine ? L"This is your stage." : !v.signed_in ? L"Connect YouGame to rate stages." : v.approving ? L"Press Approve in your browser." : !have ? L"Get it and play it, then rate it." : named ? L"You can change your rating any time." : L"YouGame asks you to approve Stages once.", 560, 411, g_f12, P.dim, 386, DT_RIGHT);
   const double h = std::max(96.0, bottom - 50 - 468);
   line_box(dc, 244, 468, 720, h, 10, P.line_strong);
   mt(dc, L"About", 262, 484, 22, RGB(255, 255, 255));
@@ -175,11 +175,12 @@ void stages_page(HDC dc, double bottom) {
   const int cols = std::max(1, (int)((right - 244 + 12) / 244)), rows = ((int)v.cards.size() + cols - 1) / cols;
   g_st_scroll_max = std::max(0.0, rows * 262.0 - 12 - view_h); g_st_scroll = std::clamp(g_st_scroll, 0.0, g_st_scroll_max);
   const std::wstring middle = !v.problem.empty() ? v.problem : !v.cards.empty() ? L"" : v.loading ? L"Loading stages..." :
-      g_st_tab == (int)stages::Tab::Mine ? (v.signed_in ? L"You haven't uploaded a stage yet." : L"Connect YouGame to see your stages.") : !v.query.empty() ? L"No stage with that name or creator." : L"No stages here yet. Upload the first one.";
+      g_st_tab == (int)stages::Tab::Mine ? (!v.signed_in ? L"Connect YouGame to see your stages." : v.approving ? L"Press Approve in your browser." : v.needs_approval ? L"YouGame asks you to approve Stages once." : L"You haven't uploaded a stage yet.") : !v.query.empty() ? L"No stage with that name or creator." : L"No stages here yet. Upload the first one.";
   if (!middle.empty()) {
     tx(dc, middle, 244, top + 90, g_f15, P.text2, right - 244, DT_CENTER);
     if (!v.problem.empty()) outline_button(dc, (244 + right) / 2 - 55, top + 122, 110, 32, L"Try again", false, false, A_ST_BUTTON, SB_RETRY);
     else if (g_st_tab == (int)stages::Tab::Mine && !v.signed_in) outline_button(dc, (244 + right) / 2 - 75, top + 122, 150, 32, L"Connect YouGame", true, false, A_ST_BUTTON, SB_CONNECT);
+    else if (g_st_tab == (int)stages::Tab::Mine && v.needs_approval && !v.approving) outline_button(dc, (244 + right) / 2 - 75, top + 122, 150, 32, L"Approve", true, false, A_ST_BUTTON, SB_APPROVE);
   } else {
     const int saved = SaveDC(dc); IntersectClipRect(dc, g_st_area.left, g_st_area.top, g_st_area.right, g_st_area.bottom);
     for (int i = 0; i < (int)v.cards.size(); ++i) stage_card(dc, v.cards[i], i, 244 + (i % cols) * 244, top + (i / cols) * 262 - g_st_scroll);
@@ -218,9 +219,11 @@ void stages_act(int a, int arg) {
     case SB_REPORT: if (!v.signed_in) toast(L"Connect YouGame to report a stage."); else if (sure == SB_REPORT) stages::report(id); else g_st_sure = SB_REPORT; break;
     case SB_TAKE_DOWN: if (sure == SB_TAKE_DOWN) stages::take_down(id); else g_st_sure = SB_TAKE_DOWN; break;
     case SB_RETRY: stages_load(); break;
+    case SB_APPROVE: stages::approve(); break;
     case SB_CONNECT: if (g_cb.status_click) g_cb.status_click(1); break;
     case SB_UPLOAD:
       if (!v.signed_in) { toast(L"Connect YouGame to upload a stage."); if (g_cb.status_click) g_cb.status_click(1); break; }
+      if (v.needs_approval) { stages::approve(); break; }
       g_st_mine = stages::exported(); g_st_up_open = true; g_st_up_pick = -1; g_st_up_skip = 0; stages::upload_close();
       SetWindowTextW(g_st_name, L""); SetWindowTextW(g_st_about, L""); if (!g_st_mine.empty()) stages_pick(0); break;
     case SB_UP_CANCEL: g_st_up_open = false; stages::upload_close(); stages_hide_edits(); break;

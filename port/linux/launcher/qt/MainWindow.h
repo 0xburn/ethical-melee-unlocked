@@ -6,7 +6,7 @@
 
 class SkinCanvas;
 class ChatWindows;
-namespace pages { class GamePage; class BuildPage; class ReplaysPage; class ModsPage; class LeaderboardPage; }
+namespace pages { class GamePage; class BuildPage; class ReplaysPage; class ModsPage; class LeaderboardPage; class StagesPage; }
 class QTimer;
 
 class MainWindow : public QMainWindow {
@@ -34,6 +34,7 @@ class MainWindow : public QMainWindow {
   pages::ReplaysPage* replays_ = nullptr;
   pages::ModsPage* mods_ = nullptr;
   pages::LeaderboardPage* leaderboard_ = nullptr;
+  pages::StagesPage* stages_ = nullptr;
   QTimer* timer_ = nullptr;
   int ticks_ = 0;
   void toast(const QString& text);

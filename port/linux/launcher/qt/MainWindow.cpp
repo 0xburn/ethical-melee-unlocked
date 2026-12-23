@@ -19,6 +19,7 @@
 #include "pages/ReplaysPage.h"
 #include "pages/ModsPage.h"
 #include "pages/LeaderboardPage.h"
+#include "pages/StagesPage.h"
 
 #include <QApplication>
 #include <QCursor>
@@ -156,6 +157,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   canvas_->pages()->addWidget(scrolled(build_));
   leaderboard_ = new pages::LeaderboardPage;
   canvas_->pages()->addWidget(scrolled(leaderboard_));   // nav 6, the sidebar's Leaderboard
+  stages_ = new pages::StagesPage;
+  stages_->on_play = [this] { act(skin::A_PLAY_OFFLINE, 0); };
+  stages_->on_connect = [] { core::yougame::connect_code(); };
+  stages_->on_say = [this](const QString& s) { toast(s); };
+  canvas_->pages()->addWidget(stages_);   // nav 7, the sidebar's Stages
   canvas_->set_on_act([this](int a, int arg) { act(a, arg); });
   setCentralWidget(canvas_);
 #ifdef __APPLE__
@@ -201,7 +207,7 @@ void MainWindow::refresh_state(bool status) {
   s.me.code = QString::fromStdString(yg.code);
   s.me.message = QString::fromStdString(yg.message);
   // The lobby: polled while its pages are on screen (the worker asks YouGame only then, as on Windows).
-  const bool view = (s.nav == 0 || s.nav == 1 || s.nav == 6) && isVisible() && !isMinimized();   // 6: the ladder
+  const bool view = (s.nav == 0 || s.nav == 1 || s.nav == 6 || s.nav == skin::kNavStages) && isVisible() && !isMinimized();   // 6: the ladder; Stages has the rail
   if (view != lobby_view_) { lobby_view_ = view; core::yglobby::set_view(view); }
   s.lobby = core::yglobby::current();
 #ifdef __APPLE__
@@ -235,6 +241,7 @@ void MainWindow::refresh_state(bool status) {
 #endif
   }
   if (const std::string said = core::yglobby::take_feedback(); !said.empty()) toast(QString::fromStdString(said));
+  if (const std::string said = core::stages::take_said(); !said.empty()) toast(L10(QString::fromStdString(said)));
   s.toast = QDateTime::currentMSecsSinceEpoch() < toast_until_ ? toast_ : QString();
   if (status) {   // the parts that read files: every few ticks
     const auto slippi = core::slippi::account();
@@ -259,6 +266,7 @@ void MainWindow::refresh_state(bool status) {
   }
   canvas_->set_state(s);
   if (s.nav == 6) leaderboard_->set_data(s.lobby);
+  if (s.nav == skin::kNavStages) stages_->refresh();
   if (status) refresh_pages();
 }
 
@@ -365,6 +373,7 @@ void MainWindow::act(int a, int arg) {
       canvas_->set_state(s);
       if (arg == 3) replays_->shown();
       if (arg == 4) mods_->shown();
+      if (arg == skin::kNavStages) stages_->shown();
       break;
     case skin::A_BETA: {   // a changed lobby_beta restarts the launcher (core asks; tick() quits)
       auto o = core::settings::options();
@@ -398,6 +407,7 @@ void MainWindow::act(int a, int arg) {
       else if (arg == 3) QDesktopServices::openUrl(QUrl(QStringLiteral("https://discord.gg/nw9h5uj4K9")));
       else if (arg == 1) look_menu();
       else if (arg == skin::kToolLeaderboard) { act(skin::A_NAV, 6); return; }
+      else if (arg == skin::kToolStages) { act(skin::A_NAV, skin::kNavStages); return; }
       else if (arg == skin::kToolFriends) {   // the rail's Friends list, on the Play page
         s.nav = 0;
         s.rail_tab = 1;

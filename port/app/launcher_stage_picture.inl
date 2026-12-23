@@ -53,4 +53,30 @@ std::string to_jpeg(const std::filesystem::path& ppm, size_t most) {
   }
   return {};
 }
+void open_url(const std::string& url) {
+  if (g_launcher_test) { log_line("stages: open %s", url.c_str()); return; }
+  ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+// The Stages approval, encrypted for this Windows user, beside the sign-in by code. Empty: forgotten.
+std::filesystem::path secret_file() {
+  wchar_t* base = nullptr; std::filesystem::path p;
+  if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &base))) p = std::filesystem::path(base) / L"Melee Unlocked" / L"yougame-stages.bin";
+  CoTaskMemFree(base); return p;
+}
+void save_secret(const std::string& s) {
+  const auto p = secret_file(); std::error_code ec;
+  if (s.empty()) { std::filesystem::remove(p, ec); return; }
+  std::filesystem::create_directories(p.parent_path(), ec);
+  DATA_BLOB in{(DWORD)s.size(), (BYTE*)s.data()}, out{};
+  if (!CryptProtectData(&in, L"YouGame Stages", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return;
+  { std::ofstream f(p, std::ios::binary | std::ios::trunc); f.write((const char*)out.pbData, out.cbData); }
+  LocalFree(out.pbData);
+}
+std::string load_secret() {
+  std::ifstream f(secret_file(), std::ios::binary); std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  if (bytes.empty()) return {};
+  DATA_BLOB in{(DWORD)bytes.size(), (BYTE*)bytes.data()}, out{};
+  if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return {};
+  std::string s((const char*)out.pbData, out.cbData); LocalFree(out.pbData); return s;
+}
 }  // namespace stage_picture

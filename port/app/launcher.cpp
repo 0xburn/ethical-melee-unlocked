@@ -4626,7 +4626,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmdline, int show) {
   if (g_launcher_test && std::getenv("MELEE_LAUNCHER_TEST_ASSETS")) launcher::melee_assets::dump(g_dir);
   launcher::pad::init(hwnd);   // a GameCube controller (or XInput pad) moves Melee's hand around the launcher
   launcher::stages::start({[] { return std::filesystem::u8path(narrow(widen(work_dir()))); }, [] { launcher::skin::repaint(); },
-                           [](const std::wstring& say) { launcher::skin::toast_from_worker(say); }, [](const std::string& line) { log_line("stages: %s", line.c_str()); }, stage_picture::run_game, stage_picture::to_jpeg});
+                           [](const std::wstring& say) { launcher::skin::toast_from_worker(say); }, [](const std::string& line) { log_line("stages: %s", line.c_str()); }, stage_picture::run_game, stage_picture::to_jpeg,
+                           stage_picture::open_url, stage_picture::load_secret, stage_picture::save_secret});
   launcher::skin::init(hwnd, {[] { start_game(); },
                               [](int page) { HoldDrawing hold; if (page < 0) { show_skin(); return; } if (page == 0) { g_tab = -1; select_tab(0); } else if (page == 1) { g_tab = -1; select_tab(3); refresh_replays(); } else if (page == 2) mod_manager::open(); else { g_tab = -1; select_tab(1); } launcher::skin::compact(page + 2); },
                               [] { if (test_scripted()) test_action("settings"); open_settings(); }, [] { show_look_menu(); },

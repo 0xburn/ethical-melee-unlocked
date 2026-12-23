@@ -49,7 +49,7 @@ class SkinCanvas : public QWidget {
   void wheelEvent(QWheelEvent*) override;
 
  private:
-  bool compact() const { return state_.nav >= 2; }
+  bool compact() const { return state_.nav >= 2 && state_.nav != skin::kNavStages; }
   double scale() const;   // device-independent pixels per mockup unit
   void place_children();
   const skin::Hit* hit_at(const QPointF& pos) const;

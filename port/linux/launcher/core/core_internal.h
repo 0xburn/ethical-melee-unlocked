@@ -43,6 +43,7 @@ void yglobby_settings();   // "Mods: none active" / "Mod (1) active: ACE"
 void lunar_init();
 void lunar_tick();
 void lunar_shutdown();
+void stages_init();        // stages_core.cpp: the Stages page's hands
 // lobby_core.cpp
 void lobby_tick();       // the peer lobby's tick and the matches it accepted
 void lobby_shutdown();

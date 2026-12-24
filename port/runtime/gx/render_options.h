@@ -34,7 +34,7 @@ enum class TrueAspect { Wide16_9 = 0, Wide16_10 = 1, Custom = 2, FitWindow = 3 }
 // The widest and narrowest shapes True widescreen widens to. Wider windows get side bars. 21:9
 // (2560x1080) was the widest clean shape in hidden captures of the menus and 11 stages; at 32:9 the
 // character select backdrop and several stage backgrounds end before the screen edge.
-constexpr float kTrueAspectMax = 64.0f / 27.0f;
+constexpr float kTrueAspectMax = 32.0f / 9.0f;   // 5120x1440 and 7680x2160 (players' ask, 12-24; 64:27 before)
 constexpr float kTrueAspectMin = 4.0f / 3.0f;
 
 // Automatic internal resolution's ceiling on Intel integrated graphics (a chosen resolution is kept as chosen).
@@ -334,7 +334,13 @@ struct RenderOptions {
   static bool& live_mute_voices() { static bool value = false; return value; }
   bool offline_delay = false;
   bool alt_battlefield = false;
+  // The frame on screen is not a match: menus stop at 64:27, their backgrounds are not drawn any further out (set by each
+  // renderer, every frame). Matches go on to 32:9.
+  static std::atomic<bool>& live_wide_menu() { static std::atomic<bool> value{true}; return value; }
   bool results_screen_online = false;
+  // What Esc does in the game (ini key esc_key; a player's ask, 12-23): 0 opens Settings, 1 asks to quit and a second Esc
+  // quits, 2 quits at once.
+  int esc_key = 0;
   int offline_delay_frames = 2;  // independent of the online delay; enabled separately for old settings
   // Early inputs (Online, ini key early_inputs3, on unless the file says 0): controller changes go
   // to the other player the moment they happen (host/early_input.h). Applied with
@@ -608,7 +614,8 @@ inline float true_widescreen_aspect(const RenderOptions& options, int client_w, 
     case TrueAspect::FitWindow:
       a = client_w > 0 && client_h > 0 ? (float)client_w / (float)client_h : a; break;
   }
-  return a < kTrueAspectMin ? kTrueAspectMin : a > kTrueAspectMax ? kTrueAspectMax : a;
+  const float widest = RenderOptions::live_wide_menu().load(std::memory_order_relaxed) ? 64.0f / 27.0f : kTrueAspectMax;
+  return a < kTrueAspectMin ? kTrueAspectMin : a > widest ? widest : a;
 }
 
 inline float presented_aspect(const RenderOptions& options, int client_w, int client_h,

@@ -770,7 +770,7 @@ Custom (experimental) = Benutzerdefiniert (experimentell)
 Custom shape (W:H) = Eigenes Format (B:H)
 Wider than the widest shape True widescreen draws: it is drawn at that width with side bars. = Breiter als das breiteste Format von True Widescreen: es wird in dieser Breite mit Seitenbalken gezeichnet.
 Narrower than 4:3: it is drawn at 4:3. = Schmaler als 4:3: es wird in 4:3 gezeichnet.
-Widens to the window's shape; a screen wider than 64:27 still gets side bars. = Verbreitert sich auf das Fensterformat; ein Bildschirm breiter als 64:27 hat weiterhin Seitenbalken.
+Widens to the window's shape; a screen wider than 32:9 still gets side bars. = Verbreitert sich auf das Fensterformat; ein Bildschirm breiter als 32:9 hat weiterhin Seitenbalken.
 Widens the camera in the renderer and fills a wide screen. Online safe: it changes only\nwhat you see, and applies at once. Fighters in the added sides are drawn.\nWatch the edges for missing or popping scenery: the game still culls for 73:60.\nMenus, character and stage select, matches, training and replays all fill the\nscreen. Only the opening movie keeps its side bars.\n%s = Verbreitert die Kamera im Renderer und füllt einen breiten Bildschirm. Online sicher: ändert nur,\nwas du siehst, und wirkt sofort. Kämpfer in den hinzugefügten Seiten werden gezeichnet.\nAchte an den Rändern auf fehlende oder aufpoppende Kulisse: das Spiel blendet weiter für 73:60 aus.\nMenüs, Charakter- und Stage-Auswahl, Matches, Training und Replays füllen den\nBildschirm. Nur das Intro-Video behält seine Seitenbalken.\n%s
 Auto (Melee's own: 73:60, or 16:9 with widescreen on) = Auto (Melees eigenes: 73:60, oder 16:9 mit Breitbild an)
 73:60 (Melee's native) = 73:60 (Melees natives)
@@ -1876,3 +1876,8 @@ Compatibility uses the classic Windows output on the default device. Try it when
 Send logs so we can fix bugs = Logs senden, damit wir Fehler beheben können
 SEND LOGS = LOGS SENDEN
 Opens a box for a short note. Nothing is sent until you press Send. = Öffnet ein Feld für eine kurze Notiz. Nichts wird gesendet, bevor du auf Senden drückst.
+Esc key = Esc-Taste
+Open Settings = Einstellungen öffnen
+Ask to quit (Esc again quits) = Vor dem Beenden fragen (nochmal Esc beendet)
+Quit at once = Sofort beenden
+What Esc does while you play. F1 always opens Settings. Quit at once ends an online match too. = Was Esc im Spiel macht. F1 öffnet immer die Einstellungen. Sofort beenden beendet auch ein Online-Match.

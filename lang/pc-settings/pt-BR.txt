@@ -770,7 +770,7 @@ Custom (experimental) = Personalizado (experimental)
 Custom shape (W:H) = Formato personalizado (L:A)
 Wider than the widest shape True widescreen draws: it is drawn at that width with side bars. = Mais largo que o formato mais largo que o True widescreen desenha: é desenhado nessa largura com barras laterais.
 Narrower than 4:3: it is drawn at 4:3. = Mais estreito que 4:3: é desenhado em 4:3.
-Widens to the window's shape; a screen wider than 64:27 still gets side bars. = Alarga para o formato da janela; uma tela mais larga que 64:27 ainda tem barras laterais.
+Widens to the window's shape; a screen wider than 32:9 still gets side bars. = Alarga para o formato da janela; uma tela mais larga que 32:9 ainda tem barras laterais.
 Widens the camera in the renderer and fills a wide screen. Online safe: it changes only\nwhat you see, and applies at once. Fighters in the added sides are drawn.\nWatch the edges for missing or popping scenery: the game still culls for 73:60.\nMenus, character and stage select, matches, training and replays all fill the\nscreen. Only the opening movie keeps its side bars.\n%s = Alarga a câmera no renderizador e preenche uma tela larga. Seguro online: muda só\no que você vê e aplica na hora. Lutadores nas laterais adicionadas são desenhados.\nObserve as bordas por cenário faltando ou surgindo: o jogo ainda recorta para 73:60.\nMenus, seleção de personagem e cenário, partidas, treino e replays preenchem a\ntela. Só o vídeo de abertura mantém as barras laterais.\n%s
 Auto (Melee's own: 73:60, or 16:9 with widescreen on) = Auto (o do Melee: 73:60, ou 16:9 com widescreen ligado)
 73:60 (Melee's native) = 73:60 (nativo do Melee)
@@ -1876,3 +1876,8 @@ Compatibility uses the classic Windows output on the default device. Try it when
 Send logs so we can fix bugs = Envie os logs para corrigirmos os bugs
 SEND LOGS = ENVIAR LOGS
 Opens a box for a short note. Nothing is sent until you press Send. = Abre uma caixa para uma nota curta. Nada é enviado até você apertar Enviar.
+Esc key = Tecla Esc
+Open Settings = Abrir as configurações
+Ask to quit (Esc again quits) = Perguntar antes de sair (Esc de novo sai)
+Quit at once = Sair na hora
+What Esc does while you play. F1 always opens Settings. Quit at once ends an online match too. = O que o Esc faz enquanto você joga. F1 sempre abre as configurações. Sair na hora também encerra uma partida online.

@@ -6446,6 +6446,7 @@ void D3D12Backend::submit_frame(const Frame& frame, const DrawMatrices* override
   video_bg::set_enabled(opts_.video_backgrounds);
   video_bg::begin_frame(frame.scene_major, frame.scene_minor);
   set_css_scene(video_bg::learning::scene_slot(frame.scene_major, frame.scene_minor) == 0);
+  RenderOptions::live_wide_menu().store(!frame_in_match(frame), std::memory_order_relaxed);
   in_match_ = frame_in_match(frame);
   cache_saver_.hold(in_match_);   // timed cache saves wait for the next menu (a library copy is large)
   set_lightweight_level(opts_.lightweight);

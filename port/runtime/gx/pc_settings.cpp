@@ -2791,8 +2791,9 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "community_codes") options.community_codes = (uint32_t)std::strtoul(value.c_str(), nullptr, 16) & (MU_DISPLAY_OPTION_CODES_ALL | MU_DISPLAY_OPTION_OFFLINE_CODES);
       else if (key == "unlock_all") options.unlock_all = value != "0";
       else if (key == "zelda_as_sheik") options.zelda_as_sheik = value == "1";
-      else if (key == "results_screen" || key == "results_screen_online") {   // one branch: this chain is at the compiler's nesting limit
+      else if (key == "results_screen" || key == "results_screen_online" || key == "esc_key") {   // one branch: this chain is at the compiler's nesting limit
         if (key == "results_screen") options.results_screen = value != "0";
+        else if (key == "esc_key") options.esc_key = std::clamp(std::atoi(value.c_str()), 0, 2);
         else options.results_screen_online = value == "1";
       }
       else if (key == "training_hud" || key == "shffl_online_dpad") {
@@ -6060,7 +6061,7 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nunlock_all " << (options.unlock_all ? 1 : 0)
        << "\nzelda_as_sheik " << (options.zelda_as_sheik ? 1 : 0)
        << "\nresults_screen " << (options.results_screen ? 1 : 0)
-       << "\nresults_screen_online " << (options.results_screen_online ? 1 : 0)
+       << "\nresults_screen_online " << (options.results_screen_online ? 1 : 0) << "\nesc_key " << options.esc_key
        << "\ntraining_hud " << (options.training_hud ? 1 : 0)
        << "\nshffl_online_dpad " << options.shffl_online_dpad
 #ifndef MELEE_NO_SLIPPI
@@ -7770,10 +7771,13 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     else if (state.open && on_page) settings_back_page(state, style);
     else if (state.open) { state.open = false; open_menu(); }
     else if (state.practice_open) { state.practice_open = false; state.practice_release_capture = true; }
+    else if (state.menu_open && state.menu_quit && options.esc_key == 1 && !yougame::stdio_bridge()) { host::log("menu: Esc again: quit"); host::request_user_exit(); }
     else if (state.menu_open) { state.menu_open = false; state.menu_quit = false; }
     // Under the YouGame app the small menu comes first (Back to game / Settings / Back to YouGame), so
     // leaving for YouGame is one press away and Settings is its second button.
     else if (!state.fill_window && yougame::stdio_bridge()) open_menu();
+    else if (!state.fill_window && options.esc_key == 2) { host::log("menu: Esc quits at once (the player's setting)"); host::request_user_exit(); }
+    else if (!state.fill_window && options.esc_key == 1) { open_menu(); state.menu_quit = state.menu_quit_focus_pending = true; menu_main_focus_pending = false; }
     else if (!state.fill_window) { state.open = true; reset_settings_home("Esc"); }
   }
   if (launcher_window && !state.open) {
@@ -8689,7 +8693,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           settings_hint("Narrower than 4:3: it is drawn at 4:3.");
       }
       if (options.true_widescreen && !options.widescreen && options.true_aspect == TrueAspect::FitWindow)
-        settings_hint("Widens to the window's shape; a screen wider than 64:27 still gets side bars.");
+        settings_hint("Widens to the window's shape; a screen wider than 32:9 still gets side bars.");
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(settings_lang::text("Widens the camera in the renderer and fills a wide screen. Online safe: it changes only\n"
                           "what you see, and applies at once. Fighters in the added sides are drawn.\n"
@@ -11985,6 +11989,13 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
     // The game's own language option (Options > Language) lives in its save. This offers the same
     // choice here: the game is answered with it wherever it asks for its saved language, on both
     // engines, and the save is left as it is.
+    {
+      const char* esc_actions[] = {"Open Settings", "Ask to quit (Esc again quits)", "Quit at once"};
+      ImGui::SetNextItemWidth(260.0f);
+      changed |= settings_combo("Esc key", &options.esc_key, esc_actions, 3);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", settings_lang::text("What Esc does while you play. F1 always opens Settings. Quit at once ends an online match too."));
+    }
     settings_section("Language");
     {
       int language = host::g_game_language.load();
@@ -14440,7 +14451,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       ImGui::SetItemDefaultFocus();
       if (action("##cancel_quit", "CANCEL", 1)) { state.menu_open = false; state.menu_quit = false; }
       draw->AddText(body_font, body_size, hint_at, hint_color,
-                    app ? yougame::parity::kMenuHint : "ENTER  SELECT     ESC  CANCEL");
+                    app ? yougame::parity::kMenuHint : options.esc_key == 1 ? "ENTER  SELECT     ESC  QUIT" : "ENTER  SELECT     ESC  CANCEL");
     }
     ImGui::End();
   }

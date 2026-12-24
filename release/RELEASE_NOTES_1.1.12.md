@@ -8,6 +8,7 @@ Linux: download `MeleeUnlocked-1.1.12-linux-x86_64.tar.gz`, extract it, and run 
 
 - **The MU looks work with the lobby (Windows launcher):** pick Classic or Classic, Melee font, and rooms, chat, party and friends are all there, with the MU logo.
 - **Lobby panel in the game:** bigger and easier to read, with room cards, a clear Join button and violet colors. The launcher is violet by default too. If you liked pink, it is in Settings > Launcher > Launcher palette.
+- **Searching on the menu:** the search box stands in one row with the players online and your party. "Keep searching while you play?" is a clear card with two buttons.
 - **Settings menu in the game:** Send logs and Quit game sit right under the list, and the game behind it is dimmed.
 - **Pixel fighter icons:** pick Smooth or Pixel in the launcher, Settings > Launcher > Fighter icons (Linux: the look menu).
 - **Desktop icon (Windows):** Settings > Launcher > Desktop icon puts Melee Unlocked on your desktop with Bailey or the MU logo.

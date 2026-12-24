@@ -10,6 +10,7 @@
 #include "test_env.h"
 #include "squad_stage_rules.h"
 #include "pc_settings.h"
+#include "../hle/yg_page.h"
 #include "settings_imgui_input.h"
 #include "settings_page_navigation.h"
 #ifdef __APPLE__
@@ -4899,6 +4900,12 @@ static void game_picture(RenderOptions& options, float* x0, float* y0, float* x1
   *x0 = (screen.x - gw) * 0.5f; *y0 = (screen.y - gh) * 0.5f; *x1 = *x0 + gw; *y1 = *y0 + gh;
 }
 
+// The searching box: on the online menu it takes its place in the menu's own top row.
+static void draw_search_box(practice_menu::SearchBanner b, float dw, float dh, float x0, float y0, float x1, float y1) {
+  if (b.scene_major == 1) yg_page::top_row(&b.row_left, &b.row_right);
+  practice_menu::draw_search_banner(b, dw, dh, x0, y0, x1, y1);
+}
+
 // Tests only: MELEE_TEST_SEARCH_BANNER=<look 0..3>|all shows the banner at fixed moments (sliding in,
 // searching at 0:42 and at 12:34 with the longest mode, L+R held, opponent found), then the two notices
 // in the same look (search again in Training, a disconnect), over the menu and then over a Training
@@ -4921,6 +4928,7 @@ static bool search_banner_test(RenderOptions& options, const slippi::native_prac
       {"5-found", 2, "YouGame", "Squad Strike", 10000, 755000, 400, 2600, 0, 0},
       {"6-notice-search-again", 0, "", "", 0, 0, 0, -1, 0, 1},
       {"7-notice-disconnected", 0, "", "", 0, 0, 0, -1, 0, 2},
+      {"8-keep-searching", 0, "", "", 0, 0, 0, -1, 0, 3},
   };
   constexpr int kShotCount = (int)(sizeof kShots / sizeof kShots[0]);
   static int phase = 0, look = 0, shot = 0, draws = 0, waited = 0;
@@ -4929,7 +4937,11 @@ static bool search_banner_test(RenderOptions& options, const slippi::native_prac
   const int last = all ? practice_menu::kSearchBannerLooks - 1 : first;
   const auto run = [&](const char* where) -> bool {
     const Shot& s = kShots[shot];
-    if (s.notice) {
+    if (s.notice == 3) {
+      practice_menu::KeepAsk ask;
+      ask.look = 1; ask.asking = true; ask.shown_ms = 2000;
+      practice_menu::draw_keep_ask(ask, screen.x, screen.y, x0, y0, x1, y1);
+    } else if (s.notice) {
       practice_menu::Notice n;
       n.shown_ms = 2000;
       if (s.notice == 1) { n.title = "SEARCH UNRANKED AGAIN?"; n.keys = "U:Search|V:Keep training"; }
@@ -4940,7 +4952,7 @@ static bool search_banner_test(RenderOptions& options, const slippi::native_prac
       b.stage = s.stage; b.service = s.service; b.mode = s.mode; b.elapsed_ms = s.elapsed; b.shown_ms = s.shown;
       b.found_ms = s.found; b.countdown_ms = s.countdown; b.clock_ms = s.shown; b.hold = s.hold; b.look = look;
       b.scene_major = practice.scene_major; b.scene_minor = practice.scene_minor;
-      practice_menu::draw_search_banner(b, screen.x, screen.y, x0, y0, x1, y1);
+    draw_search_box(b, screen.x, screen.y, x0, y0, x1, y1);
     }
     if (++draws == 6) {
       gx::gx_capture_request_set(1);
@@ -5065,7 +5077,7 @@ static void draw_search_keep(RenderOptions& options, const slippi::native_practi
     b.scene_minor = practice.scene_minor;
     last = b;
     gone_at = -1.0;
-    practice_menu::draw_search_banner(b, screen.x, screen.y, x0, y0, x1, y1);
+    draw_search_box(b, screen.x, screen.y, x0, y0, x1, y1);
   } else if (k.stage == 1 || k.stage == 2) {
     practice_menu::SearchBanner b;
     b.stage = k.stage;
@@ -5082,14 +5094,14 @@ static void draw_search_keep(RenderOptions& options, const slippi::native_practi
     b.scene_minor = practice.scene_minor;
     last = b;
     gone_at = -1.0;
-    practice_menu::draw_search_banner(b, screen.x, screen.y, x0, y0, x1, y1);
+    draw_search_box(b, screen.x, screen.y, x0, y0, x1, y1);
   } else if (last.stage != 0) {
     // Over (back on the select, or stopped): it slides back up.
     if (gone_at < 0.0) gone_at = now;
     last.leave = (float)std::min(1.0, (now - gone_at) / 0.3);
     last.scene_major = practice.scene_major;
     last.scene_minor = practice.scene_minor;
-    practice_menu::draw_search_banner(last, screen.x, screen.y, x0, y0, x1, y1);
+    draw_search_box(last, screen.x, screen.y, x0, y0, x1, y1);
     if (last.leave >= 1.0f) last = practice_menu::SearchBanner{};
   }
   if (k.asking || (k.possible && k.ask_look != 1)) {

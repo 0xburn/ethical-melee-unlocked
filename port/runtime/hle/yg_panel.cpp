@@ -989,12 +989,28 @@ Image join_strip(const Model& m) {
   return to_gx(c);
 }
 
+namespace {
+// At most two open places, and five places in all: a sixth ran past the picture's left edge and cut "Party".
+int party_open(const Model& m) {
+  const int members = (int)m.party.size();
+  return std::max(0, std::min({2, 5 - std::min(members, 4), (m.party_size > 0 ? m.party_size : 4) - members}));
+}
+float party_width(const Model& m) { return 22 + text_w("Party", 25) + 14 + (std::min((int)m.party.size(), 4) + std::max(party_open(m), 1)) * 46.0f + 6; }
+}  // namespace
+float top_line_end(const Model& m) {   // the picture is 448 wide, shown 409 wide from x 108 (mu_yg_panel.inc)
+  const int friends = (int)m.friends.size();
+  const std::string line = !m.known ? std::string("Connecting to YouGame...") : std::to_string(m.online) + " playing" +
+                           (friends > 0 ? " . " + std::to_string(friends) + (friends == 1 ? " friend online" : " friends online") : std::string());
+  return 108 + std::min(448.0f, 24 + text_w(line, 22)) * 409 / 448;
+}
+float party_start(const Model& m) { return 987 + (372 - party_width(m)) * 336 / 372; }   // 372 wide, shown 336 wide from x 987
+
 Image party_chip(const Model& m) {
   use_skin(m.skin, m.theme_rgb);
   if (!menu_label_art::font_ready()) return {};   // owner 12-04: always at the top right, open places when alone
   Canvas c(372, 56);
-  const int members = (int)m.party.size(), open = std::max(0, std::min(2, (m.party_size > 0 ? m.party_size : 4) - members));
-  const float side = 38, step = side + 8, w = 22 + text_w("Party", 25) + 14 + std::min(members, 4) * step + std::max(open, 1) * step + 6;
+  const int members = (int)m.party.size(), open = party_open(m);
+  const float side = 38, step = side + 8, w = party_width(m);
   const float x0 = 372 - w;
   fill_box(c, x0, 2, w, 52, 8, rgb(0x1A1433, 0.85f));
   line_box(c, x0, 2, w, 52, 8, 2.5f, kGold);

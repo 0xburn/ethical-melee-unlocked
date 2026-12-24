@@ -148,6 +148,7 @@ void font_ensure();   // the game's font, loaded from the disc at first use
 // that search. Every time below is in milliseconds; the look follows only these numbers (no clock of
 // its own), so a picture of one moment is always the same.
 struct SearchBanner {
+  float row_left = 0, row_right = 0;   // the online menu's top row (yg_page::top_row): the box stands in it, in the Party box's style
   int stage = 0;               // 0 nothing, 1 searching, 2 opponent found (counting down, then going back)
   std::string service;         // "YouGame", "Slippi", "YouGame and Slippi"
   std::string mode;            // "Unranked", "Ranked", "Friends", "Squad Strike"

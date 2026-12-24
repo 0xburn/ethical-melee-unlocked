@@ -11,6 +11,9 @@ namespace yg_page {
 bool on();                          // the lobby beta (host::lobby_beta) with a launcher to ask
 uint32_t poll(bool main_menu);      // once a frame while the page shows: the images' serial (0: none yet)
 const yg_panel::Image& image(int which);   // 0 the panel, 1 the players-online line, 2 the party chip (empty: none)
+// The menu's top row while this page shows: where the players-online line ends and the Party box starts (x of a 1440 x 1080
+// capture), for the search box between them. False: no page up, or its row is not whole.
+bool top_row(float* left, float* right);
 void tab(int to);                   // 0 All, 1 Friends' rooms; -1 the other one
 // The cursor in the room list: -1 back on the menu's rows; `step` moves it (clamped). Returns the focus now.
 int focus_set(int focus);

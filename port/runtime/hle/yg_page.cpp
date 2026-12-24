@@ -229,6 +229,14 @@ uint32_t poll(bool main_menu) {
   }
   return g_serial;
 }
+bool top_row(float* left, float* right) {
+  if (!on() || now_ms() - g_asked_ms.load() > 200) return false;
+  std::lock_guard<std::mutex> lock(g_mx);
+  if (g_model.layout != 0 || g_img[2].gx.empty()) return false;
+  *left = g_img[1].gx.empty() ? 108.0f : yg_panel::top_line_end(g_model);
+  *right = yg_panel::party_start(g_model);
+  return true;
+}
 uint32_t carousel_serial() { std::lock_guard<std::mutex> lock(g_mx); return g_car.gx.empty() ? 0 : g_car_serial; }
 int area() { std::lock_guard<std::mutex> lock(g_mx); return g_model.area; }
 int panel_enter() {

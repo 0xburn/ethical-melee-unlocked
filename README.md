@@ -50,6 +50,8 @@ Open **PC Settings** in-game with **F1** (or **Start + D-pad Down + Z**):
 
 For Ranked, sign in to Slippi Launcher with an account that has Ranked access. Choose **Online > Ranked**, or press **Tab** during Training and choose **Search > Ranked**.
 
+To play on a different Slippi account on Windows, click **Switch account** next to the account line in the launcher. It lists every account the launcher has seen. Slippi Launcher writes an account's sign-in only when it starts Slippi Dolphin, so sign in there and press **Play** once to add an account to the list.
+
 ## Build
 
 - **Windows:** From a pushed checkout, run `python windows-build/release.py --iso "path/to/melee.iso"`. The command uses LLVM, Microsoft C++ headers, Python 3.11+ and GitHub CLI access to your fork. It builds the translated game code locally, runs the original Windows packager in Actions, and downloads both CPU builds to `release/`.

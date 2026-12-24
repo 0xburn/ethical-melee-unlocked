@@ -524,7 +524,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     if(here) { fill_box(dc,12,y,191+o,row,7,P.raised); launcher::melee_look::button(dc, R(12,y,191+o,row), P.raised, P.raised, P.accent, true); nav_mark(dc, y, row); }
     if(!here && is_hot(A_TOOL,acts[i])) fill_box(dc,12,y,191+o,row,7,P.raised);
     icon(dc,art[i],24,y+row/2-10,20,here?RGB(255,255,255):P.text2);
-    mt(dc,links[i],56,y+row/2-8.2,21,here?RGB(255,255,255):RGB(201,201,201),120+o);
+    mt(dc,links[i],56,y+row/2-8.2,21,here?RGB(255,255,255):RGB(201,201,201),140+o);
     hit(R(12,y,191+o,row),A_TOOL,acts[i]);
     if (i == 2) {   // Owner 12-14: a red bubble with the friend requests and unread messages waiting (as Discord)
       int waiting = 0;

@@ -1591,7 +1591,12 @@ bool rtx_pack_present(const std::string& game_dir_utf8) {
   std::string sha, file;
   if (!rtx_pack_record(game_dir_utf8, &sha, &file)) return false;
   const auto dir = std::filesystem::u8path(game_dir_utf8);
-  if (read_small(dir / "rtxpack.installed") != sha) return false;
+  // 1.1.12's pack is the one before it with the build folder's name taken out of NRI.dll's debug texts, nothing else: a
+  // player who has that one is not asked to download 467 MB again.
+  constexpr const char* kSamePack = "f1c8248936560aefafe2fed6dbcef030334c89b73824e2a307544cfd241f9cb6";
+  constexpr const char* kThisPack = "7a6fc55d499c9871b506e57f2b82e3e9c02f7c935835a059bb5fa3821e72ceaa";
+  const std::string installed = read_small(dir / "rtxpack.installed");
+  if (installed != sha && !(installed == kSamePack && sha == kThisPack)) return false;
   std::error_code ec;
   return std::filesystem::is_regular_file(dir / "RTX" / "melee_rtx_nvidia.dll", ec) &&
          std::filesystem::is_regular_file(dir / "Remix" / "d3d9.dll", ec);

@@ -269,7 +269,7 @@ enum ControlTests {
       reload()
       check("lobby \(state)", store.app["options"]["lobby_beta"].b == state &&
             content().contains("lobbybeta=" + (state ? "1" : "0")))
-      check("default palette \(state)", store.app["skin_color"].i() == (state ? 0x6C5FC0 : 0x4C5FD5))
+      check("default palette \(state)", store.app["skin_color"].i() == (state ? 0x9661F5 : 0x4C5FD5))
       check("preserve unknown launcher key \(state)", content().contains("custom=保持 ✨"))
     }
     for language in store.app["languages"].a {

@@ -208,6 +208,10 @@ void StagesPage::paintEvent(QPaintEvent*) {
   QPainter p(this); const double f = scale(); p.scale(f, f);
   const auto& P = pal(); const double W = width() / f, H = height() / f, right = W - 28; const auto v = stages::view();
   hits_.clear();
+  if (named_ != int(v.signed_in)) {   // signed in or out while the page is open: what is mine, and what I may do, is asked again
+    if (named_ >= 0 && !up_open_) QTimer::singleShot(0, this, [this, id = v.open ? v.detail.card.id : std::string()] { load(); if (!id.empty()) stages::open(id); });
+    named_ = v.signed_in;
+  }
   if (up_open_ && v.upload.step == stages::Upload::Step::Done) { up_open_ = false; tab_ = int(stages::Tab::Mine); QTimer::singleShot(0, this, [] { stages::upload_close(); }); }
   ids_.clear(); for (const auto& c : v.cards) ids_.push_back(c.id);
   if (!up_open_) { place(name_, {}, false); place(about_, {}, false); }

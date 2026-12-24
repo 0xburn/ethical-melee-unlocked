@@ -1803,10 +1803,75 @@ int runs(HDC dc, const std::vector<Run>& rs, int x, int y, int h, int right) {
   return x;
 }
 
+bool g_pixel_icons = false;
+#ifdef _WIN32
+// A fighter's icon as the game's own 24 x 24 pixels, larger with the pixels kept sharp, blended only across one screen pixel at their
+// edges (a player, 12-24: "pixelated ones instead of the blurry ones").
+HICON crisp_icon(int character, int px) {
+  HICON small_icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(100 + character), IMAGE_ICON, 64, 64, LR_DEFAULTCOLOR);
+  ICONINFO info{};
+  if (!small_icon || !GetIconInfo(small_icon, &info)) { if (small_icon) DestroyIcon(small_icon); return nullptr; }
+  BITMAPINFO bi{}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = 64; bi.bmiHeader.biHeight = -64;
+  bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+  std::vector<uint32_t> art(64 * 64), in(24 * 24);
+  HDC dc = GetDC(nullptr);
+  const bool ok = info.hbmColor && GetDIBits(dc, info.hbmColor, 0, 64, art.data(), &bi, DIB_RGB_COLORS) == 64;
+  bool alpha = false; for (uint32_t p : art) alpha |= (p >> 24) != 0;
+  for (int y = 0; y < 24; ++y) for (int x = 0; x < 24; ++x) {   // the drawing's 64 x 64 back to the game's 24 x 24, each the mean of what it covers
+    double sum[4] = {}, all = 0;
+    for (int v = y * 64 / 24; v < (y + 1) * 64 / 24; ++v) for (int u = x * 64 / 24; u < (x + 1) * 64 / 24; ++u) {
+      const uint32_t p = art[v * 64 + u]; const double a = (p >> 24) / 255.0;
+      for (int c = 0; c < 3; ++c) sum[c] += a * ((p >> (8 * c)) & 255);
+      sum[3] += a; all += 1;
+    }
+    uint32_t o = 0;
+    if (sum[3] / all >= 0.45) { o = 0xFF000000u; for (int c = 0; c < 3; ++c) o |= (uint32_t)std::lround(sum[c] / sum[3]) << (8 * c); }
+    in[y * 24 + x] = o;
+  }
+  HICON out = nullptr;
+  if (ok && alpha) {
+    bi.bmiHeader.biWidth = px; bi.bmiHeader.biHeight = -px;
+    void* bits = nullptr;
+    if (HBITMAP color = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0)) {
+      const double z = px / 24.0;
+      auto at = [z](int d, int* a, double* f) {
+        const double t = (d + 0.5) / z - 0.5, n = std::floor(t);
+        *a = (int)n; *f = std::clamp((t - n - 0.5) * z + 0.5, 0.0, 1.0);
+      };
+      for (int y = 0; y < px; ++y) for (int x = 0; x < px; ++x) {
+        int x0, y0; double fx, fy; at(x, &x0, &fx); at(y, &y0, &fy);
+        double sum[4] = {};   // b g r premultiplied, a
+        for (int k = 0; k < 4; ++k) {
+          const double w = (k & 1 ? fx : 1 - fx) * (k & 2 ? fy : 1 - fy);
+          const uint32_t p = in[std::clamp(y0 + (k >> 1), 0, 23) * 24 + std::clamp(x0 + (k & 1), 0, 23)];
+          const double a = (p >> 24) / 255.0;
+          for (int c = 0; c < 3; ++c) sum[c] += w * a * ((p >> (8 * c)) & 255);
+          sum[3] += w * a;
+        }
+        uint32_t o = (uint32_t)std::lround(sum[3] * 255) << 24;
+        if (sum[3] > 0) for (int c = 0; c < 3; ++c) o |= (uint32_t)std::lround(std::min(255.0, sum[c] / sum[3])) << (8 * c);
+        ((uint32_t*)bits)[y * px + x] = o;
+      }
+      HBITMAP mask = CreateBitmap(px, px, 1, 1, nullptr);
+      ICONINFO made{TRUE, 0, 0, mask, color};
+      out = CreateIconIndirect(&made);
+      DeleteObject(mask); DeleteObject(color);
+    }
+  }
+  ReleaseDC(nullptr, dc);
+  if (info.hbmColor) DeleteObject(info.hbmColor);
+  if (info.hbmMask) DeleteObject(info.hbmMask);
+  DestroyIcon(small_icon);
+  return out;
+}
+#endif
 HICON stock_icon(int character, int px) {
-  static std::map<int, HICON> cache;   // character * 1000 + size in pixels
+  static std::map<int, HICON> cache;   // character * 1000 + size in pixels, negative for pixel icons
   if (character < 0 || character > 25 || px <= 0) return nullptr;
-  HICON& icon = cache[character * 1000 + px];
+  HICON& icon = cache[g_pixel_icons ? -(character * 1000 + px) : character * 1000 + px];
+#ifdef _WIN32
+  if (!icon && g_pixel_icons && px > 15) icon = crisp_icon(character, px);
+#endif
   if (!icon) icon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(100 + character), IMAGE_ICON, px, px, LR_DEFAULTCOLOR);
   return icon;
 }
@@ -3299,6 +3364,8 @@ void play(int queue) { if (g_cb.play) g_cb.play(queue); }
 void open_yougame_page() { open_yougame(L"/g/" + wide(kSlug)); }
 void set_preview(bool on) { g_preview = on; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 bool preview() { return g_preview; }
+bool pixel_icons() { return g_pixel_icons; }
+void set_pixel_icons(bool on) { g_pixel_icons = on; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 void set_elo(bool on) { g_elo = on; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 void set_seen_mains(std::map<std::string, int> seen) { std::lock_guard<std::mutex> lock(g_mains_mx); g_seen_mains = std::move(seen); }
 void set_playing_probe(std::function<int()> probe) { g_playing_probe = std::move(probe); }

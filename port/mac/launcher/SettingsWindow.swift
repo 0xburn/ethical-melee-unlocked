@@ -116,7 +116,7 @@ enum SettingsCatalog {
   SettingRow(group: 6, section: "Rules", label: "Mode", key: "@mode", initial: 0, min: 0, max: 1, step: 1, choices: ["Free-for-all", "Teams"]),
   SettingRow(group: 6, section: "Rules", label: "Stocks", key: "@stocks", initial: 4, min: 1, max: 99, step: 1, choices: nil),
   SettingRow(group: 6, section: "Rules", label: "Items", key: "@items", initial: 0, min: 0, max: 5, step: 1, choices: ["Off", "Very low", "Low", "Medium", "High", "Very high"]),
-  SettingRow(group: 11, section: "Appearance", label: "Launcher palette", key: "!edition", initial: 1, min: 0, max: 3, step: 1, choices: ["Melee Blue", "Orchid", "Slate", "Classic"]),
+  SettingRow(group: 11, section: "Appearance", label: "Launcher palette", key: "!edition", initial: 3, min: 0, max: 3, step: 1, choices: ["Blue", "Pink", "Teal", "Violet"]),
   SettingRow(group: 11, section: "Appearance", label: "Pointer", key: "!pointer", initial: 0, min: 0, max: 2, step: 1, choices: ["3D hand", "Flat hand", "Windows"]),
   SettingRow(group: 11, section: "Appearance", label: "Left-handed pointer", key: "!left", initial: 0, min: 0, max: 1, step: 1, choices: nil),
   SettingRow(group: 11, section: "Players", label: "Show rating", key: "!elo", initial: 0, min: 0, max: 1, step: 1, choices: nil),
@@ -134,7 +134,7 @@ enum SettingsCatalog {
   SettingRow(group: 9, section: "Voice chat", label: "Voice volume", key: "voice_volume", initial: 100, min: 0, max: 200, step: 5, choices: nil)
   ]
   /// Windows' palettes (launcher.cpp edition_color): Launcher palette sets the look colour.
-  static let editionColors = [0x4C5FD5, 0xBA58CD, 0x47AFB9, 0x6C5FC0]
+  static let editionColors = [0x4C5FD5, 0xBA58CD, 0x47AFB9, 0x9661F5]
 }
 
 enum RoomPreset: String, CaseIterable {

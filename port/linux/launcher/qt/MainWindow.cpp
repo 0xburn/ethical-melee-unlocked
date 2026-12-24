@@ -688,7 +688,7 @@ void MainWindow::look_menu() {
 #endif
   // Windows' Look menu "Chats" (owner 12-05), with the Beta lobby's chat: windows docked along the bottom, or tabs in
   // the rail; the lines' times.
-  QAction* chat_windows = nullptr; QAction* chat_tabs = nullptr; QAction* chat_times = nullptr;
+  QAction* chat_windows = nullptr; QAction* chat_tabs = nullptr; QAction* chat_times = nullptr; QAction* pixels = nullptr;
   if (swift_chat::available() && canvas_->state().beta) {
     menu.addSeparator();
     header(L10(QStringLiteral("Chats")));
@@ -701,6 +701,8 @@ void MainWindow::look_menu() {
     chat_times->setCheckable(true); chat_times->setChecked(core::settings::ini_value("chattimes") != "0");
   }
   menu.addSeparator();
+  pixels = menu.addAction(L10(QStringLiteral("Pixel fighter icons")));
+  pixels->setCheckable(true); pixels->setChecked(core::settings::ini_value("pixelicons") == "1");
   QAction* color = menu.addAction(L10(QStringLiteral("Launcher color")));
   QMenu* langs = menu.addMenu(L10(QStringLiteral("Language")));
   add_languages(langs);
@@ -718,6 +720,12 @@ void MainWindow::look_menu() {
 #endif
   if (picked && (picked == chat_windows || picked == chat_tabs)) {
     core::settings::set_ini_value("dmstyle", picked == chat_tabs ? "1" : "");
+    refresh_state(false);
+    return;
+  }
+  if (picked && picked == pixels) {
+    core::settings::set_ini_value("pixelicons", core::settings::ini_value("pixelicons") == "1" ? "" : "1");
+    update(); for (QWidget* w : findChildren<QWidget*>()) w->update();
     refresh_state(false);
     return;
   }

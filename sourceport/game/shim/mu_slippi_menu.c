@@ -2895,16 +2895,14 @@ static void css_prep(GameModeState* state)
         yougame_query(1, NULL, 0);
         OSReport("online css: Ranked opened without the menu pick; searching YouGame Ranked\n");
     }
-    /* Play Unranked skips the menu too, so the pick byte stays 0 and the select says "Slippi
-     * Unranked". Service 0 is a real Slippi-page pick. Anything else is YouGame's queue. */
-    if (slp.mode == MU_SLP_MODE_UNRANKED && yg_pick != 1 && yg_pick != 2) {
-        unsigned char ask = 0x4A, svc = 0xFF;
+    /* The launcher's Play Unranked skips the menu too, so the pick byte is an older pick or 0 and the select said
+     * "Slippi Unranked" while it searched YouGame. The title follows the service the host's search uses. */
+    if (slp.mode == MU_SLP_MODE_UNRANKED) {
+        unsigned char ask = 0x4E, svc = 0xFF;
         unsigned int got = 0;
-        if (mu_slippi_cmd(CMD_YOUGAME_MENU, &ask, 1, &svc, 1, &got) != 0 || got < 1) svc = 0xFF;
-        if (svc != 0) {
-            yg_pick = 1;
-            if (svc != 1) yougame_query(1, NULL, 0);
-            OSReport("online css: Unranked opened without a Slippi pick; searching YouGame Unranked\n");
+        if (mu_slippi_cmd(CMD_YOUGAME_MENU, &ask, 1, &svc, 1, &got) == 0 && got == 1 && svc <= 2 && svc != yg_pick) {
+            OSReport("online css: Unranked opened without the menu's pick (%d): the search uses service %d\n", yg_pick, svc);
+            yg_pick = svc;
         }
     }
     gm_801B06B0(css, 0xE, ev->x2, 0, ev->x3, ev->nametag, 0, ev->x6);

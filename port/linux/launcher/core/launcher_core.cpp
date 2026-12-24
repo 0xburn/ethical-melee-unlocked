@@ -1685,7 +1685,7 @@ void choose_disc(const std::string& picked) {
 namespace look {
 uint32_t skin_color() {
   if (in::g_skin_color >= 0) return (uint32_t)in::g_skin_color;
-  return in::g_lobby_beta ? 0x6C5FC0u : 0x4C5FD5u;   // launcher.cpp kDefaultBetaSkinColor, kDefaultSkinColor
+  return in::g_lobby_beta ? 0x9661F5u : 0x4C5FD5u;   // launcher.cpp kVioletSkinColor, kDefaultSkinColor
 }
 void set_skin_color(uint32_t rgb) { in::g_skin_color = (int)(rgb & 0xFFFFFF); in::save_ini(); }
 #ifdef __APPLE__

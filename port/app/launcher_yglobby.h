@@ -74,6 +74,8 @@ void set_preview(bool on);   // lobbypreview=1
 bool preview();
 void set_elo(bool on);       // lobbyelo=1: the rating under or beside each badge
 bool elo();
+void set_pixel_icons(bool on);   // pixelicons=1: fighters' icons as the game's own pixels (a player's ask 12-24; smooth is the default)
+bool pixel_icons();
 // A typed or pasted room code as YouGame writes it (lowercase letters and digits), or empty when it can't be one
 // (YouGame's codes are 6 to 12 of them).
 std::wstring room_code(const std::wstring& typed);

@@ -674,7 +674,7 @@ Hit hit_at(const yg_panel::Model& m, bool panel_shown, bool top_shown, float cx,
       { h.kind = kHitRoom; h.index = room.focus; break; }
   if (h.kind == kHitPanel && layout.rows.empty() && m.known && ty >= 252 && ty < 284 && tx >= 6 && tx < 260)
     { h.kind = kHitRoom; h.index = -2; }   // the Create a room pill (yg_panel: L + 6, kNfRoomTop + 48)
-  if (h.kind == kHitPanel && layout.join_room >= 0 && tx >= 395 && tx < 467 &&
+  if (h.kind == kHitPanel && layout.join_room >= 0 && tx >= 389 && tx < 467 &&
       ty >= layout.join_button_y && ty < layout.join_button_y + 23)
     { h.kind = kHitJoinCard; h.index = layout.join_room; }
   return h;

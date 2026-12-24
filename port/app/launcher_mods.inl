@@ -57,7 +57,7 @@ std::vector<CatalogMod> plugin_catalog() {
       "license": "GPL-2.0-or-later",
       "page": "https://github.com/Hero88go/melee-unlocked-shffl",
       "repo": "Hero88go/melee-unlocked-shffl",
-      "tag": "v1.0.5",
+      "tag": "v1.0.6",
       "asset_pattern": "SHFFL.zip",
       "kind": "plugin",
       "folder": "SHFFL",

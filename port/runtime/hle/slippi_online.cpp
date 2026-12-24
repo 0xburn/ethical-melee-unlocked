@@ -6632,11 +6632,12 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
         // The Friends row: 1 while the extension's YouGame app is coming up (its channel brings the friend flow).
         q.assign(1, yougame::extension_waiting() ? 1 : 0);
         return true;
-      } else if (payload_len == 1 && payload[0] == 0x4A) {
-        // The last menu pick, read only: 0 Slippi, 1 YouGame, 2 Both, 0xFF when no row was picked.
-        // Play Unranked asks so a skipped menu does not title the select "Slippi Unranked".
+      } else if (payload_len == 1 && payload[0] == 0x4E) {
+        // The service the next search uses, read only: 0 Slippi, 1 YouGame, 2 Both. No row picked: as the search itself
+        // decides then (native_start_match). Play Unranked asks so a skipped menu does not title the select "Slippi
+        // Unranked". It was 0x4A, which the kept Squad Strike question above answers first: always 0, Slippi (12-24).
         const int service = yougame::menu_service();
-        q.assign(1, service < 0 ? 0xFF : (uint8_t)service);
+        q.assign(1, service >= 0 ? (uint8_t)service : (uint8_t)(yougame::active() || yougame::identity().ok ? 1 : 0));
         return true;
       } else if (payload_len == 1 && payload[0] == 0x4C) {
         // Keyboard Tab on the Doubles select: 1 once, when Practice did not take that press.

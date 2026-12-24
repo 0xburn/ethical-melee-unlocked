@@ -719,13 +719,14 @@ static ImU32 settings_mix_color(ImU32 a, ImU32 b, float amount);
 static void settings_quit_button(SettingsState& state, ImVec2 at, ImVec2 size) {
   ImGui::SetCursorScreenPos(at);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 2.0f));   // the page's tall padding pushed the label down
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.10f, 0.12f, 0.92f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.66f, 0.16f, 0.18f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.82f, 0.22f, 0.22f, 1.0f));
   if (ImGui::Button(settings_lang::widget_label("Quit game##footer_quit"), size)) state.confirm = SettingsState::Confirm::Quit;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", settings_lang::text("Close Melee Unlocked (asks first)"));
   ImGui::PopStyleColor(3);
-  ImGui::PopStyleVar();
+  ImGui::PopStyleVar(2);
 }
 // The same Quit game button on each style's first page (the category list), where its pages' footer has
 // it: Esc then one click quits, no category page first (player request 11-20).
@@ -749,7 +750,7 @@ static void settings_home_quit(SettingsState& state, int appearance) {
 static void settings_logs_entry(SettingsState& state, int appearance) {
   if (state.fill_window) return;
   const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize(), saved = ImGui::GetCursorPos();
-  const char* full = settings_lang::text("SEND LOGS SO HERO OR SEIMY CAN FIX THE BUGS");
+  const char* full = settings_lang::text("Send logs so we can fix bugs");
   const char* brief = settings_lang::text("Send logs");
   // The heading face, drawn over the button: the body text was too small to stand out beside the categories.
   ImFont* font = settings_heading_font();
@@ -783,10 +784,13 @@ static void settings_logs_entry(SettingsState& state, int appearance) {
   ImGui::SetCursorScreenPos(at);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.5f);
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.05f, 0.40f, 0.24f, 0.97f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.08f, 0.55f, 0.33f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.11f, 0.66f, 0.40f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.45f, 0.95f, 0.68f, 0.90f));
+  // In the style's own accent (owner 12-24: not a green banner over every look).
+  const ImVec4 tone = ImGui::ColorConvertU32ToFloat4(settings_accent(appearance));
+  const auto shade = [&](float k, float a) { return ImVec4(tone.x * k, tone.y * k, tone.z * k, a); };
+  ImGui::PushStyleColor(ImGuiCol_Button, shade(0.22f, 0.95f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, shade(0.62f, 1.0f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, shade(0.80f, 1.0f));
+  ImGui::PushStyleColor(ImGuiCol_Border, shade(1.0f, 0.75f));
   if (ImGui::Button("##home_logs", size)) host::send_logs::request();
   const char* label = whole ? full : brief;
   ImGui::GetWindowDrawList()->AddText(font, text_size, ImVec2(at.x + (size.x - width(label)) * 0.5f, at.y + (size.y - text_size) * 0.5f),
@@ -796,6 +800,46 @@ static void settings_logs_entry(SettingsState& state, int appearance) {
   ImGui::PopStyleColor(4);
   ImGui::PopStyleVar(2);
   ImGui::SetCursorPos(saved);
+}
+// Clean side: Send logs and Quit game as two cards in the menu's own slant, right under its categories (owner 12-24: the
+// green banner did not belong; a player: "I'm always trying to find the quit button"). False when the window is too short
+// for them; the two buttons in the header then stay.
+static bool settings_clean_tools(SettingsState& state) {
+  const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize(), saved = ImGui::GetCursorPos();
+  const float row_h = std::min(61.0f, (s.y - 210.0f) / 8.0f), y = p.y + 161.0f + 8.0f * (row_h - 1.0f) + 26.0f;
+  constexpr float h = 44.0f;
+  if (y + h > p.y + s.y - 52.0f) return false;
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  static float glow[2] = {};
+  const float gap = 10.0f, total = s.x - 39.0f, w = (total - gap) * 0.5f;
+  for (int i = 0; i < 2; ++i) {
+    const float x = p.x + 19.0f + i * (w + gap), rise = (x - p.x - 19.0f) * 0.10f, tilt = w * 0.10f;   // on the categories' own line
+    ImGui::SetCursorScreenPos(ImVec2(x, y - rise - tilt * 0.5f));
+    const bool clicked = settings_shaped_hit_button(i ? "##home_quit" : "##home_logs", ImVec2(w, h));
+    const bool nav_frame = settings_nav_frame_on_item(), hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", settings_lang::text(i ? "Close Melee Unlocked (asks first)" : "Opens a box for a short note. Nothing is sent until you press Send."));
+    glow[i] += ((hot ? 1.0f : 0.0f) - glow[i]) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
+    const float lift = glow[i] * 3.0f, top = y - rise - lift;
+    const ImVec2 card[] = {ImVec2(x + 13, top), ImVec2(x + w, top - tilt), ImVec2(x + w - 13, top + h - tilt), ImVec2(x, top + h)};
+    ImVec2 shade[4];
+    for (int k = 0; k < 4; ++k) shade[k] = ImVec2(card[k].x + 2, card[k].y + 6);
+    draw->AddConvexPolyFilled(shade, 4, IM_COL32(0, 0, 0, 105));
+    const ImU32 rest = i ? IM_COL32(58, 14, 24, 242) : IM_COL32(12, 15, 28, 238);
+    const ImU32 lit = i ? IM_COL32(206, 38, 54, 252) : settings_palette_tint(0, IM_COL32(247, 31, 143, 250));
+    draw->AddConvexPolyFilled(card, 4, settings_mix_color(rest, lit, glow[i]));
+    draw->AddLine(card[0], card[1], i ? IM_COL32(255, 122, 132, 200) : settings_palette_tint(0, IM_COL32(220, 72, 142, 190)), 1.6f);
+    if (nav_frame) settings_nav_frame(draw, card);
+    const char* label = settings_lang::text(i ? "QUIT GAME" : "SEND LOGS");
+    ImFont* font = settings_heading_font();
+    float size = 18.0f;
+    while (size > 11.0f && font->CalcTextSizeA(size, FLT_MAX, 0.0f, label).x > w - 40.0f) size -= 0.5f;
+    settings_slanted_text(draw, font, size, ImVec2(x + (w - font->CalcTextSizeA(size, FLT_MAX, 0.0f, label).x) * 0.5f, top + (h - size) * 0.5f - tilt * 0.25f),
+                          IM_COL32_WHITE, label, 0.10f);
+    if (clicked && state.open) { if (i) state.confirm = SettingsState::Confirm::Quit; else host::send_logs::request(); }
+  }
+  ImGui::SetCursorPos(saved);
+  return true;
 }
 static void settings_page_footer(SettingsState& state, int appearance) {
   const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize();
@@ -809,9 +853,7 @@ static void settings_page_footer(SettingsState& state, int appearance) {
     ImGui::SameLine(0.0f,6.0f);
     if (ImGui::Button(settings_lang::widget_label("Close"),ImVec2(70,27))) state.open=false;
     ImGui::SameLine(0.0f,6.0f);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.05f, 0.40f, 0.24f, 0.97f));   // the old looks have no header: here
     if (ImGui::Button(settings_lang::widget_label("Send logs"),ImVec2(ImGui::CalcTextSize(settings_lang::text("Send logs")).x + 20.0f,27))) host::send_logs::request();
-    ImGui::PopStyleColor();
     settings_quit_button(state, ImVec2(p.x+s.x-8-quit_w, top+6), ImVec2(quit_w, 27));
     return;
   }
@@ -967,7 +1009,7 @@ static void settings_page_footer(SettingsState& state, int appearance) {
   }
   const float menu_x = p.x+s.x-(gd?34:40);
   // Clean's two chips fill the width, so there the button sits above them on the right.
-  if (appearance == 0) settings_quit_button(state, ImVec2(p.x+s.x-12.0f-quit_w, top-44.0f), ImVec2(quit_w, 26.0f));
+  if (appearance == 0) settings_quit_button(state, ImVec2(p.x+s.x-14.0f-quit_w, top-50.0f), ImVec2(quit_w, 32.0f));
   else settings_quit_button(state, ImVec2(menu_x-quit_w-8.0f, top), ImVec2(quit_w, gd ? 28.0f * g_settings_gd_scale : 30.0f));
   ImGui::SetCursorScreenPos(ImVec2(menu_x,top));
   if (settings_hit_button("##page_more",ImVec2(32,32))) ImGui::OpenPopup("##settings_actions");

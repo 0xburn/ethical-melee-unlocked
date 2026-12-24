@@ -186,6 +186,8 @@ std::vector<std::wstring> g_player_hit_codes;
 // Owner 12-11 chat asks: the public chat scrolls back as far as there is history (g_pub_scroll: units up from the newest
 // line; the wheel over g_pub_area moves it), and a sender's name in it opens the same player menu as the rail
 // (A_PLAYER_MENU with kChatHitBase + an index into g_chat_hit_codes, refilled each paint).
+HBITMAP g_logo = nullptr; int g_logo_w = 0, g_logo_h = 0;   // the MU logo (set_logo), for the MU looks
+int g_over = 0;   // Leaderboard (10), Friends (7) or Match history (8) is open beside the sidebar
 double g_pub_scroll = 0, g_pub_scroll_max = 0;
 RECT g_pub_area{};
 // Owner 12-14 ("scrolling, hovering and typing in the chat is really slow"): the chat panel's pixels, so a wheel notch,
@@ -421,11 +423,19 @@ void room_glow(HDC dc,double x,double y,double w,double h) {
     g.DrawPath(&pen,&path);
   }
 }
+void grad_box(HDC dc, double x, double y, double w, double h, double r, COLORREF top, COLORREF bot, COLORREF rim) {
+  Gdiplus::Graphics g(dc); g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+  const float k = dpi() / 96.0f, fx = (float)x * k, fy = (float)y * k, fw = (float)w * k - 1, fh = (float)h * k - 1;
+  Gdiplus::GraphicsPath path; round_path(path, fx, fy, fw, fh, r * k);
+  Gdiplus::LinearGradientBrush fill(Gdiplus::PointF(fx, fy - 1), Gdiplus::PointF(fx, fy + fh + 1), gc(top), gc(bot));
+  g.FillPath(&fill, &path);
+  Gdiplus::Pen pen(gc(rim), std::max(1.0f, k)); g.DrawPath(&pen, &path);
+}
 void frame_button(HDC dc, double x, double y, double w, double h, const std::wstring& label, double n, int act, int arg = 0, bool dark = false) {
   const RECT r = R(x, y, w, h); if (!dark) hit(r, act, arg); const bool hot = !dark && is_hot(act, arg);
   // Create room is the same blue button as every other (owner 12-12: its gold glow looked off).
   const COLORREF top = dark ? darker(P.accent, 0.45) : hot ? P.accent_hi : P.accent, bot = dark ? darker(P.accent2, 0.45) : P.accent2;
-  if (!launcher::melee_look::button(dc, r, top, bot, dark ? darker(P.rim, 0.6) : P.rim, true, true)) fill_box(dc, x, y, w, h, 6, top);
+  if (!launcher::melee_look::button(dc, r, top, bot, dark ? darker(P.rim, 0.6) : P.rim, true, true)) grad_box(dc, x, y, w, h, 7, top, mix(top, bot, 0.6), top);
   mt(dc, label, x, y + (h - n * 0.78) / 2, n, dark ? RGB(150, 150, 160) : RGB(255, 255, 255), w, 0, DT_CENTER);
 }
 // The outlined small button (.obtn): Join in the accent, Watch with an eye.
@@ -446,6 +456,9 @@ void avatar(HDC dc, int main, double x, double y, double px, const std::string& 
   dot(dc, x + px / 2, y + px / 2, px, P.raised);
   icon(dc, I_PERSON, x + px * 0.2, y + px * 0.2, px * 0.6, P.dim);
 }
+// The MU looks (Classic, Classic with Melee's font) with the lobby: this same launcher with the MU logo, and in Classic
+// rounded gradient buttons and the plain font (owner 12-24: "make the MU skin compatible with lobby beta").
+bool mu_look() { return launcher::melee_look::look() != launcher::melee_look::kBrawlOnline; }
 const COLORREF kOk = RGB(0x74, 0xC2, 0x7A), kAmber = RGB(0xD9, 0xA4, 0x41), kLiveRed = RGB(0xE5, 0x53, 0x4B);
 const COLORREF kTier[6] = {RGB(0xD9, 0x90, 0x63), RGB(0xC9, 0xD2, 0xDC), RGB(0xF0, 0xC2, 0x4A), RGB(0x5F, 0xD8, 0xC8), RGB(0x77, 0xBA, 0xF2), RGB(0xFF, 0xC8, 0x57)};
 const wchar_t* kTierName[6] = {L"Bronze", L"Silver", L"Gold", L"Platinum", L"Diamond", L"Challenger"};
@@ -455,13 +468,30 @@ const wchar_t kDot[] = L" \u00B7 ";
 
 // ---------------------------------------------------------------- the sidebar (216 px)
 void toast(const std::wstring& s);
+// A 32-bit picture (top row first), smoothly scaled.
+void draw_art(HDC dc, HBITMAP art, int w, int h, int dx, int dy, int dw, int dh) {
+  DIBSECTION ds{};
+  if (GetObjectW(art, sizeof ds, &ds) != sizeof ds || !ds.dsBm.bmBits || ds.dsBm.bmBitsPixel != 32) return;
+  Gdiplus::Bitmap pic(w, h, ds.dsBm.bmWidthBytes, PixelFormat32bppPARGB, (BYTE*)ds.dsBm.bmBits);
+  Gdiplus::Graphics g(dc); g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic); g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+  g.DrawImage(&pic, Gdiplus::Rect(dx, dy, dw, dh), 0, 0, w, h, Gdiplus::UnitPixel);
+}
+// Classic marks the page with a bar at its left (its own rail does); the Melee looks draw a frame.
+void nav_mark(HDC dc, double y, double step) {
+  if (launcher::melee_look::look() == launcher::melee_look::kClassic) fill_box(dc, 12, y + step / 2 - 9, 4, 18, 2, P.accent);
+}
 void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   const double o = sw - 216;   // narrower beside a launcher page
   { RECT r{0, 0, X(sw), H}; HBRUSH b = CreateSolidBrush(P.shell); FillRect(dc, &r, b); DeleteObject(b);
     RECT e{X(sw - 1), 0, X(sw), H}; b = CreateSolidBrush(P.soft_shell); FillRect(dc, &e, b); DeleteObject(b); }
-  mt(dc, L"Melee Unlocked", 22, 17, 25, RGB(242, 242, 242));
   const double height = H * 96.0 / dpi();
-  const double start = height < 530 ? 43 : 52.5;
+  const bool logo = mu_look() && g_logo && g_logo_w > 0 && g_logo_h > 0 && height >= 640;   // a short window keeps the line of text
+  double start = height < 530 ? 43 : 52.5;
+  if (logo) {
+    const double lh = 78, lw = lh * g_logo_w / g_logo_h;
+    draw_art(dc, g_logo, g_logo_w, g_logo_h, X((sw - lw) / 2), X(11), X(lw), X(lh));
+    start = 98;
+  } else mt(dc, L"Melee Unlocked", 22, 17, 25, RGB(242, 242, 242));
   // The Beta switch and Stage Builder's "Opponent stages" switch sit under the pages, 42 each.
   const double beta_h = (g_beta_toggle ? 42 : 0) + (g_sb_downloads_toggle ? 42 : 0);
   // Reserve the account and footer first. The four secondary rows use 90% spacing.
@@ -471,8 +501,8 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   const wchar_t* names[6] = {L"Play", L"Spectate", L"Game", L"Replays", L"Mods", L"Build"};
   for (int i = 0; i < 6; ++i) {
     const double y = start + step * i; const RECT r = R(12, y, 191 + o, step);
-    const bool sel = g_compact ? i == g_compact_nav : (i == 0 && g_page == 0) || (i == 1 && g_page == 1);
-    if (sel) { fill_box(dc, 12, y, 191 + o, step, 7, P.raised); launcher::melee_look::button(dc, r, P.raised, P.raised, P.accent, true); }
+    const bool sel = g_over ? false : g_compact ? i == g_compact_nav : (i == 0 && g_page == 0) || (i == 1 && g_page == 1);
+    if (sel) { fill_box(dc, 12, y, 191 + o, step, 7, P.raised); launcher::melee_look::button(dc, r, P.raised, P.raised, P.accent, true); nav_mark(dc, y, step); }
     else if (is_hot(A_NAV, i)) fill_box(dc, 12, y, 191 + o, step, 7, P.raised);
     hit(r, A_NAV, i);
     icon(dc, icons[i], 24, y + step/2 - 10, 20, sel ? RGB(255, 255, 255) : P.text2);
@@ -490,10 +520,11 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   const int first = launcher::stages::offered() ? 0 : 1;   // no Stages row before its listing exists
   for(int i=first;i<3;i++) {
     const double y=tools_y+row*(i-first);
-    if(i==0 && !g_compact && g_page==2) { fill_box(dc,12,y,191+o,row,7,P.raised); launcher::melee_look::button(dc, R(12,y,191+o,row), P.raised, P.raised, P.accent, true); }
-    if(is_hot(A_TOOL,acts[i])) fill_box(dc,12,y,191+o,row,7,P.raised);
-    icon(dc,art[i],24,y+row/2-10,20,P.text2);
-    mt(dc,links[i],56,y+row/2-8.2,21,RGB(201,201,201),120+o);
+    const bool here = g_over ? acts[i]==g_over : i==0 && !g_compact && g_page==2;   // Leaderboard and Friends open beside this sidebar
+    if(here) { fill_box(dc,12,y,191+o,row,7,P.raised); launcher::melee_look::button(dc, R(12,y,191+o,row), P.raised, P.raised, P.accent, true); nav_mark(dc, y, row); }
+    if(!here && is_hot(A_TOOL,acts[i])) fill_box(dc,12,y,191+o,row,7,P.raised);
+    icon(dc,art[i],24,y+row/2-10,20,here?RGB(255,255,255):P.text2);
+    mt(dc,links[i],56,y+row/2-8.2,21,here?RGB(255,255,255):RGB(201,201,201),120+o);
     hit(R(12,y,191+o,row),A_TOOL,acts[i]);
     if (i == 2) {   // Owner 12-14: a red bubble with the friend requests and unread messages waiting (as Discord)
       int waiting = 0;
@@ -532,8 +563,8 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
   const double my = (H * 96.0 / dpi()) - 88.5;   // 622.5 in a 711 px window
   // Bailey between the pages and your card, whole, centred in that space (as on the Classic rail)
   if (g_art && g_art_w > 0 && g_art_h > 0) {
-    const double top = tools_y + (5 - first) * row, bottom = my - 10, bw = 191 + o - 16, bh = bottom - 14 - top;   // she fits between the pages and the card
-    if (bh >= 56) {   // too little room (a short page): no Bailey rather than over the pages
+    const double top = std::max(tools_y + (5 - first) * row, switches_y + beta_h + (logo ? 0 : -14)), bottom = my - 10, bw = 191 + o - 16, bh = bottom - 14 - top;   // she fits between the pages and the card
+    if (bh >= 50) {   // too little room (a short page): no Bailey rather than over the pages
       const double k = std::min(bw / g_art_w, bh / g_art_h) * dpi() / 96.0, k2 = std::min(k, 1.0);   // never larger than the picture as loaded (it would blur)
       const int dw = (int)std::lround(g_art_w * k2), dh = (int)std::lround(g_art_h * k2);
       const int dx = X(12 + (191 + o) / 2) - dw / 2, dy = X(bottom - 14) - dh;   // low, just above the card, as on the Classic rail
@@ -1404,6 +1435,7 @@ std::vector<Invited> invited_now() {
 namespace {
 
 void act(int a, int arg) {
+  if (g_over && (a == A_NAV || a == A_TOOL || a == A_ME || a == A_BETA)) SendMessageW(g_main, WM_APP + 185, 0, 0);   // the page beside the sidebar closes first
   const auto d = launcher::yglobby::current();
   switch (a) {
     case A_NAV:
@@ -2005,10 +2037,13 @@ void button(HDC dc, HWND w, RECT r, const std::wstring& label, bool accent, bool
   const COLORREF top = accent && !disabled ? (down ? P.accent2 : P.accent) : down ? P.page : P.raised;
   const COLORREF bot = accent && !disabled ? P.accent2 : down ? P.page : P.raised;
   const COLORREF rim = accent && !disabled ? P.rim : disabled ? P.soft_page : P.line_strong;
-  if (!launcher::melee_look::button(dc, r, top, bot, rim, true, true)) { fill_box(dc, x, y, bw, bh, 6, top); if (!accent || disabled) line_box(dc, x, y, bw, bh, 6, rim); }
+  if (!launcher::melee_look::button(dc, r, top, bot, rim, true, true)) { grad_box(dc, x, y, bw, bh, 7, top, mix(top, bot, 0.6), top); if (!accent || disabled) line_box(dc, x, y, bw, bh, 6, rim); }
   const double pad = std::min(10.0, bw * 0.05), n = std::min(accent ? 36.0 : 20.0, bh * 0.68);   // small buttons: bigger label, less side room
   mt(dc, label, x + pad, y + (bh - n * 0.78) / 2, n, disabled ? P.dim : accent ? RGB(255, 255, 255) : P.text, bw - 2 * pad, 0, DT_CENTER);
 }
+void set_logo(HBITMAP bitmap, int w, int h) { g_logo = bitmap; g_logo_w = w; g_logo_h = h; repaint(); }
+void set_over(int page) { g_over = page; repaint(); }
+int sidebar_px() { RECT r{}; if (g_compact && g_window && GetClientRect(g_window, &r)) return r.right; return X(216); }
 void set_rail_art(HBITMAP bitmap, int w, int h) { g_art = bitmap; g_art_w = w; g_art_h = h; if (g_window) InvalidateRect(g_window, nullptr, FALSE); }
 void fit() {   // the launcher window changed size: cover it again
   if (!shown()) return;

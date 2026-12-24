@@ -16,7 +16,7 @@ struct Rgb {
 };
 
 constexpr Rgb kMeleeBlue{0x4C, 0x5F, 0xD5};   // the default (launcher.cpp kDefaultSkinColor)
-constexpr Rgb kBetaColor{0x6C, 0x5F, 0xC0};   // the lobby beta's default (kDefaultBetaSkinColor)
+constexpr Rgb kBetaColor{0x96, 0x61, 0xF5};   // the lobby beta's default (kDefaultBetaSkinColor)
 
 inline void oklch_of(Rgb c, double& L, double& C, double& H) {
   auto lin = [](double v) { v /= 255.0; return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };

@@ -13,7 +13,11 @@ def raw(tag):
     start = text.index('R"%s(' % tag) + len(tag) + 3
     end = text.index(')%s"' % tag, start)
     body = text[start:end]
-    json.loads(body)  # refuse a broken list at build time
+    for mod in json.loads(body)['mods']:  # refuse a broken list at build time
+        # Get asks GitHub for the tag's file and compares it with the hash: a new version with the old tag never installs
+        # (SHFFL 1.0.6 did that from 1.1.0 to 1.1.11).
+        if 'github.com/' in mod['url'] and '/releases/download/%s/' % mod['tag'] not in mod['url']:
+            sys.exit('mod catalog: %s has tag %s but downloads %s' % (mod['id'], mod['tag'], mod['url']))
     return body
 
 

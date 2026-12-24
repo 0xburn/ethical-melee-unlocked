@@ -66,7 +66,7 @@ class StagesPage : public QWidget {
   QHash<QString, QPixmap> pics_;
   QRectF area_, mine_area_;
   double scroll_ = 0, scroll_max_ = 0;
-  int tab_ = 0, sure_ = -1;
+  int tab_ = 0, sure_ = -1, named_ = -1;
   bool asked_ = false;
   bool up_open_ = false; int up_pick_ = -1, up_skip_ = 0;
   std::vector<launcher::stages::Local> mine_;

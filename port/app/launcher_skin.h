@@ -44,7 +44,7 @@ void repaint();   // the status line changed (a version was picked)
 bool is_compact();   // only the sidebar, beside a launcher page
 void fit();
 void compact(int nav);   // only the sidebar, over the Classic rail, item `nav` selected (2 Game .. 5 Build)     // the launcher window changed size: cover it again
-inline int edition = 1;
+inline int edition = 3;   // the owner's mockup violet
 inline bool hide_public=false;
 inline int saved_privacy=0,saved_size=6,saved_mode=0,saved_stocks=4,saved_items=0;
 void nav_icon(HDC dc,HWND window,int group,int x,int y,COLORREF color);
@@ -52,6 +52,9 @@ inline bool mute_chat = false, mute_invites = false;
 void set_color(COLORREF theme);   // the theme colour the palette is made from
 // The lobby beta (launcher_beta.h): the Play page and rail as the owner's picks RS7 and PF2. Off: as before.
 void set_beta(bool on);
+void set_logo(HBITMAP bitmap, int w, int h);   // the MU logo at the top of the sidebar in the two MU looks
+void set_over(int page);   // a page beside the sidebar: 10 Leaderboard, 7 Friends, 8 Match history, 0 none
+int sidebar_px();
 bool beta();
 // Owner 12-14 ("make it not have GPU, GPU acceleration an option like Discord"): off = Direct2D draws in software
 // (no GPU round trip per text pass); on = the GPU. Read once at the first paint: a change shows after a restart.

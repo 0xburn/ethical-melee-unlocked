@@ -242,7 +242,8 @@ std::string lobby_view_json() {
     party.push_back({{"name", i.name}, {"main", main}, {"invited", true}, {"left", std::max(0, i.seconds_left)}});
   }
   return json{{"known", d.known}, {"online", d.online}, {"friends", friends}, {"rooms", rooms}, {"party", party}, {"players", players},
-              {"theme_rgb", core::look::skin_color()},
+              {"theme_rgb", core::look::skin_color() == 0x9661F5u ? 0x6C5FC0u : core::look::skin_color()},   // the violet default is the game mockup's own violet (launcher.cpp)
+              {"pixel_icons", core::settings::ini_value("pixelicons") == "1"},
               {"party_size", lobby.active && lobby.capacity > 0 ? lobby.capacity : 6}}.dump();   // as Your party shows it ("1/6" alone)
 }
 

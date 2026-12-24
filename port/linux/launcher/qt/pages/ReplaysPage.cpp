@@ -192,9 +192,14 @@ QImage stock_icon(int character, int costume, int px) {
   }
   if (it->isNull()) return {};
   static QHash<qint64, QImage> scaled;
-  const qint64 skey = qint64(key) << 16 | px;
+  const qint64 skey = qint64(key) << 17 | qint64(core::settings::ini_value("pixelicons") == "1") << 16 | px;
   auto s = scaled.find(skey);
-  if (s == scaled.end()) s = scaled.insert(skey, it->scaled(px, px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+  if (s == scaled.end()) {   // sharp pixels: whole steps first, then smoothed only down to size (as the Windows launcher)
+    const bool pixels = core::settings::ini_value("pixelicons") == "1";
+    const int step = pixels ? (px * 2 + 23) / 24 : 1;
+    const QImage big = pixels ? it->scaled(24, 24, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).scaled(24 * step, 24 * step) : *it;
+    s = scaled.insert(skey, big.scaled(px, px, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+  }
   return *s;
 }
 

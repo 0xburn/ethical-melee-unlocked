@@ -7947,6 +7947,16 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         const float scrim_open = std::clamp(1.0f - std::fabs(state.panel_slide_x) / 720.0f, 0.0f, 1.0f);
         gx::redesigned::settings_theme::draw_modal_scrim(ImGui::GetBackgroundDrawList(), display, scrim_open);
       }
+      if (options.overlay_style == 0) {   // Clean side draws no panel of its own: what is behind it (the lobby panel) showed between its rows
+        const float shown = std::clamp(1.0f - std::fabs(state.panel_slide_x) / 720.0f, 0.0f, 1.0f);
+        const float home = 1.0f - state.clean_detail_frames / 14.0f;   // a page keeps the game clear, to see what a setting does
+        ImDrawList* back = ImGui::GetBackgroundDrawList();
+        if (home > 0.0f) back->AddRectFilled(ImVec2(0, 0), display, IM_COL32(4, 4, 12, (int)(120 * shown * home)));
+        const float edge = display.x - w - 90.0f, solid = display.x - w + 60.0f;
+        const ImU32 none = IM_COL32(6, 6, 16, 0), dark = IM_COL32(6, 6, 16, (int)(205 * shown));
+        back->AddRectFilledMultiColor(ImVec2(edge, 0), ImVec2(solid, display.y), none, dark, dark, none);
+        back->AddRectFilled(ImVec2(solid, 0), display, dark);
+      }
       ImGui::SetNextWindowPos(pos, ImGuiCond_Always);
       ImGui::SetNextWindowSize(ImVec2(w, options.overlay_style == 0 ? display.y : h), ImGuiCond_Always);
     const bool scene_chrome = options.overlay_style == 0 || options.overlay_style == 1 ||
@@ -8006,8 +8016,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       settings_wide_home(state);
     if (clean_home) {
       settings_clean_home(state);
-      settings_home_quit(state, 0);
-      settings_logs_entry(state, 0);
+      if (!settings_clean_tools(state)) { settings_home_quit(state, 0); settings_logs_entry(state, 0); }
       confirm_popup();
     } else if (dashboard_home) {
       settings_dashboard_home(state);
@@ -8403,9 +8412,9 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         std::floor((kGdHintTop - kGdHintGap - kGdListTop + kGdRowSpacing) / kGdRowPitch) * kGdRowPitch - kGdRowSpacing;
     ImVec2 settings_content_size = gd_page ? ImVec2(532.0f * gd_scale, gd_list_height * gd_scale) :
                                    redesigned_detail_theme ? ImVec2(0, -62) : ImVec2(0, -48);
-    // Clean puts its Quit game button above the Back and Return chips (settings_page_footer, 44 px
+    // Clean puts its Quit game button above the Back and Return chips (settings_page_footer, 50 px
     // over them): the page ends above it, or a long page drew over the button and hid it.
-    if (options.overlay_style == 0 && !gd_page && !state.fill_window) settings_content_size.y = -84.0f;
+    if (options.overlay_style == 0 && !gd_page && !state.fill_window) settings_content_size.y = -90.0f;
     if (options.overlay_style == 3) {
       const ImVec2 window_pos = ImGui::GetWindowPos(), window_size = ImGui::GetWindowSize();
       constexpr float kRadialDetailSideInset = 64.0f;

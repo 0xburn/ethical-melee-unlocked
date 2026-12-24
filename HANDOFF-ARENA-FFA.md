@@ -38,7 +38,7 @@ One room setting, **Match: Singles | Doubles | Free-for-all**, in the Arena pane
   Falco (Mang0), Marth (Zain), Yoshi (aMSa)), then on to P2. The door's tag reads PRO, the panel
   "Partner: Fox (Cody)", and the coin goes down on the pro's fighter by itself.
 - It is Player 2's local seat (the same LOCAL_SEAT claim P2 sends): Rooms sees a couch partner, nothing new on
-  Crunch's side. In the match the shim asks `CMD_PROAI_SEAT` with the pro (1 byte, 0xFF none); the host answers
+  the room server's side. In the match the shim asks `CMD_PROAI_SEAT` with the pro (1 byte, 0xFF none); the host answers
   with the setup's second local port when its id is `local:<connection>:1`; the model plays it as the partner pad.
 - Code: `sourceport/game/include/mu_friends4_css.inc` (`mu_f4_want_next`, `mu_f4_proai_door`, `mu_f4_proai_lift`),
   `shim/mu_slippi_menu.c` (`mu_lobby_pros`, pad router), `shim/mu_online.c` (`proai_seat_ask`),
@@ -83,7 +83,7 @@ One room setting, **Match: Singles | Doubles | Free-for-all**, in the Arena pane
 
 - YouGame: Arena FFA and Pro AI under YouGame need signed-in production accounts (none on this PC).
 - YouGame **Friends**: the Doubles partner Pro AI is built (above) but untested against Rooms. Pro AIs in the
-  4-player Friends lobby (FFA, or on the other team) need Crunch's room server to accept local seats outside
+  4-player Friends lobby (FFA, or on the other team) need the room server to accept local seats outside
   Doubles.
 - Two Pro AIs on one PC (needs a second partner pad on the wire).
 - Real players over the internet (only the two accounts on this PC, same LAN).

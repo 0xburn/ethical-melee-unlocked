@@ -19,6 +19,7 @@ void join_panel_input(HWND p){
 HFONT font=nullptr;
 int category=0, scroll=0, limit=0, hot=-1;
 bool waiting=false, friends_only=false;
+bool alone=false;   // Leaderboard, Friends and Match history open beside the launcher's own sidebar, not in Settings (a player, 12-24)
 ULONGLONG deadline=0;
 W message;
 struct Row {
@@ -119,7 +120,9 @@ const Row rows[]={
  {6,L"Rules",L"Mode","@mode",0,0,1,1,L"Free-for-all|Teams"},
  {6,L"Rules",L"Stocks","@stocks",4,1,99},
  {6,L"Rules",L"Items","@items",0,0,5,1,L"Off|Very low|Low|Medium|High|Very high"},
- {11,L"Appearance",L"Launcher palette","!edition",1,0,3,1,L"Melee Blue|Orchid|Slate|Classic"},
+ {11,L"Appearance",L"Launcher palette","!edition",3,0,3,1,L"Blue|Pink|Teal|Violet"},
+ {11,L"Appearance",L"Fighter icons","!pixels",0,0,1,1,L"Smooth|Pixel"},
+ {11,L"Appearance",L"Desktop icon","!desktop",0,0,2,1,L"None|Bailey|MU logo"},
  {11,L"Appearance",L"Pointer","!pointer",0,0,2,1,L"3D hand|Flat hand|Windows"},
  {11,L"Appearance",L"Left-handed pointer","!left"},
  {11,L"Players",L"Show rating","!elo"},
@@ -154,6 +157,7 @@ void load() {
   values["!edition"]=skin::edition;
   values["!pointer"]=launcher::melee_look::pointer();
   values["!left"]=launcher::melee_look::pointer_left();
+  values["!pixels"]=yg::pixel_icons();values["!desktop"]=g_desktop_icon;
   values["!elo"]=yg::elo();values["!times"]=skin::chat_times();values["!dm"]=yg::dm_style();
   skin::hide_public=values["@public"]!=0;
   skin::saved_privacy=values["@privacy"];skin::saved_size=values["@size"];
@@ -173,6 +177,11 @@ bool put(const std::map<std::string,int>& changes) {
       skin::set_color(g_skin_color.load());
     }
     launcher::melee_look::set_pointer(values["!pointer"],values["!left"]!=0);
+    yg::set_pixel_icons(values["!pixels"]!=0);
+    if(change.first=="!desktop"){
+      if(!desktop_icon(change.second)){values["!desktop"]=g_desktop_icon;message=L"Could not change the desktop icon.";return false;}
+      g_desktop_icon=change.second;
+    }
     skin::set_chat_times(values["!times"]!=0); yg::set_dm_style(values["!dm"]);yg::set_elo(values["!elo"]!=0);
     save_ini();skin::repaint();message=L"Saved";return true;
   }
@@ -213,8 +222,9 @@ void repaint(){if(page) InvalidateRect(page,nullptr,FALSE);}
 void resize(){
   if(!page)return;
   RECT c{}; GetClientRect(g_main,&c);
-  if(search) MoveWindow(search,S(22),S(21),S(c.right<S(920)?114:150),S(19),TRUE);
-  SetWindowPos(page,HWND_TOP,0,0,c.right,c.bottom,SWP_NOACTIVATE);
+  const int x0=alone?skin::sidebar_px():0;
+  if(search){ if(alone)MoveWindow(search,S(262),S(21),S(150),S(19),TRUE); else MoveWindow(search,S(22),S(21),S(c.right<S(920)?114:150),S(19),TRUE); }
+  SetWindowPos(page,HWND_TOP,x0,0,std::max(1L,c.right-x0),c.bottom,SWP_NOACTIVATE);
   if(panel && IsWindow(panel)) MoveWindow(panel,0,S(54),c.right,std::max(1L,c.bottom-S(54)),TRUE);
 }
 void close(){
@@ -227,8 +237,10 @@ void choose(int n){
   if(n==6)n=0;   // Rulesets is gone (owner 12-14: its Create room button made rooms by accident): never opened
   if(n==7||n==8||n==10)yg::game_wants_view();
   if(n==8)yg::refresh_history();
+  alone=skin::shown() && (n==7||n==8||n==10);
+  skin::set_over(alone?n:0);
   category=n; scroll=0; hot=-1; message.clear(); SetWindowTextW(search,L"");
-  ShowWindow(search,SW_SHOWNA); SendMessageW(search,EM_SETCUEBANNER,TRUE,(LPARAM)(n==7||n==10?L"Name or code":L"Search settings"));
+  resize(); ShowWindow(search,alone&&n==8?SW_HIDE:SW_SHOWNA); SendMessageW(search,EM_SETCUEBANNER,TRUE,(LPARAM)(n==7||n==10?L"Name or code":L"Search settings"));
   repaint();
 }
 void open(int n);
@@ -242,7 +254,7 @@ void draw(HWND w,HDC dc){
   if(classic){p.page=C_CONTENT_TOP;p.raised=C_NAV_ON;p.line=C_FIELD_BORDER;p.accent=C_ACC_HI;}
   const COLORREF surface=classic?C_FIELD:lerp(p.page,RGB(0,0,0),27,100);
   const COLORREF ink=RGB(246,244,251), muted=RGB(182,180,200);
-  int nav=width<920?158:194, left=nav+24, right=width-30;
+  int nav=alone?0:width<920?158:194, left=nav+24, right=width-30;
   hits.clear();tracks.clear();
   auto rect=[](int x,int y,int a,int b){return RECT{S(x),S(y),S(x+a),S(y+b)};};
   auto box=[&](int x,int y,int a,int b,COLORREF color,int radius=0,COLORREF edge=CLR_INVALID) {
@@ -279,12 +291,15 @@ void draw(HWND w,HDC dc){
     if(waiting) label(L"Loading game controls...",30,92,width-60,muted);
     return;
   }
+  if(alone){ if(category!=8)box(252,14,170,33,p.page,7,p.line); }
+  else {
   box(0,0,nav,height,surface);box(nav-1,0,1,height,p.line);
   box(12,14,nav-24,33,p.page,7,p.line);
   // Rulesets (6) is not in the list (owner 12-14: unfinished, it looked like Create room); 12 entries shown.
-  int dy=std::min(39,std::max(31,(height-64)/12));
+  const bool own=skin::shown();   // those three have their own pages beside the sidebar
+  int dy=std::min(39,std::max(31,(height-64)/(own?9:12)));
   for(int i=0,slot=0;i<13;i++){
-    if(i==6)continue;
+    if(i==6||(own&&(i==7||i==8||i==10)))continue;
     const int y=56+(slot++)*dy;
     if(hot==(int)hits.size()||category==i) {
       box(10,y,nav-20,32,p.raised,7);
@@ -296,7 +311,8 @@ void draw(HWND w,HDC dc){
   }
   if(height>56+12*dy+55) {
     detail_text(L"MELEE UNLOCKED",19,height-54,nav-24,muted);
-    detail_text((classic || skin::edition==3)?L"Classic":skin::edition==1?L"Orchid":skin::edition==2?L"Slate":L"Melee Blue",19,height-34,nav-24,p.accent);
+    detail_text(classic?L"Classic":skin::edition==3?L"Violet":skin::edition==1?L"Pink":skin::edition==2?L"Teal":L"Blue",19,height-34,nav-24,p.accent);
+  }
   }
   wchar_t q[128]={}; GetWindowTextW(search,q,128);
   bool people=category==7||category==10, find=*q&&!people;
@@ -616,7 +632,7 @@ LRESULT CALLBACK proc(HWND w,UINT m,WPARAM a,LPARAM b){
       if(m==WM_LBUTTONUP)pressed_here=false;
       return 0;
     }
-    case WM_DESTROY:join_panel_input(nullptr);dragging=-1;page=nullptr;panel=nullptr;waiting=false;hits.clear();DeleteObject(font);font=nullptr;search=nullptr;return 0;
+    case WM_DESTROY:join_panel_input(nullptr);dragging=-1;page=nullptr;panel=nullptr;waiting=false;alone=false;skin::set_over(0);hits.clear();DeleteObject(font);font=nullptr;search=nullptr;return 0;
   }
   return DefWindowProcW(w,m,a,b);
 }

@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -138,6 +139,7 @@ float text(Canvas& c, const std::string& s0, float x, float y, float cell, RGBA 
 
 // ---- stock icons from the disc (24 x 24), scaled into a square
 std::mutex g_icon_mutex;
+std::atomic<bool> g_pixel_icons{false};   // read_view: the launcher's Fighter icons setting
 const std::vector<uint8_t>& icon_of(int main) {
   static const std::vector<uint8_t> empty;
   static std::map<int, std::vector<uint8_t>> icons;
@@ -162,7 +164,11 @@ void stock(Canvas& c, int main, float x, float y, float side, const std::string&
   }
   for (int py = std::max(0, (int)y); py < std::min(c.h, (int)(y + side)); ++py)
     for (int qx = std::max(0, (int)x); qx < std::min(c.w, (int)(x + side)); ++qx) {
-      const float u = (qx + 0.5f - x) / side * 24 - 0.5f, v = (py + 0.5f - y) / side * 24 - 0.5f;
+      // Pixel icons (the launcher's setting): sharp, blended only across one screen pixel at their edges.
+      const float z = g_pixel_icons ? side / 24 : 1;
+      auto crisp = [z](float t) { const float n = std::floor(t); return n + std::clamp((t - n - 0.5f) * z + 0.5f, 0.0f, 1.0f); };
+      const float u0f = (qx + 0.5f - x) / side * 24 - 0.5f, v0f = (py + 0.5f - y) / side * 24 - 0.5f;
+      const float u = z > 1 ? crisp(u0f) : u0f, v = z > 1 ? crisp(v0f) : v0f;
       const int u0 = std::clamp((int)std::floor(u), 0, 23), v0 = std::clamp((int)std::floor(v), 0, 23), u1 = std::min(23, u0 + 1), v1 = std::min(23, v0 + 1);
       const float fu = std::clamp(u - u0, 0.0f, 1.0f), fv = std::clamp(v - v0, 0.0f, 1.0f);
       float ch[4];
@@ -327,9 +333,10 @@ RGBA rule_colour(const std::string& w0) {
   if (w == "1v1") return rgb(0xA09AFF);
   return rgb(0xC9A8FF);
 }
+constexpr float kCardFont = 18.5f;
 constexpr float kRuleFont = 21, kRuleLeading = 23, kNfRoomTop = 204, kNfChatMinimum = 388, kNfFooter = 652;
 constexpr float kOjRoomTop = 118, kOjFooter = 559;
-constexpr float kNfRuleFont = 20, kNfRuleLeading = 20, kNfRuleRight = 469;
+constexpr float kNfRuleFont = 17.5f, kNfRuleLeading = 19, kNfRuleRight = 469;
 constexpr float kNfRowShort = 48, kNfRowWrapped = 68;
 constexpr float kNfRoomMinimum = kNfRoomTop + kNfRowWrapped * 3 + 10;
 using RuleRows = std::vector<std::vector<std::string>>;
@@ -337,7 +344,7 @@ using RuleRows = std::vector<std::vector<std::string>>;
 RuleRows rule_rows(const std::string& input, float width, float font = kRuleFont, float next_width = 0) {
   RuleRows rows;
   float used = 0;
-  const float gap = text_w(" / ", font);
+  const float gap = text_w(" . ", font);
   for (size_t start = 0; start < input.size();) {
     const size_t end = input.find(" . ", start);
     const auto token = input.substr(start, end - start);
@@ -367,7 +374,7 @@ void draw_room_rules(Canvas& c, const std::string& line, float x, float y, float
     auto suffix = [&] { return "+" + std::to_string(hidden); };
     auto would_use = [&] {
       float w = text_w(suffix(), font);
-      const float sep = text_w(" / ", font);
+      const float sep = text_w(" . ", font);
       for (const auto& word : last) w += text_w(word, font) + sep;
       return w;
     };
@@ -377,7 +384,7 @@ void draw_room_rules(Canvas& c, const std::string& line, float x, float y, float
   for (const auto& row : rows) {
     float px = x;
     for (const auto& word : row) {
-      if (px > x) px += text(c, " / ", px, y, font, kDim);
+      if (px > x) px += text(c, " . ", px, y, font, kDim);
       if (right - px >= 15) px += text(c, word, px, y, font, rule_colour(word), right - px);
     }
     y += leading;
@@ -402,7 +409,11 @@ RoomPanelLayout room_panel_layout(const Model& m) {
   const float top = oj ? kOjRoomTop : kNfRoomTop;
   result.join_room = join_card_room(m);
   if (result.join_room >= 0)
-    result.card_height = 61 + kRuleLeading * (int)rule_rows(m.rooms[result.join_room].card_line, 428).size();
+  {   // NF4's card: the seats and Join on the rules' own line when they fit beside it, else a line of their own
+    const Room& r = m.rooms[result.join_room];
+    const bool beside = !oj && rule_rows(r.card_line, 372 - 24 - 22.0f * std::clamp(r.size, 0, 6), kCardFont).size() <= 1;
+    result.card_height = beside ? 62 : 61 + kRuleLeading * (int)rule_rows(r.card_line, 428, kCardFont).size();
+  }
   const float limit = oj ? 366 : kNfRoomMinimum;
   const int capacity = oj ? 4 : 3;
   auto measure = [&](int first) {
@@ -429,7 +440,7 @@ RoomPanelLayout room_panel_layout(const Model& m) {
   if (result.join_room >= 0) {
     const float latest_y = kNfFooter - result.card_height - 6;
     result.card_y = std::min(result.chat_top + (m.show_chat && !m.chat.empty() ? 69.f : 39.f), latest_y);
-    result.join_button_y = result.card_y + result.card_height - 29;
+    result.join_button_y = result.card_y + result.card_height - 31;
   }
   return result;
 }
@@ -437,7 +448,8 @@ RoomPanelLayout room_panel_layout(const Model& m) {
 namespace {
 // Owner 12-11 ("stupid .. in lobby, I hate that, no .. ever"): a chat line is never cut. The tag and the name are
 // whole and the words wrap onto the rows under them (a word wider than a row splits between letters).
-constexpr float kChatCell = 22, kChatIndent = 16;
+const RGBA kName = rgb(0xFF8466);   // NF4's names in the chat
+constexpr float kChatCell = 20.5f, kChatIndent = 16;
 int chat_main(const Model& m, const std::string& name) {
   for (const auto& f : m.friends) if (f.name == name) return f.main;
   for (const auto& p : m.players) if (p.name == name) return p.main;
@@ -485,7 +497,7 @@ int lobby_chat_line(Canvas& c, const Model& m, const ChatLine& line, float left,
   if (!line.name.empty()) {
     const int main = chat_main(m, line.name);
     if (main >= 0) { face(c, main, x, y + 2, 21, line.name); x += 25; }
-    x += text(c, line.name + ": ", x, y, kChatCell, kAmber);
+    x += text(c, line.name + ": ", x, y, kChatCell, kName);
   }
   const ChatRows r = chat_rows(m, line, left, right);
   for (size_t i = 0; i < r.rows.size(); ++i)
@@ -574,9 +586,13 @@ Image panel(const Model& m) {
   const float L = X(15), R = X(434);
   // ---- Friends: three faces in frames the colour of where they are, the name, then where
   text(c, "Friends", L, Y(13), 24.5f, kGold);
-  text(c, std::to_string(m.friends.size()) + " online", R, Y(17), 17, m.skin == 1 ? kWhite : kGreen, 0, true);
+  text(c, std::to_string(m.friends.size()) + " online", R, Y(17), 17, kGreen, 0, true);
   if (!m.known) text(c, "Connecting to YouGame...", L + 4, Y(62), 19, kDim);
-  else if (m.friends.empty()) text(c, "No friends online right now.", L + 4, Y(62), 19, kDim);
+  else if (m.friends.empty()) {
+    const char* none = "No friends online right now", * how = "Join one by their code or name above";
+    text(c, none, 246 - text_w(none, 21) / 2, Y(68), 21, kSoft);
+    text(c, how, 246 - text_w(how, 16.5f) / 2, Y(94), 16.5f, kDim);
+  }
   // owner 12-04: one or two friends sit in the middle, not on the left
   const int shown_f = std::min<int>(3, (int)m.friends.size());
   const float cols[3] = {shown_f == 1 ? X(225) : shown_f == 2 ? X(155) : X(85), shown_f == 2 ? X(295) : X(225), X(364)};
@@ -624,11 +640,14 @@ Image panel(const Model& m) {
   }
   const auto layout = room_panel_layout(m);
   if (layout.rows.empty()) {
+    // the empty list keeps the shape of a room card, not a line on a bare panel
+    fill_box(c, L, kNfRoomTop, R-L, 92, 8, RGBA{kRow.r, kRow.g, kRow.b, 0.55f});
+    line_box(c, L, kNfRoomTop, R-L, 92, 8, 2.0f, RGBA{kRowEdge.r, kRowEdge.g, kRowEdge.b, 0.45f});
     text(c, m.tab == 1 ? "No rooms from friends right now." : m.known ? "No rooms open right now." : "Connecting to YouGame...",
-         L + 6, kNfRoomTop + 15, 21, kDim, R-L-12);
+         L + 14, kNfRoomTop + 13, 21, kSoft, R-L-28);
     if (m.known) {   // owner 12-08: with none open, make one (the launcher's Create room, in your own room)
       const bool on = m.area == 2 && m.focus == -2;
-      const float pw = text_w("Create a room", 21) + 34, px = L + 6, py = kNfRoomTop + 48;
+      const float pw = text_w("Create a room", 21) + 34, px = L + 12, py = kNfRoomTop + 48;
       if (on) fill_box(c, px, py, pw, 32, 16, kGold);
       else line_box(c, px, py, pw, 32, 16, 2.2f, kGold);
       text(c, "Create a room", px + 17, py + 4, 21, on ? rgb(0x1A1433) : kGold);
@@ -660,9 +679,9 @@ Image panel(const Model& m) {
     for (int n = 0; n < room_icons(r); ++n, ix += 34.f)
       room_stock(c, r.members.empty() ? -1 : r.members[n], ix, y + 7, 30);
     const float tx = room_title_x(r);
-    text(c, r.name, tx, y + 4, 23, kWhite, R - 76 - tx);
-    text(c, count, R - 12, y + 5, 23, r.in_game ? kAmber : kGreen, 0, true);
-    draw_room_rules(c, r.line, tx, y + 25, kNfRuleRight, kNfRuleFont, kNfRuleLeading, 2, L + 11);
+    text(c, r.name, tx, y + 3, 22, kWhite, R - 76 - tx);
+    text(c, count, R - 12, y + (rh - 22 * 0.78f) / 2 - 1, 22, r.in_game ? kAmber : kGreen, 0, true);
+    draw_room_rules(c, r.line, tx, y + 27, kNfRuleRight - (row.wide_rules ? 0 : 52), kNfRuleFont, kNfRuleLeading, 2, L + 11);
   }
 
   const float chat_top = layout.chat_top;
@@ -675,7 +694,17 @@ Image panel(const Model& m) {
   const int pre = std::max(0, (int)(((has_card ? layout.card_y : kNfFooter - 4) - ly) / chat_step));
   const int post = has_card ? std::max(0, (int)((kNfFooter - 12 - layout.card_y - layout.card_height) / chat_step)) : 0;
   const int total = m.show_chat ? (int)m.chat.size() : 0;
+  // The oldest line that still lets every newer one fit: rows before the card, then the rest under it (a line that wraps
+  // is never split by the card, so the two places cannot simply be added up).
   int line = chat_first_line(m, total, pre + post, L, R);
+  if (has_card) for (; line < total; ++line) {
+    int over = 0, under = 0; bool full = false;
+    for (int i = line; i < total; ++i) {
+      const int rows = lobby_chat_rows(m, m.chat[i], L, R);
+      if (!full && over + rows <= pre) over += rows; else { full = true; under += rows; }
+    }
+    if (under <= post) break;
+  }
   for (int used = 0; line < total; ++line) {   // rows before the card, then the rest after it
     const int rows = lobby_chat_rows(m, m.chat[line], L, R);
     if (used + rows > pre) break;
@@ -687,16 +716,16 @@ Image panel(const Model& m) {
     const bool themed = m.skin == 1 || m.theme_rgb != room_theme::kReference;
     const auto tone = [&](int hex) { return rgb(room_theme::tint(hex, m.theme_rgb)); };
     fill_box(c, L + 1, cy + 3, R-L, ch, 8, rgb(0x08061D, .45f));
-    fill_box(c, L, cy, R-L, ch, 8, themed ? tone(0x493888) : kCard, themed ? tone(0x282044) : kRow);
+    fill_box(c, L, cy, R-L, ch, 8, themed ? tone(0x4E3C8C) : kCard, themed ? tone(0x3E3073) : kRow);
     line_box(c, L, cy, R-L, ch, 8, 2.0f, themed ? tone(0x8272E2) : kCardEdge);
     float x = L + 13;
     if (r.host.empty()) x += text(c, "Public room open  ", x, cy + 7, 23, kAmber);   // YouGame names no host
     else {
-      x += text(c, r.host, x, cy + 7, 23, kAmber, 132);
+      x += text(c, r.host, x, cy + 7, 23, kName, 132);
       x += text(c, " is hosting ", x, cy + 7, 23, kWhite);
     }
     if (R - 13 - x > 20) text(c, r.name, x, cy + 7, 23, kWhite, R - 13 - x);
-    draw_room_rules(c, r.card_line, L + 13, cy + 35, L + 441);
+    draw_room_rules(c, r.card_line, L + 13, cy + 34, ch < 63 ? 385 - 10 - 22.0f * std::clamp(r.size, 0, 6) : L + 441, kCardFont);
     // Codex's room cards: each seat as a face. A taken seat shows its player's shared main (a blank face when it is
     // not known), an open seat an outline, laid right to left from the Join button.
     {
@@ -708,14 +737,18 @@ Image panel(const Model& m) {
         else line_box(c, fx + 3, by + 4.5f, face - 6, face - 6, 5, 1.5f, kSoft);
       }
     }
-    fill_box(c, 395, by, 72, 23, 6, themed ? tone(0x473275) : kCard, themed ? tone(0x30224E) : kRow);
-    line_box(c, 395, by, 72, 23, 6, 1.7f, themed ? tone(0x9C62F9) : kCardEdge);
-    const float jw = text_w("A Join", 21);
-    text(c, "A Join", 395 + (72-jw)/2, by + 2, 21, themed ? tone(0xE1D2FF) : kGold);
+    fill_box(c, 389, by - 1, 78, 25, 7, kJoin);   // NF4: a filled button, its label inside it
+    const float jw = text_w("A Join", 19);
+    text(c, "A Join", 389 + (78-jw)/2, by + 4, 19, kJoinText);
     ly = cy + ch + 7;
     for (; line < total; ++line) ly += chat_step * (float)lobby_chat_line(c, m, m.chat[line], L, R, ly, chat_step);
   }
-  if (m.show_chat && !total && !has_card) text(c, "Y to chat", L, ly, 21, kDim);
+  if (m.show_chat && !total && !has_card) {
+    const char* quiet = "No messages yet", * how = "Press Y to say something";
+    const float mid = (ly + kNfFooter) / 2;
+    text(c, quiet, 246 - text_w(quiet, 21) / 2, mid - 24, 21, kSoft);
+    text(c, how, 246 - text_w(how, 16.5f) / 2, mid + 4, 16.5f, kDim);
+  }
   hline(c, L, kNfFooter, R-L, kDivider);
   const int front = m.area == 1 && carousel_on(m) ? carousel_front(m) : -1;
   const char* hint = m.focus >= 0 ? "A: join. B: back to the menu." :
@@ -926,8 +959,8 @@ Image top_line(const Model& m) {
   int friends = (int)m.friends.size();
   float x = 24;
   if (m.area == 4) line_box(c, 1, 1, 446, 38, 8, 2.5f, kGold);   // the cursor: A opens the list (NC3)
-  x += text(c, std::to_string(m.online) + " playing", x, 9, 22, m.area == 4 ? kGold : kWhite);
-  if (friends > 0) { x += text(c, " . ", x, 9, 22, kSoft); text(c, std::to_string(friends) + (friends == 1 ? " friend online" : " friends online"), x, 9, 22, kWhite, 448 - x); }
+  x += text(c, std::to_string(m.online) + " playing", x, 9, 22, kGold);   // NF4: the line is gold
+  if (friends > 0) { x += text(c, " . ", x, 9, 22, kSoft); text(c, std::to_string(friends) + (friends == 1 ? " friend online" : " friends online"), x, 9, 22, kGold, 448 - x); }
   return to_gx(c);
 }
 
@@ -940,7 +973,7 @@ Image join_strip(const Model& m) {
   Canvas c(492, 112);
   const bool on = m.area == 5;
   fill_box(c, 0, 0, 492, 112, 10, kTop, kBottom);
-  line_box(c, 0, 0, 492, 112, 10, 2.5f, on ? kGold : kEdge);
+  line_box(c, 0, 0, 492, 112, 10, 4.2f, on ? kGold : kEdge);   // the panel's own edge
   const bool pass = !m.join_password_room.empty();   // owner 12-08: a room with a password asked for it
   text(c, pass ? "Room password" : "Join a friend", 16, 9, 25, kGold);
   const char* hint = on ? "A: type   START: join" : m.area == 0 ? "X / click: select" : "Up / click: select";
@@ -991,6 +1024,7 @@ void read_view(const std::string& text_json, Model* m) {
   m->theme_rgb = theme != j.end() && theme->is_number_integer() && theme->get<double>() >= 0 && theme->get<double>() <= 0xFFFFFF
                    ? theme->get<int>() : room_theme::kReference;
   m->online = j.value("online", 0);
+  g_pixel_icons = j.count("pixel_icons") && j["pixel_icons"].is_boolean() && j["pixel_icons"].get<bool>();
   m->friends.clear(); m->rooms.clear(); m->party.clear();
   for (const auto& f : j.value("friends", nlohmann::json::array()))
     if (f.is_object()) {

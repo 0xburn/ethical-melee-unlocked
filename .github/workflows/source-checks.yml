@@ -26,6 +26,7 @@ jobs:
         run: |
           python port/tests/online_menu_test.py
           python port/tests/slippi_agent_lock_test.py
+          python port/tests/slippi_account_store_test.py
           python port/tests/ranked_setup_text_test.py
       - name: Check crash report tools
         run: |

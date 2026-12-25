@@ -1247,7 +1247,7 @@ void boot_setup() {
     std::fprintf(g_state_trace, "retrace,cpu,ram,aram,events\n");
   }
   ram = (uint8_t*)std::calloc(ppc::RAM_SIZE + 64, 1);
-  aram = (uint8_t*)std::calloc(0x01000000, 1);
+  aram = (uint8_t*)std::calloc(ARAM_BYTES, 1);   // the console's 16 MB, and the room above it (file_heap_give_room)
   ax::set_memory({rd16, rd32, wr16, wr32, aram, 0x01000000});
   ax::set_voice_trace(std::getenv("MELEE_TRACE_AX_SFX") ? trace_ax_voice
                                                         : nullptr);
@@ -2788,10 +2788,17 @@ static void title_demo_fit(ppc::Context&) {
 // game's own lbDvd_800174E8, lowest load score first, until it fits. Nothing the game holds is freed;
 // a released file is read again when it is asked for. preloadCache is at 80432078, its 80 entries at
 // +0xAC, 0x1C bytes each (raw data descriptor at +0x10, the data address at the descriptor's +4).
+static bool file_heap_give_room(uint32_t handle, uint32_t need, bool test);
+static void file_heap_show(uint32_t handle);
 static void preload_make_room(ppc::Context& c) {
   constexpr uint32_t kEntries = 0x80432078u + 0xACu, kEntrySize = 0x1Cu, kCount = 80u;
   const uint32_t handle = c.r[3], need = (c.r[4] + 31u) & ~31u;
   if (!try_ptr(handle, 16) || need == 0) return;
+  file_heap_show(handle);
+  // MELEE_TEST_FILE_ROOM (tests only, hidden runs): that file heap goes on above the console's memory from its first file.
+  // Its number: which of the six (0x80431EE8 on); 5 is the one the fighters' and stages' files go through.
+  static const int test_room = [] { const char* v = host::test_env::getenv("MELEE_TEST_FILE_ROOM"); return v && options.no_gc_adapter ? std::atoi(v) : -1; }();
+  if (test_room >= 0 && handle == 0x80431EE8u + 16u * (uint32_t)test_room) file_heap_give_room(handle, need, true);
   auto snap = guest_heap_trace::inspect(handle, heap_trace_read32);
   if (!snap.complete) return;
   // MELEE_TEST_PRELOAD_SQUEEZE (tests only, hidden runs): act as though the heap were full, to show
@@ -2827,6 +2834,7 @@ static void preload_make_room(ppc::Context& c) {
   if (released == 0 && test_full) return;
   log("heap: %08X had no room for %u bytes; released %u file(s) read ahead and never used, largest gap now %u", handle, need, released,
       snap.largest_gap);
+  if (snap.complete && snap.largest_gap < need) file_heap_give_room(handle, need, false);
 }
 // The same stop, should it still happen (a disc with larger files of the 26, a stage too large): one
 // line with the heap that had no room and the title demo's draw, so a report names the cause. At the
@@ -2884,6 +2892,7 @@ constexpr uint32_t kExtraEnd = ppc::RAM_BASE + ppc::RAM_SIZE;
 // Whether any cell of the heap (free or in use) still lies in the piece. A heap the game destroyed
 // and created again over its arena no longer lists it, and the piece can be handed out again.
 bool extra_piece_in_use(const ExtraPiece& p, uint32_t heaps, uint32_t count) {
+  if (p.heap >= ppc::RAM_BASE) return rd32(p.heap + 8u) == p.end;   // a file heap's (file_heap_give_room): until its handle is made anew
   if (p.heap >= count) return false;
   uint32_t size = 0, lists[2] = {};
   if (!heap_trace_read32(heaps + p.heap * 12u, size) || !heap_trace_read32(heaps + p.heap * 12u + 4u, lists[0]) ||
@@ -2898,6 +2907,89 @@ bool extra_piece_in_use(const ExtraPiece& p, uint32_t heaps, uint32_t count) {
   return false;
 }
 }  // namespace
+
+// The file heaps (lbmemory.c) are one range each, filled with whole fighter, stage and effect files. A mod disc's larger
+// files can need more than such a heap holds: ACE 2.0.0's Classic, whose introduction shows four fighters, stopped with
+// `memp_kouho` (reports 45bb9213, 20ef9f69). The heap is then carried on above the console's memory: a block that belongs to
+// nobody covers the memory between its end and the new part, and the heap's end moves there. The game's own code then finds,
+// counts and frees in it as in any heap. The allocator takes the tightest gap, so nothing that fits below goes up there first
+// unless it fits better, and a heap that never runs out is never touched.
+namespace {
+constexpr uint32_t kFileRoom = 0x00800000u, kConsoleAram = 0x01000000u, kLbMemory = 0x804318B0u, kLbFreeEntries = kLbMemory + 0x62Cu, kLbCount = kLbMemory + 0x630u;
+static_assert(ARAM_BYTES == kConsoleAram + kFileRoom);
+// Where a heap that was carried on ends: in the console's ARAM (addresses from 0) or in its memory.
+uint32_t file_room_end(uint32_t handle) { return rd32(handle + 4u) < ppc::RAM_BASE ? ARAM_BYTES : kExtraEnd; }
+struct FileRoom { uint32_t handle, end, bridge; uint32_t hidden_link; };   // hidden_link: where the bridge hangs, while it is taken out
+std::vector<FileRoom> g_file_rooms;
+FileRoom* file_room_of(uint32_t handle) {
+  for (size_t i = 0; i < g_file_rooms.size(); ++i) {
+    FileRoom& f = g_file_rooms[i];
+    if (f.handle != handle) continue;
+    if (rd32(handle + 8u) == file_room_end(handle) || (f.hidden_link && rd32(handle + 8u) == f.end)) return &f;
+    g_file_rooms.erase(g_file_rooms.begin() + (std::ptrdiff_t)i);   // the game made this heap anew
+    return nullptr;
+  }
+  return nullptr;
+}
+}  // namespace
+static bool file_heap_give_room(uint32_t handle, uint32_t need, bool test) {
+  const uint32_t lo = rd32(handle + 4u), hi = rd32(handle + 8u), end = file_room_end(handle), start = end - kFileRoom;
+  const bool in_aram = lo < ppc::RAM_BASE;
+  if (hi <= lo || need > kFileRoom || file_room_of(handle) || (in_aram ? hi > kConsoleAram : lo < 0x80003000u || hi > kExtraBase)) return false;
+  if (in_aram)   // one heap at a time has the room above the console's ARAM
+    for (const FileRoom& f : g_file_rooms) if (rd32(f.handle + 4u) < ppc::RAM_BASE && rd32(f.handle + 8u) == ARAM_BYTES) return false;
+  uint32_t heaps = 0, count = 0;
+  if (!heap_trace_read32(0x804D7360u, heaps) || !heap_trace_read32(0x804D7364u, count)) return false;
+  g_extra_pieces.erase(std::remove_if(g_extra_pieces.begin(), g_extra_pieces.end(),
+                                      [&](const ExtraPiece& p) { return !extra_piece_in_use(p, heaps, count); }),
+                       g_extra_pieces.end());
+  for (const ExtraPiece& p : g_extra_pieces) if (!in_aram && p.end > start) return false;   // the space is taken
+  const uint32_t entry = rd32(kLbFreeEntries);
+  if (!try_ptr(entry, 12)) return false;
+  uint32_t link = handle + 12u, from = hi;
+  if (test) from = lo;
+  for (int guard = 0; rd32(link) && guard < 0x400; ++guard) {
+    const uint32_t block = rd32(link);
+    if (test) from = rd32(block + 4u) + rd32(block + 8u);   // the test leaves no room below
+    link = block;
+  }
+  wr32(kLbFreeEntries, rd32(entry));
+  wr32(entry, 0); wr32(entry + 4u, from); wr32(entry + 8u, start - from);
+  wr32(link, entry);
+  wr32(kLbCount, rd32(kLbCount) + 1u);
+  wr32(handle + 8u, end);
+  if (!in_aram) g_extra_pieces.push_back({start, end, handle});
+  g_file_rooms.push_back({handle, hi, entry, 0});
+  log("heap: the files' memory %08X (%u bytes) was full (%u bytes asked); it goes on above the console's %s at %08X%s", handle,
+      hi - lo, need, in_aram ? "ARAM" : "memory", start, test ? " (test)" : "");
+  return true;
+}
+// Compaction moves blocks down over the gaps before them, a slice at a time from an alarm. It must not see the block between the
+// two parts, nor what lies past it: they are taken out before it starts and hung back at the heap's next use.
+static void file_heap_hide(ppc::Context& c) {
+  const uint32_t handle = c.r[3];
+  if (!try_ptr(handle, 16)) return;
+  file_heap_show(handle);
+  FileRoom* f = file_room_of(handle);
+  if (!f) return;
+  uint32_t link = handle + 12u;
+  for (int guard = 0; rd32(link) && rd32(link) != f->bridge && guard < 0x400; ++guard) link = rd32(link);
+  if (rd32(link) != f->bridge) return;
+  wr32(link, 0);
+  wr32(handle + 8u, f->end);
+  f->hidden_link = link;
+}
+static void file_heap_show(uint32_t handle) {
+  if (g_file_rooms.empty()) return;
+  FileRoom* f = file_room_of(handle);
+  if (!f || !f->hidden_link) return;
+  uint32_t link = handle + 12u;   // the last block below may have changed
+  for (int guard = 0; rd32(link) && guard < 0x400; ++guard) link = rd32(link);
+  wr32(link, f->bridge);
+  wr32(handle + 8u, file_room_end(handle));
+  f->hidden_link = 0;
+}
+static void file_heap_used(ppc::Context& c) { if (!g_file_rooms.empty() && try_ptr(c.r[3], 16)) file_heap_show(c.r[3]); }
 
 bool grow_object_heap(uint32_t heap, uint32_t bytes) {
   uint32_t heaps = 0, count = 0, size = 0, free_list = 0;
@@ -3091,8 +3183,26 @@ void install_mod_disc_guards() {
   ppc::add_entry_hook(0x80388220u, report_figatree_stop);
   ppc::add_entry_hook(0x80085560u, fighter_item_count_guard);
 }
+// pl_800411C4 ends a player's combo records at his fighter's step. A fighter of no player (the 20XX Hack Pack's victory screen
+// shows one as player 63) has none, and the lookup stopped the game at player.c:102 (reports 71c159de, edf03001, 5510a125).
+// Only a number the lookup would stop at is changed: to player 0 with "sub-fighter", for which the function reads and does
+// nothing; the six real players go on as they did.
+static void combo_end_of_no_player(ppc::Context& c) {
+  // MELEE_TEST_NO_PLAYER (tests only, hidden runs): the first call comes for player 63.
+  static bool test = host::test_env::getenv("MELEE_TEST_NO_PLAYER") && options.no_gc_adapter;
+  if (test) { test = false; c.r[3] = 63u; }
+  if (c.r[3] < 6u) return;
+  static bool said = false;
+  if (!said) { said = true; log("mods: a fighter of no player (%u) has no combo record to end", c.r[3]); }
+  c.r[3] = 0u; c.r[4] = 1u;
+}
+void install_player_guard() { ppc::add_entry_hook(0x800411C4u, combo_end_of_no_player); }
 // Every disc: the preloader's full heap (preload_make_room).
-void install_preload_room() { ppc::add_entry_hook(0x80014FC8u, preload_make_room); }
+void install_preload_room() {
+  ppc::add_entry_hook(0x80014FC8u, preload_make_room);
+  ppc::add_entry_hook(0x8001529Cu, file_heap_hide);   // compaction
+  for (uint32_t uses : {0x800150F0u, 0x80014F7Cu, 0x80014EECu}) ppc::add_entry_hook(uses, file_heap_used);   // free, count, destroy
+}
 void install_audio_pacing() {
   if (ppc::Fn previous = ppc::set_hook(0x80019894u, pad_queue_count_paced)) g_pad_queue_count = previous;
   else log("audio: frame-wait pacing not installed (lb_80019894 not found)");

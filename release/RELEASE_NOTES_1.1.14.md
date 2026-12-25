@@ -15,4 +15,6 @@ Linux: download `MeleeUnlocked-1.1.14-linux-x86_64.tar.gz`, extract it, and run 
 - **Controller setup:** on other controllers, push the stick while one of its boxes waits and it is taken. The controller picture shows whole labels, and the arrows point the right way.
 - **Settings search:** with no controller plugged in, it took one letter and then left the box.
 - **Scaled screens:** with display scaling on in Windows, the game now sees the screen's real size, wide screens included. A window size you picked is now in real pixels, so it can look smaller than before.
+- **Crash in Classic with ACE (Static Recomp):** the game stopped when a match's introduction needed more memory for its fighters than the disc sets aside. It now gets that memory.
+- **Crash on the victory screen with the 20XX Hack Pack (Static Recomp).**
 - **Menus and launcher:** text that was cut off, off centre or overlapping is fixed in the settings and in the launcher.

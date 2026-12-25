@@ -3414,6 +3414,7 @@ static int melee_main(int argc, char** argv) {
   install_css_background_hook();
   host::install_audio_pacing();
   host::install_preload_room();
+  host::install_player_guard();
   host::install_console_clock();
   host::install_language_override();
   host::install_low_poly_fighters();

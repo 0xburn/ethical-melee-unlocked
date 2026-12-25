@@ -1888,6 +1888,7 @@ void stock(HDC dc, int character, int x, int y, int px, const std::wstring& name
     for (wchar_t c : name) if (iswalnum(c)) { first = towupper(c); break; }
     if (first) {
       HFONT f = make_font(std::max(9, px * 11 / 20), FW_BOLD, L"Segoe UI");
+#ifdef _WIN32
       // The letter's own shape in the disc's middle: GDI centres its line, a pixel low (owner 12-25).
       HGDIOBJ old = SelectObject(dc, f); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255));
       TEXTMETRICW tm{}; GLYPHMETRICS gm{}; const MAT2 one{{0, 1}, {0, 0}, {0, 0}, {0, 1}};
@@ -1900,6 +1901,9 @@ void stock(HDC dc, int character, int x, int y, int px, const std::wstring& name
         RECT r = rc(x, y, S(px), S(px)); DrawTextW(dc, &first, 1, &r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
       }
       SelectObject(dc, old); DeleteObject(f);
+#else
+      text(dc, std::wstring(1, first), rc(x, y, S(px), S(px)), f, RGB(255, 255, 255), DT_CENTER | DT_VCENTER | DT_SINGLELINE); DeleteObject(f);
+#endif
     }
     return;
   }

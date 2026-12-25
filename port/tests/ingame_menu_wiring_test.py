@@ -64,6 +64,7 @@ struct Options {
   int overlay_style=0, overlay_palettes[1]{};
   bool settings_custom_color_enabled=false;
   float settings_custom_color[3]{};
+  int esc_key=0;   // Settings > Game > Esc key: 0 opens Settings, 1 asks to quit, 2 quits at once
 } options;
 static bool g_settings_custom_color_enabled, g_hud_match, g_hud_fight;
 static int g_settings_palette;
@@ -233,6 +234,19 @@ int main() {
   state={}; state.practice_open=true; signin=false; frame(); CHECK(state.practice_open);
   state={}; state.practice_open=true; signin=true; frame(); CHECK(!state.practice_open && !state.menu_open && !state.open);
   signin=false; state={}; frame();
+  // Esc key setting, in game: 1 asks and a second Esc quits, 2 quits at once; under the app Esc never quits.
+  app=false; options.esc_key=1; escape_pressed=true; frame(); settle();
+  CHECK(state.menu_open && state.menu_quit && !state.open && exits==0); focused("##confirm_quit");
+  escape_pressed=true; frame(); CHECK(exits==1);
+  exits=0; state={}; frame(); options.esc_key=2; escape_pressed=true; frame();
+  CHECK(exits==1 && !state.menu_open && !state.open);
+  exits=0;
+  for (int choice : {1,2}) {
+    app=true; state={}; frame(); options.esc_key=choice; escape_pressed=true; frame(); settle();
+    CHECK(exits==0 && state.menu_open && !state.menu_quit);
+    escape_pressed=true; frame(); CHECK(exits==0);
+  }
+  app=false; options.esc_key=0; state={}; frame();
   ImGui::DestroyContext();
   std::printf("in-game menu: %d checks; real ImGui Right/Enter/KeypadEnter/pad A, safe Settings return, stale-state reset, activation log order\n",checks);
 }

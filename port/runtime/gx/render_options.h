@@ -396,10 +396,15 @@ struct RenderOptions {
   int warmup_watch = 1;
   static int& live_warmup_watch() { static int value = 1; return value; }
   // room_watch: the room's match while watching on the room's character select: 0 in its own window,
-  // this game's window left as it is (the default, as before 0.9.218), 1 a small window over this
-  // game (picture in picture), 2 big, with this game in the small window.
-  int room_watch = 0;
-  static int& live_room_watch() { static int value = 0; return value; }
+  // this game's window left as it is (the default from 0.9.218 to 1.1.13), 1 a small window over this
+  // game (picture in picture), 2 big, with this game in the small window, 3 as large as this game and
+  // over it (the default, owner 12-24), picture in picture one press away. Saved as room_watch_2: the old
+  // key held 0 for everyone who never chose, which reads as 3.
+  int room_watch = 3;
+  static int& live_room_watch() { static int value = 3; return value; }
+  // The small window's border: thickness 0 none, 1 thin, 2 medium, 3 thick, and its colour (pip_border_colour()).
+  int pip_border = 0, pip_border_colour = 0;
+  static std::atomic<int>& live_pip_border() { static std::atomic<int> value{0}; return value; }   // thickness | colour << 4
   int warmup_pip_size = 1;
   static int& live_warmup_pip_size() { static int value = 1; return value; }
   int warmup_pip_corner = 4;

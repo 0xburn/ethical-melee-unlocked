@@ -58,6 +58,7 @@
 #include "sim_work.h"
 #include "early_input.h"
 #include "window.h"
+#include "pip_move.h"
 #include "send_logs.h"
 #include "mouse_menu.h"
 #include "cursor_idle.h"   // window_sdl.inl (Linux) hides the pointer after a rest
@@ -125,6 +126,8 @@ std::atomic<bool> g_capturing{false};   // a control rebind is waiting for its k
 MessageCallback g_on_message;
 std::atomic<bool> g_ui_capture{false};
 std::atomic<uint16_t> g_ui_withheld{0};
+std::atomic<bool> g_watch_cover{false};         // the room's match lies over this game (window_watch_cover)
+std::atomic<bool> g_watch_cover_pressed{false};
 std::atomic<bool> g_text_input{false};   // window_set_text_input
 // MELEE_TEST_KEYBOARD_PAD=1 (hidden tests): posted key messages play the keyboard's pad as in a window in front.
 bool posted_keys_play() {
@@ -374,7 +377,8 @@ UINT pip_message() {
   static const UINT m = RegisterWindowMessageW(L"MeleeUnlocked.PictureInPicture");
   return m;
 }
-int g_pip = 0;   // 0 as it was, 1 small, 2 big
+int g_pip = 0;   // 0 as it was, 1 small, 2 big, 3 over the room's game (big, that game as it is under it)
+std::atomic<int> g_pip_look{-1};         // the small window's border, as the game that opened us says: thickness | colour << 4
 bool g_pip_no_focus = false;   // the room's match window: never takes the focus from the game in Training
 std::atomic<int> g_pip_answer{-1};   // the other window's answer: the mode it has taken
 std::atomic<int> g_spectate_choice{-1};   // the match window's view chosen at its corner, -1 none new
@@ -388,7 +392,60 @@ std::atomic<bool> g_pip_selected{false}; // picked with the controller (Practice
 std::atomic<uint64_t> g_view_score{0}, g_view_score_tick{0};   // what the room's match window shows (packed)
 LONG_PTR g_pip_style = 0, g_pip_exstyle = 0;
 WINDOWPLACEMENT g_pip_place{sizeof(WINDOWPLACEMENT)};
+// The glide between full size and the small place (host/pip_move.h), stepped once a frame by window_pump on the window's own
+// thread. The renderer hears of a size change once, at the end that is large (its picture stays that size meanwhile).
+struct PipGlide { bool on = false; pip_move::Box from, to; double aspect = 4.0 / 3.0; double start = 0; int steps = 0, worst_step = 0; double worst = 0, last = 0; };
+PipGlide g_glide;
+std::atomic<bool> g_glide_on{false};
+RECT glide_rect(const pip_move::Box& b) {
+  return RECT{(LONG)std::lround(b.x), (LONG)std::lround(b.y), (LONG)std::lround(b.x + b.w), (LONG)std::lround(b.y + b.h)};
+}
+void glide_end(HWND h) {
+  if (!g_glide.on) return;
+  const RECT r = glide_rect(g_glide.to);
+  const bool grew = g_glide.to.w * g_glide.to.h > g_glide.from.w * g_glide.from.h;
+  g_glide.on = false; g_glide_on.store(false);
+  SetWindowRgn(h, nullptr, FALSE);
+  g_client_w = grew ? r.right - r.left : 0; g_client_h = grew ? r.bottom - r.top : 0;   // WM_SIZE tells the renderer unless it has it
+  SetWindowPos(h, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+  RECT c{}; GetClientRect(h, &c);
+  if (c.right != g_client_w || c.bottom != g_client_h) {
+    g_client_w = c.right; g_client_h = c.bottom;
+    if (g_on_resize && g_client_w > 0 && g_client_h > 0) g_on_resize(g_client_w, g_client_h);
+  }
+  log("window: picture in picture glided %s to %ldx%ld at %ld,%ld: %d steps in %.0f ms, longest %.1f ms (step %d)", grew ? "up" : "down", r.right - r.left,
+      r.bottom - r.top, r.left, r.top, g_glide.steps, (now_seconds() - g_glide.start) * 1000, g_glide.worst * 1000, g_glide.worst_step);
+}
+void glide_step(HWND h) {
+  if (!g_glide.on) return;
+  const double now = now_seconds(), t = (now - g_glide.start) / pip_move::kSeconds;
+  if (g_glide.steps && now - g_glide.last > g_glide.worst) { g_glide.worst = now - g_glide.last; g_glide.worst_step = g_glide.steps; }
+  g_glide.last = now; ++g_glide.steps;
+  if (t >= 1.0) { glide_end(h); return; }
+  const pip_move::Step s = pip_move::step(g_glide.from, g_glide.to, g_glide.aspect, t);
+  const RECT w = glide_rect(s.window), v = glide_rect(s.shown);
+  HRGN region = CreateRectRgn(v.left - w.left, v.top - w.top, v.right - w.left, v.bottom - w.top);
+  if (region && !SetWindowRgn(h, region, FALSE)) DeleteObject(region);   // Windows owns it once set
+  SetWindowPos(h, nullptr, w.left, w.top, w.right - w.left, w.bottom - w.top,
+               SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS | SWP_NOREDRAW);
+}
+void glide_to(HWND h, const RECT& to, bool animate) {
+  if (g_glide.on) glide_end(h);
+  RECT from{}; GetWindowRect(h, &from);
+  if (!animate || EqualRect(&from, &to) || from.right <= from.left || from.bottom <= from.top) {
+    SetWindowPos(h, nullptr, to.left, to.top, to.right - to.left, to.bottom - to.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    return;
+  }
+  const auto box = [](const RECT& r) { return pip_move::Box{(double)r.left, (double)r.top, (double)(r.right - r.left), (double)(r.bottom - r.top)}; };
+  g_glide = {}; g_glide.from = box(from); g_glide.to = box(to); g_glide.aspect = window_picture_aspect();
+  g_glide.on = true; g_glide_on.store(true);
+  // Growing: the match is drawn at its full size from the first step, while the window is still small.
+  if (g_glide.to.w * g_glide.to.h > g_glide.from.w * g_glide.from.h && g_on_resize) g_on_resize(to.right - to.left, to.bottom - to.top);
+  g_glide.start = now_seconds();
+  glide_step(h);
+}
 void pip_apply(HWND h, int mode, bool mute, bool no_focus) {
+  if (g_glide.on) glide_end(h);
   // Never shows a window that is not showing (hidden test runs stay hidden).
   const LONG_PTR visible = GetWindowLongPtrW(h, GWL_STYLE) & WS_VISIBLE;
   if (mode && !g_pip) {
@@ -408,7 +465,7 @@ void pip_apply(HWND h, int mode, bool mute, bool no_focus) {
     SetWindowLongPtrW(h, GWL_STYLE, WS_POPUP | WS_THICKFRAME | visible);
     SetWindowLongPtrW(h, GWL_EXSTYLE, ((g_pip_exstyle | WS_EX_TOOLWINDOW | (no_focus ? WS_EX_NOACTIVATE : 0)) & ~(LONG_PTR)WS_EX_APPWINDOW));
     SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
-  } else if (mode == 2) {
+  } else if (mode == 2 || mode == 3) {
     SetWindowLongPtrW(h, GWL_STYLE, WS_POPUP | visible);
     SetWindowLongPtrW(h, GWL_EXSTYLE, g_pip_exstyle | (no_focus ? WS_EX_NOACTIVATE : 0));
     SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
@@ -421,7 +478,7 @@ void pip_apply(HWND h, int mode, bool mute, bool no_focus) {
                       g_pip_place.rcNormalPosition.bottom - g_pip_place.rcNormalPosition.top, SWP_NOZORDER | SWP_NOACTIVATE);
     SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED);
   }
-  if (mode != was) log("window: picture in picture %s%s", mode == 1 ? "small" : mode == 2 ? "big" : "off", mode && mute ? " (sound off)" : "");
+  if (mode != was) log("window: picture in picture %s%s", mode == 1 ? "small" : mode == 2 ? "big" : mode == 3 ? "over the room's game" : "off", mode && mute ? " (sound off)" : "");
   audio_set_page_volume(mode && mute ? 0 : 100);
 }
 
@@ -478,6 +535,12 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   // wParam +8: the other window's answer (the mode it took); else a request, answered to the window
   // in lParam once it is done (so that window moves this one only after it saved where it was).
   if (m == pip_message()) {
+    if (w & 16384) {   // the room's game says where this window goes, gliding there or at once
+      const auto at = [l](int i) { return (LONG)(short)(uint16_t)((uint64_t)l >> (16 * i)); };
+      glide_to(h, RECT{at(0), at(1), at(2), at(3)}, (w & 32768) != 0);
+      return 0;
+    }
+    if (w & 65536) { g_pip_look.store((int)l); return 0; }   // the small window's border, changed in the room's game
     if (w & 4096) {   // the room's match window: the stocks and percent it shows now
       g_view_score.store((uint64_t)l);
       g_view_score_tick.store(GetTickCount64());
@@ -807,6 +870,7 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     case WM_KEYUP: { std::lock_guard<std::mutex> lock(g_keys_mutex); if (w < 256) g_keys[w] = false; return 0; }
     case WM_SIZE:
+      if (g_glide.on) return 0;   // gliding: the picture keeps its size, Windows scales it (glide_end tells the renderer)
       if (w == SIZE_MINIMIZED) host::log("window: minimized");
       if (w != SIZE_MINIMIZED) {
         // SetWindowRgn/show may send WM_SIZE with unchanged dimensions. Once a
@@ -1177,6 +1241,14 @@ void window_send_pip(void* window, int mode, bool mute) {
 }
 
 int window_pip_answer() { return g_pip_answer.load(); }
+void window_send_pip_place(void* window, const long box[4], bool glide) {
+  uint64_t packed = 0;
+  for (int i = 0; i < 4; ++i) packed |= (uint64_t)(uint16_t)(int16_t)std::clamp(box[i], -32768l, 32767l) << (16 * i);
+  if (window) PostMessageW((HWND)window, pip_message(), (WPARAM)(16384 | (glide ? 32768 : 0)), (LPARAM)packed);
+}
+void window_send_pip_look(void* window, int look) { if (window) PostMessageW((HWND)window, pip_message(), (WPARAM)65536, (LPARAM)look); }
+int window_pip_look() { return g_pip_look.load(); }
+bool window_gliding() { return g_glide_on.load(); }
 
 void window_send_spectate_view(void* window, int view) {
   if (window) PostMessageW((HWND)window, pip_message(), (WPARAM)(64 | ((view & 3) << 8)), 0);
@@ -1328,6 +1400,8 @@ constexpr UINT kCursorRefresh = WM_APP + 7;
 void window_input_capture(bool capture) {
   if (g_ui_capture.exchange(capture) != capture && g_hwnd) PostMessageW(g_hwnd, kCursorRefresh, capture ? 1 : 0, 0);
 }
+void window_watch_cover(bool on) { g_watch_cover.store(on, std::memory_order_relaxed); if (!on) g_watch_cover_pressed.store(false); }
+bool window_take_watch_cover_press() { return g_watch_cover_pressed.exchange(false); }
 void window_withhold_buttons(uint16_t mask) { g_ui_withheld.store(mask, std::memory_order_relaxed); }
 bool window_ui_gamecube_pad(PadState& pad) { std::lock_guard<std::mutex> lock(g_ui_pad_mutex); pad = g_ui_pad; return g_ui_gamecube; }
 bool window_ui_pads(PadState pads[4], PadState navigation_pads[4]) {
@@ -1373,6 +1447,7 @@ void window_pump() {
   // Renderer startup on its worker (a Vulkan prewarm pumps between pipelines): the window's own thread
   // is answering the messages meanwhile (window_responsive).
   if (off_window_thread()) return;
+  if (g_hwnd) glide_step(g_hwnd);
   if (yougame::stdio_bridge() && yougame::shortcuts::commands.take_settings()) g_escape_press.store(true);
   {
     std::lock_guard<std::mutex> lock(g_keys_mutex);
@@ -1597,6 +1672,10 @@ void window_responsive(const std::function<void()>& work) { work(); }
 void* window_native() { return nullptr; }
 void window_set_pip(int, bool) {}
 void window_send_pip(void*, int, bool) {}
+void window_send_pip_place(void*, const long*, bool) {}
+void window_send_pip_look(void*, int) {}
+int window_pip_look() { return -1; }
+bool window_gliding() { return false; }
 int window_pip_answer() { return -1; }
 void* window_of_process(uint32_t) { return nullptr; }
 void window_send_spectate_view(void*, int) {}
@@ -2969,6 +3048,19 @@ struct UiSnapshot {
         !replay_viewing() && !host::g_meleevs_battle.load(std::memory_order_relaxed)) {
       const uint16_t remove = dpad == 1 ? 0x0007u : 0x000Fu;  // Up is 0x0008.
       for (int i = 0; i < 4; ++i) pads[i].button &= static_cast<uint16_t>(~remove);
+    }
+    // The room's match lies over this game (picture in picture's full size): a press would act on a character select nobody
+    // sees, so none reaches it. B or Z, new, brings the picture in picture. L and R stay (held together: the warm-up).
+    if (g_watch_cover.load(std::memory_order_relaxed) && !g_ui_capture.load()) {
+      static bool held = true;
+      bool now_held = false;
+      for (int i = 0; i < 4; ++i) {
+        if (pads[i].err == 0 && (pads[i].button & (0x0200 | 0x0010))) now_held = true;
+        pads[i].button &= (uint16_t)~0x1F1Fu;
+        pads[i].stick_x = pads[i].stick_y = 0;
+      }
+      if (now_held && !held) g_watch_cover_pressed.store(true);
+      held = now_held;
     }
     // Buttons the overlay holds from the game (window_withhold_buttons), after the overlay's copy.
     // A plugin's withheld buttons (plugin API 2 withhold_buttons) go the same way, but only outside a match (owner 12-12:

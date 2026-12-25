@@ -5388,10 +5388,12 @@ void* launch_arena_viewer(const std::string& path) {
   cmd += L" --replay-dir " + quote((live.parent_path() / L"viewer").wstring());
   if (hidden) cmd += L" --log-file " + quote((live.parent_path() / (live.stem().wstring() + L".log")).wstring());
   // Test: MELEE_TEST_VIEWER_SHOTS=1 gives the viewer its overlay (the view selector) and pictures.
-  if (host::test_env::getenv("MELEE_TEST_VIEWER_SHOTS")) {
+  // A number above 1: that many frames between them (a picture holds a frame for about 50 ms, so timings want them rare).
+  if (const char* shots = host::test_env::getenv("MELEE_TEST_VIEWER_SHOTS")) {
     std::error_code ec;
     std::filesystem::create_directories(live.parent_path() / L"viewer", ec);
-    cmd += L" --pc-settings --window 1280x720 --capture-every 60 --capture " +
+    const int every = std::atoi(shots) > 1 ? std::atoi(shots) : 60;
+    cmd += L" --pc-settings --window 1280x720 --capture-every " + std::to_wstring(every) + L" --capture " +
            quote((live.parent_path() / L"viewer" / (live.stem().wstring() + L"-shot.ppm")).wstring());
   }
   STARTUPINFOW si{};

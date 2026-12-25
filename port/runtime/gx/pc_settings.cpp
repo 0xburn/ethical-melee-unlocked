@@ -673,6 +673,23 @@ static const char* kPortSourceNames[kPortSourceCount] = {
   "HID Pad 1", "HID Pad 2", "HID Pad 3", "HID Pad 4"
 };
 
+// The picture in picture border's colours (Settings > Game), by their saved number.
+static constexpr int kPipBorderColours = 8;
+static const char* const kPipBorderNames[kPipBorderColours] = {"White", "Gold", "Purple", "Blue", "Teal", "Green", "Red", "Black"};
+static const ImU32 kPipBorderInk[kPipBorderColours] = {IM_COL32(240, 242, 248, 255), IM_COL32(233, 180, 76, 255), IM_COL32(150, 90, 245, 255),
+                                                       IM_COL32(72, 132, 255, 255), IM_COL32(46, 200, 200, 255), IM_COL32(64, 200, 104, 255),
+                                                       IM_COL32(232, 62, 70, 255), IM_COL32(8, 9, 14, 255)};
+
+// The room's match on the select and the small window's border (their own function: the big chain is at the compiler's limit).
+static bool load_pip_option(RenderOptions& options, const std::string& key, const std::string& value) {
+  const int v = std::atoi(value.c_str());
+  if (key == "room_watch") { const int was = std::clamp(v, 0, 2); options.room_watch = was ? was : 3; return true; }   // files up to 1.1.13
+  if (key == "room_watch_2") { options.room_watch = std::clamp(v, 0, 3); return true; }
+  if (key == "pip_border") { options.pip_border = std::clamp(v, 0, 3); return true; }
+  if (key == "pip_border_colour") { options.pip_border_colour = std::clamp(v, 0, kPipBorderColours - 1); return true; }
+  return false;
+}
+
 static int port_source_to_combo(const host::PortSource& s) {
   switch (s.kind) {
     case host::DeviceKind::Keyboard:  return 1;
@@ -2823,7 +2840,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
       else if (key == "warmup_panel_style") options.warmup_panel_style = std::clamp(std::atoi(value.c_str()), 0, 2);
       else if (key == "warmup_turn_instant") options.warmup_turn_instant = value == "1";
       else if (key == "warmup_watch") options.warmup_watch = std::clamp(std::atoi(value.c_str()), 0, 2);
-      else if (key == "room_watch") options.room_watch = std::clamp(std::atoi(value.c_str()), 0, 2);
+      else if (load_pip_option(options, key, value)) {}
       else if (key == "warmup_pip_size") options.warmup_pip_size = std::clamp(std::atoi(value.c_str()), 0, 2);
       else if (key == "warmup_pip_corner") options.warmup_pip_corner = std::clamp(std::atoi(value.c_str()), 0, 4);
       else if (key == "warmup_pip_cx") options.warmup_pip_cx = std::clamp((float)std::atof(value.c_str()), 0.0f, 1.0f);
@@ -3156,6 +3173,7 @@ void load_pc_settings(RenderOptions& options, int& volume) {
   RenderOptions::live_warmup_turn_instant() = options.warmup_turn_instant;
   RenderOptions::live_warmup_watch() = options.warmup_watch;
   RenderOptions::live_room_watch() = options.room_watch;
+  RenderOptions::live_pip_border().store(options.pip_border | options.pip_border_colour << 4);
   RenderOptions::live_warmup_pip_size() = options.warmup_pip_size;
   RenderOptions::live_warmup_pip_corner() = options.warmup_pip_corner;
   RenderOptions::live_warmup_pip_cx().store(options.warmup_pip_cx);
@@ -4761,7 +4779,7 @@ static void draw_spectate_view_selector() {
   static const char* const kNames[3] = {"STANDARD", "LAB VIEW", "LIGHT"};
   ImGuiIO& io = ImGui::GetIO();
   const float w = io.DisplaySize.x, h = io.DisplaySize.y;
-  if (w <= 0 || h <= 0) return;
+  if (w <= 0 || h <= 0 || host::window_gliding()) return;
   practice_menu::font_ensure();
   const double now = ImGui::GetTime();
   static double shown_at = now, moved_at = -10.0;
@@ -4780,21 +4798,30 @@ static void draw_spectate_view_selector() {
   // Test: MELEE_TEST_SPECTATE_ACTION=<button>@<seconds>: that button of the list (1 WARM UP, 2 PICTURE IN
   // PICTURE, 3 FULL SIZE) pressed once, that long after the window first showed that button.
   static int test_action = -2, action_secs = 0;
+  static std::string test_more;
   static double laid_at = -1.0;
   if (test_action == -2) {
     test_action = -1;
-    if (const char* t = host::test_env::getenv("MELEE_TEST_SPECTATE_ACTION"))
+    if (const char* t = host::test_env::getenv("MELEE_TEST_SPECTATE_ACTION")) {
       if (std::sscanf(t, "%d@%d", &test_action, &action_secs) != 2) test_action = -1;
+      if (const char* more = std::strchr(t, ',')) test_more = more + 1;   // "2@5,3@4": one after the other
+    }
   }
   if (test_action > 0) {
     // 1 and 2 are on the big window and on the room's match in its own window; 3 on the small one.
     const int pip_mode = host::window_pip_mode();
-    const bool layout_for_it = test_action == 3 ? pip_mode == 1 : pip_mode == 2 || (pip_mode == 0 && host::options.spectate_owner != 0);
+    const bool layout_for_it = test_action == 3 ? pip_mode == 1 : pip_mode >= 2 || (pip_mode == 0 && host::options.spectate_owner != 0);
     if (layout_for_it && laid_at < 0.0) laid_at = now;
     if (layout_for_it && now - laid_at >= action_secs) {
       host::window_report_spectate_action(test_action);
       host::log("spectate: test: button %d pressed", test_action);
       test_action = -1;
+      laid_at = -1.0;
+      if (!test_more.empty()) {
+        if (std::sscanf(test_more.c_str(), "%d@%d", &test_action, &action_secs) != 2) test_action = -1;
+        const size_t comma = test_more.find(',');
+        test_more = comma == std::string::npos ? std::string() : test_more.substr(comma + 1);
+      }
     }
   }
   ImDrawList* dl = ImGui::GetForegroundDrawList();
@@ -4867,24 +4894,28 @@ static void draw_spectate_view_selector() {
   host::window_set_hot_rect(0, 0, 0, 0);
   const float u = std::clamp(h / 720.0f, 0.8f, 3.0f);
   // Laid out big by the room's game (picture in picture's big half): its buttons under the views.
-  const bool big = host::window_pip_mode() == 2;
+  const bool big = host::window_pip_mode() >= 2;
   // The room's match in its own window (the default) has the same two buttons: picture in picture and
   // the warm-up are a click away, never forced.
   const bool buttons = big || host::options.spectate_owner != 0;
   // The room's match in its own window: Picture in picture + warm up stays on screen (it never fades, owner 11-28),
   // bottom left: one click and the match goes small while this player warms up against a pro.
-  if (host::options.spectate_owner != 0 && host::window_pip_mode() == 0) {
-    const char* label = "PICTURE IN PICTURE + WARM UP";
+  // Over the player's own game (3): picture in picture beside it, with the controller's button for it.
+  float next_x = 10.0f * u;
+  const int laid = host::window_pip_mode();
+  for (int which = laid == 3 ? 0 : 1; which < 2 && host::options.spectate_owner != 0 && (laid == 0 || laid == 3); ++which) {
+    const char* label = which == 0 ? "PICTURE IN PICTURE (B)" : "PICTURE IN PICTURE + WARM UP";
     const float text_px = 13.0f * u, pad = 8.0f * u;
     const float bw = practice_menu::text_width(text_px, label) + pad * 2, bh = text_px + pad * 1.6f;
-    const float x0 = 10.0f * u, y0 = h - bh - 10.0f * u;
+    const float x0 = next_x, y0 = h - bh - 10.0f * u;
+    next_x += bw + 8.0f * u;
     const bool hover = mouse_in && io.MousePos.x >= x0 && io.MousePos.x < x0 + bw && io.MousePos.y >= y0 && io.MousePos.y < y0 + bh;
     dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), hover ? IM_COL32(60, 46, 12, 240) : dark, 6.0f * u);
     dl->AddRect(ImVec2(x0, y0), ImVec2(x0 + bw, y0 + bh), gold, 6.0f * u, 0, 1.5f);
     practice_menu::text(dl, x0 + pad, y0 + bh * 0.5f - text_px * 0.55f, text_px, gold, label, 0.0f, false);
     if (hover && ImGui::IsMouseClicked(0)) {
-      host::window_report_spectate_action(4);
-      host::log("spectate: PICTURE IN PICTURE + WARM UP pressed");
+      host::window_report_spectate_action(which == 0 ? 2 : 4);
+      host::log("spectate: %s pressed", label);
     }
     {
       static bool logged = false;
@@ -4916,7 +4947,21 @@ static void draw_small_window_grip() {
   if (mode == 1 && last_mode != 1) small_since = now;
   last_mode = mode;
   if (mode != 1 || w <= 0 || h <= 0) return;
+  // The player's own border (off unless chosen) comes in once the window has arrived.
+  static double arrived = 0.0;
+  if (small_since == now || host::window_gliding()) arrived = now;
+  if (host::window_gliding()) return;
   const bool picked = host::window_selected();
+  const int look = host::window_pip_look() >= 0 ? host::window_pip_look() : RenderOptions::live_pip_border().load();
+  if (const int thick = look & 15; thick > 0 && !picked) {
+    const float in = std::clamp((float)(now - arrived) / 0.15f, 0.0f, 1.0f);
+    const float px = std::max(1.0f, std::round(std::min(w, h) / 288.0f * (thick == 1 ? 2.0f : thick == 2 ? 4.0f : 7.0f)));
+    const ImU32 ink = kPipBorderInk[std::clamp(look >> 4, 0, kPipBorderColours - 1)];
+    const ImU32 col = (ink & ~IM_COL32_A_MASK) | ((ImU32)(255 * in) << IM_COL32_A_SHIFT);
+    ImDrawList* edge = ImGui::GetForegroundDrawList();
+    edge->AddRectFilled(ImVec2(0, 0), ImVec2(w, px), col); edge->AddRectFilled(ImVec2(0, h - px), ImVec2(w, h), col);
+    edge->AddRectFilled(ImVec2(0, px), ImVec2(px, h - px), col); edge->AddRectFilled(ImVec2(w - px, px), ImVec2(w, h - px), col);
+  }
   const bool show = now - small_since < 7.0 || host::window_hovered_recently() || host::window_moving() || picked;
   static float a = 0.0f;
   a += ((show ? 1.0f : 0.0f) - a) * std::min(1.0f, io.DeltaTime * 8.0f);
@@ -6113,7 +6158,8 @@ static bool write_settings_file_impl(const SettingsState& state, const RenderOpt
        << "\nkeep_search " << options.keep_search << "\nsearch_banner " << options.search_banner
        << "\nwarmup_turn_instant " << (options.warmup_turn_instant ? 1 : 0)
        << "\nwarmup_watch " << options.warmup_watch
-       << "\nroom_watch " << options.room_watch
+       << "\nroom_watch_2 " << options.room_watch
+       << "\npip_border " << options.pip_border << "\npip_border_colour " << options.pip_border_colour
        << "\nwarmup_pip_size " << options.warmup_pip_size
        << "\nwarmup_pip_corner " << options.warmup_pip_corner
        << "\nwarmup_pip_cx " << options.warmup_pip_cx << "\nwarmup_pip_cy " << options.warmup_pip_cy
@@ -12591,8 +12637,9 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         static const char* const kCorner[] = {"Top right", "Bottom right", "Bottom left", "Top left", "Right side bar"};
         // The room's match while you watch on the room's character select: in its own window (your game
         // as it is), picture in picture, or big with your game small.
-        static const char* const kRoomWatch[] = {"Its own window (your game stays as it is)", "Picture in picture (small window over your game)",
-                                                 "Big, your game in the small window"};
+        static const char* const kRoomWatch[] = {"Full size over your game (B: picture in picture)", "Picture in picture (small window over your game)",
+                                                 "Big, your game in the small window", "Its own window (your game stays as it is)"};
+        static const int kRoomWatchValue[] = {3, 1, 2, 0};
         {
           // Screenshot tooling (MELEE_SETTINGS_SCROLL_TO=room_watch): these rows stay in view (the page
           // puts its remembered place back after it opens, so once is not enough here).
@@ -12600,16 +12647,18 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           if (target && std::strcmp(target, "room_watch") == 0) ImGui::SetScrollHereY(0.3f);
         }
         ImGui::SetNextItemWidth(300.0f);
-        if (settings_combo("Arena: the room's match on the character select", &options.room_watch, kRoomWatch, 3)) {
+        int room_watch = 0;
+        for (int i = 0; i < 4; ++i) if (kRoomWatchValue[i] == options.room_watch) room_watch = i;
+        if (settings_combo("Arena: the room's match on the character select", &room_watch, kRoomWatch, 4)) {
+          options.room_watch = kRoomWatchValue[std::clamp(room_watch, 0, 3)];
           RenderOptions::live_room_watch() = options.room_watch;
           changed = true;
         }
         if (ImGui::IsItemHovered())
-          ImGui::SetTooltip("%s", settings_lang::text("Waiting for your turn on the room's character select, the room's match opens in its own\n"
-                            "window and your game stays as it is. Picture in picture puts the match in a small window\n"
-                            "over your game instead; Big fills the screen with the match and makes your game small.\n"
-                            "PICTURE IN PICTURE on the match window (or A on that button in the side bar) switches\n"
-                            "for the wait you are in."));
+          ImGui::SetTooltip("%s", settings_lang::text("Waiting for your turn on the room's character select, the room's match fills your game's\n"
+                            "window. B or Z on your controller, or PICTURE IN PICTURE on the match, moves it into a\n"
+                            "small window over your game; FULL SIZE brings it back. The choice holds for the wait you\n"
+                            "are in; here you set how each wait starts. On Linux and Mac the match has its own window."));
         ImGui::SetNextItemWidth(300.0f);
         if (settings_combo("Arena: the room's match while you're away", &options.warmup_watch, kWatch, 3)) {
           RenderOptions::live_warmup_watch() = options.warmup_watch;
@@ -12634,6 +12683,10 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           RenderOptions::live_warmup_pip_cw().store(0.0f);
           changed = true;
         }
+        static const char* const kBorder[] = {"None", "Thin", "Medium", "Thick"};
+        bool border_changed = settings_combo("Small window border", &options.pip_border, kBorder, 4);
+        if (options.pip_border > 0) border_changed |= settings_combo("Border colour", &options.pip_border_colour, kPipBorderNames, kPipBorderColours);
+        if (border_changed) { RenderOptions::live_pip_border().store(options.pip_border | options.pip_border_colour << 4); changed = true; }
         static const char* const kView[] = {"Standard", "Lab view", "Light (simple shapes, cheapest)"};
         ImGui::SetNextItemWidth(300.0f);
         if (settings_combo("Arena: the room's match view", &options.spectate_view, kView, 3)) {

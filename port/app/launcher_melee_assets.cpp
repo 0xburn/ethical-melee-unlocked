@@ -174,18 +174,29 @@ void load() {
           break;
         }
       }
-      Image& sh = g_font.sheet; sh.w = 1024; sh.h = 288; sh.bgra.assign((size_t)sh.w * sh.h, 0);
+      Image& sh = g_font.sheet; sh.w = 1024; sh.h = 9 * kGlyphRows; sh.bgra.assign((size_t)sh.w * sh.h, 0);
       for (int g = 0; g < 287; ++g) {
-        const uint8_t* d = pixels.data() + (size_t)g * 512; const int ox = (g % 32) * 32, oy = (g / 32) * 32;
+        const uint8_t* d = pixels.data() + (size_t)g * 512; const int ox = (g % 32) * 32, oy = (g / 32) * kGlyphRows;
         for (int tile = 0; tile < 16; ++tile) for (int r = 0; r < 8; ++r) for (int c = 0; c < 8; ++c) {
           const uint8_t b = d[tile * 32 + r * 4 + c / 2]; const uint32_t v = (uint32_t)(((c & 1) ? (b & 15) : (b >> 4)) * 17);
           sh.bgra[(size_t)(oy + (tile / 4) * 8 + r) * sh.w + ox + (tile % 4) * 8 + c] = v << 24 | 0xFFFFFFu;
         }
       }
+      // The disc's cells end three rows under the line, through the tails of p, q and y: at the launcher's sizes they
+      // read as cut off (owner 12-25). The stems go on for four rows, y's along its own slope.
+      for (const char c : {'p', 'q', 'y'}) {
+        const Glyph& gl = g_font.glyph[(unsigned char)c]; if (gl.index < 0) continue;
+        const int ox = (gl.index % 32) * 32, oy = (gl.index / 32) * kGlyphRows;
+        for (int k = 0; k < kGlyphRows - 32; ++k) for (int x = 0; x < 32; ++x) {
+          const double from = x + (c == 'y' ? 0.7 * (k + 1) : 0.0); const int a = (int)from; const double t = from - a;
+          auto at = [&](int i) { return i < 32 ? (double)(sh.bgra[(size_t)(oy + 31) * sh.w + ox + i] >> 24) : 0.0; };
+          sh.bgra[(size_t)(oy + 32 + k) * sh.w + ox + x] = (uint32_t)std::lround(at(a) * (1 - t) + at(a + 1) * t) << 24 | 0xFFFFFFu;
+        }
+      }
       int inked_letters = 0;
       for (const char* p = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"; *p; ++p) {
         const Glyph& gl = g_font.glyph[(unsigned char)*p]; if (gl.index < 0) continue;
-        const int ox = (gl.index % 32) * 32, oy = (gl.index / 32) * 32; bool any = false;
+        const int ox = (gl.index % 32) * 32, oy = (gl.index / 32) * kGlyphRows; bool any = false;
         for (int y = 0; y < 32 && !any; ++y) for (int x = 0; x < 32; ++x) if ((sh.bgra[(size_t)(oy + y) * sh.w + ox + x] >> 24) > 128) { any = true; break; }
         inked_letters += any;
       }

@@ -13,6 +13,7 @@
 #include "user_texture.h"
 #include "practice_menu.h"
 #include "host_skin.h"
+#include "ui_text.h"
 
 #include "host.h"
 #include "practice_cpu.h"
@@ -243,8 +244,7 @@ void text(ImDrawList* dl, float x, float y, float px, uint32_t color, const char
 void center_char(ImDrawList* dl, float cx, float cy, float px, uint32_t color, char c) {
   const char s[2] = {c, 0};
   if (!font_ready() || g_font.glyph[(unsigned char)c].index < 0) {
-    const ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(px * 0.82f, FLT_MAX, 0, s);
-    dl->AddText(nullptr, px * 0.82f, ImVec2(cx - sz.x * 0.5f, cy - sz.y * 0.5f), color, s);
+    gx::ui_text::draw_centred(dl, ImGui::GetFont(), px * 0.82f, ImVec2(cx, cy), color, s);
     return;
   }
   const Glyph& g = g_font.glyph[(unsigned char)c];

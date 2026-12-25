@@ -275,13 +275,18 @@ void draw(HWND w,HDC dc){
     auto r=rect(x,y,a,32);
     bool hover=hot==(int)hits.size();
     hits.push_back({r,run});
+    // The title in the button's middle, its capitals on the middle line (owner 12-25: it stood at the left edge).
+    auto in_middle=[&](const W& s,int size,COLORREF color){
+      const int room=a-16, wide=std::min(room,MulDiv(skin::melee_width(dc,w,s,size),96,g_dpi));
+      label(s,x+(a-wide)/2,y+16-(int)std::lround(size*.78*.5),wide+2,color,size);
+    };
     if(classic && selected) {
       if(!launcher::melee_look::button(dc,r,C_PLAY_HI,C_PLAY_LO,C_BTN_BORDER,true))box(x,y,a,32,C_BTN,6,C_ACC_HI);
-      label(title,x+11,y+9,a-16,C_PLAY_TEXT,17);
+      in_middle(title,17,C_PLAY_TEXT);
     }
     else {
       box(x,y,a,32,hover||selected?p.raised:surface,7,selected?p.accent:hover?p.line:surface);
-      label(title,x+11,y+9,a-16,selected||hover?ink:muted,16);
+      in_middle(title,16,selected||hover?ink:muted);
     }
   };
   box(0,0,width+1,height+1,p.page);
@@ -351,12 +356,12 @@ void draw(HWND w,HDC dc){
       const COLORREF win=p.ok, loss=RGB(255,112,124);
       int wins=0,losses=0,net=0; for(auto& r:data.results){wins+=r.result==L"win";losses+=r.result==L"loss";if(r.change!=INT_MIN)net+=r.change;}
       if(!data.results.empty()){
-        label(L"Ranked singles",left,y,200,ink,20);
+        label(L"Ranked singles",left,y+8,200,ink,20);
         W sum=std::to_wstring(wins)+L"W  "+std::to_wstring(losses)+L"L   "+(net>0?L"+":L"")+std::to_wstring(net)+L" over the last "+std::to_wstring(data.results.size());
-        detail_text(sum,left+170,y+2,right-left-330,muted);
+        detail_text(sum,left+170,y+7,right-left-330,muted);
       }
-      button(L"Open my replays",right-150,y-4,150,[]{close();select_tab(3);});
-      y+=40;
+      button(L"Open my replays",right-150,y,150,[]{close();select_tab(3);});
+      y+=44;
       auto local_time=[](const W& at)->W{   // "2026-12-11 00:52" (UTC) -> "Dec 11, 5:52 PM" here
         int Y=0,M=0,D=0,h=0,m=0; if(swscanf(at.c_str(),L"%d-%d-%d%*[ T]%d:%d",&Y,&M,&D,&h,&m)<5)return at;
         std::tm u{}; u.tm_year=Y-1900;u.tm_mon=M-1;u.tm_mday=D;u.tm_hour=h;u.tm_min=m;
@@ -511,7 +516,7 @@ void draw(HWND w,HDC dc){
           // Owner 12-14 ("alignment and centering needs to be better"): the arrows on the value's line, the value
           // centred between them, the bar centred under it.
           const int ax0=end-126, ax1=end-10, mid_w=ax1-ax0-20, vy=r.choices?yy+15:yy+9;
-          label(L"<",ax0,vy,12,p.accent);label(L">",ax1-8,vy,12,p.accent);
+          label(L"<",ax0,vy+2,12,p.accent);label(L">",ax1-8,vy+2,12,p.accent);
           { RECT rc=rect(ax0+14,vy-1,mid_w-8,19);auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,ink);
             DrawTextW(dc,value.c_str(),-1,&rc,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_END_ELLIPSIS|DT_NOPREFIX);SelectObject(dc,old); }
           if(!r.choices){

@@ -275,6 +275,17 @@ inline HidBindings b0xx_firmware4_bindings() {
   b.mask[(size_t)BindAction::A] = 1u << 0;  b.mask[(size_t)BindAction::B] = 1u << 1;
   return b;
 }
+// A GameCube adapter in PC mode (hidpad_gc_adapter): X A B Y L R -- Z -- Start -- -- D-pad up right down left.
+inline HidBindings gc_adapter_bindings() {
+  HidBindings b{};
+  b.mask[(size_t)BindAction::X] = 1u << 0;  b.mask[(size_t)BindAction::A] = 1u << 1;
+  b.mask[(size_t)BindAction::B] = 1u << 2;  b.mask[(size_t)BindAction::Y] = 1u << 3;
+  b.mask[(size_t)BindAction::L] = 1u << 4;  b.mask[(size_t)BindAction::R] = 1u << 5;
+  b.mask[(size_t)BindAction::Z] = 1u << 7;  b.mask[(size_t)BindAction::Start] = 1u << 9;
+  b.mask[(size_t)BindAction::DUp] = 1u << 12;   b.mask[(size_t)BindAction::DRight] = 1u << 13;
+  b.mask[(size_t)BindAction::DDown] = 1u << 14; b.mask[(size_t)BindAction::DLeft] = 1u << 15;
+  return b;
+}
 // A Frame1 on its own firmware in DInput mode ("Frame1 Dinput", hid_pad.h): the button order of its
 // maker's pico-rectangle HID report, A B X Y Start, three unused, D-pad left right down up, Z R L.
 // The analog sliders carry the trigger travel; these bits are the full presses.

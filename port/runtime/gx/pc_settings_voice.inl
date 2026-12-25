@@ -17,8 +17,9 @@ static void voice_meter(float level, int threshold, bool open_mic) {
     draw->AddLine(ImVec2(x, at.y - 2), ImVec2(x, at.y + height + 2), IM_COL32(255, 210, 60, 255), 2.0f);
   }
   ImGui::Dummy(ImVec2(width, height));
-  ImGui::SameLine();
-  ImGui::TextUnformatted(open_mic ? (over ? "Signal: sending" : "Signal: below threshold") : "Signal");
+  const char* const state = open_mic ? (over ? "Signal: sending" : "Signal: below threshold") : "Signal";
+  settings_same_line(open_mic ? "Signal: below threshold" : state);   // room for the longer one, so it never jumps
+  ImGui::TextUnformatted(settings_lang::text(state));
 }
 
 // Who is talking, while voice chat runs: a small list in the bottom-left corner (clear of the damage
@@ -93,7 +94,7 @@ static bool settings_voice_chat() {
       if (settings_widgets::Selectable(d.name.c_str(), d.id == v.device)) { v.device = d.id; changed = true; }
     settings_end_combo();
   }
-  ImGui::SameLine();
+  settings_same_line("Refresh");
   if (settings_widgets::Button("Refresh")) listed = false;
 
   const char* modes[] = {"Push to talk", "Open mic"};

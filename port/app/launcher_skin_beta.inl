@@ -222,10 +222,11 @@ void beta_rooms(HDC dc, const launcher::yglobby::Data& d, double rt, double rb) 
   }
   hline(dc, kRoomsL + 1, rt + 59, kRoomsW - 2, P.soft_page);
   // Join belongs to the room directory, not to the public conversation.
-  const double jy = rt + 69, jx = kRoomsL + kRoomsW - 77;
+  const double join_w = std::max(57.0, mw(dc, L"Join", 15) * 96.0 / dpi() + 20);   // a longer word in another language has its margins too
+  const double jy = rt + 69, jx = kRoomsL + kRoomsW - 20 - join_w;
   box(dc, kRoomsL + 15, jy, kRoomsW - 30, 32, 7, &P.page, &P.line_strong);
   // The same Melee plate as Create room (owner 12-08: the outlined Join did not match the other buttons).
-  frame_button(dc, jx, jy + 3, 57, 26, L"Join", 15, A_JOIN_CODE);
+  frame_button(dc, jx, jy + 3, join_w, 26, L"Join", 15, A_JOIN_CODE);
   if (g_code) {
     // While the divider is dragged the box hides and its words are drawn (owner 12-08: the moving box left trails by
     // Join), as a dragged chat window's box does; it comes back where the drag ends.

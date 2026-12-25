@@ -92,6 +92,15 @@ bool hidpad_haybox_dinput(int slot);
 // A B0XX on its own firmware 4.x (hid_pad.cpp: Arduino Leonardo, signed axes, buttons 1-20).
 bool hidpad_b0xx_firmware4(int slot);
 
+// A GameCube controller adapter whose switch is on PC (Mayflash and its relatives: one HID pad per socket). All of
+// them send the triggers on Rx/Ry, the C-stick on Rz (left/right) and Z (up/down), and the buttons as X A B Y L R,
+// one unused, Z, one unused, Start, two unused, D-pad up right down left. Known by id: an official pad's triggers rest at 30 to 36 of 255
+// (reports 10-10 and 11-24), and a socket's first report can come before its controller's, so neither can be told from it.
+inline bool gc_adapter_pc_mode(unsigned vendor, unsigned product) {
+  return (vendor == 0x0079 && product >= 0x1843 && product <= 0x1847) || (vendor == 0x341A && product == 0x05F7);
+}
+bool hidpad_gc_adapter(int slot);
+
 // A Frame1 on its own firmware in DInput mode (Mod Y held on plug-in) names itself "Frame1 Dinput".
 // It is not HayBox: its maker's public pico-rectangle firmware ("HID with triggers", which it grew
 // from) publishes X and Y for the control stick, Z and Rx for the C-stick, two Sliders for the

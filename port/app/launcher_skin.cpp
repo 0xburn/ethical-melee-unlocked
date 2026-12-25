@@ -320,7 +320,10 @@ std::wstring fill(const wchar_t* english, const std::wstring& a) {
 int text_w(HDC dc, HFONT f, const std::wstring& s0) { const std::wstring s = L10(s0); HGDIOBJ o = SelectObject(dc, f); SIZE z{}; GetTextExtentPoint32W(dc, s.c_str(), (int)s.size(), &z); SelectObject(dc, o); return z.cx; }
 int tx(HDC dc, const std::wstring& s0, double x, double y, HFONT f, COLORREF c, double maxw = 0, UINT align = DT_LEFT) {
   const std::wstring s = L10(s0);
-  const int w = text_w(dc, f, s);
+  int w = text_w(dc, f, s);
+  // Too long for its room: the next smaller size when the whole text fits in that, before it is cut with "...".
+  if (maxw > 0 && w > X(maxw) && (f == g_f13 || f == g_f12))
+    for (HFONT less : {g_f12, g_f11}) if (less != f && text_w(dc, less, s) <= X(maxw)) { f = less; w = text_w(dc, f, s); y += 0.5; break; }
   RECT r{X(x), X(y), maxw > 0 ? X(x + maxw) : X(x) + w + 2, X(y) + X(40)};
   HGDIOBJ o = SelectObject(dc, f); SetBkMode(dc, TRANSPARENT); SetTextColor(dc, c);
   DrawTextW(dc, s.c_str(), -1, &r, align | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS); SelectObject(dc, o);
@@ -491,7 +494,7 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
     const double lh = 78, lw = lh * g_logo_w / g_logo_h;
     draw_art(dc, g_logo, g_logo_w, g_logo_h, X((sw - lw) / 2), X(11), X(lw), X(lh));
     start = 98;
-  } else mt(dc, L"Melee Unlocked", 22, 17, 25, RGB(242, 242, 242));
+  } else mt(dc, L"Melee Unlocked", 22, 17, 25, RGB(242, 242, 242), g_compact ? 152 : 0);   // clear of the edge beside a page
   // The Beta switch and Stage Builder's "Opponent stages" switch sit under the pages, 42 each.
   const double beta_h = (g_beta_toggle ? 42 : 0) + (g_sb_downloads_toggle ? 42 : 0);
   // Reserve the account and footer first. The four secondary rows use 90% spacing.
@@ -605,8 +608,9 @@ void sidebar(HDC dc, const launcher::yglobby::Data& d, int H, double sw = 216) {
       mt(dc, L"Sign in", 61, my + 10.9, 19, RGB(255, 255, 255), 120 + o);
       tx(dc, L"Getting a code...", 61, my + 26.5, g_f12, P.dim, 130 + o);
     } else {
-      mt(dc, L"Sign in", 61, my + 10.9, 19, RGB(255, 255, 255), 120 + o);
-      tx(dc, cs == launcher::yglobby::CodeSignIn::kFailed && !text.empty() ? text : std::wstring(L"with a YouGame code"), 61, my + 26.5, g_f12, cs == launcher::yglobby::CodeSignIn::kFailed ? kAmber : P.dim, 130 + o);
+      const double tx0 = o < 0 ? 54 : 61;   // the narrow sidebar beside a page: the line needs the room
+      mt(dc, L"Sign in", tx0, my + 10.9, 19, RGB(255, 255, 255), 120 + o);
+      tx(dc, cs == launcher::yglobby::CodeSignIn::kFailed && !text.empty() ? text : std::wstring(L"with a YouGame code"), tx0, my + 26.5, g_f12, cs == launcher::yglobby::CodeSignIn::kFailed ? kAmber : P.dim, 199 + o - tx0);
     }
     hit(R(12, my, 191 + o, 50.5), A_SIGN_IN);
   }
@@ -714,6 +718,7 @@ void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
   // the queues and your rank
   fill_box(dc, 244, 80, page_right() - 244, 130, 10, P.raised);
   const wchar_t* q[3] = {L"Play unranked", L"Play ranked", L"Play 2v2"};
+  double queue_y[3] = {};   // the rows whose count shows (drawn with the rank, whose width it stops at)
   // YouGame has not listed this release yet (it refuses its modes until it does): the way to the one it lists, in
   // place of the queue counts, which are not this release's (owner 11-29: "make the message clearer ... and a
   // rollback to previous version button").
@@ -721,7 +726,7 @@ void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
   for (int i = 0; i < 3; ++i) {
     const double y = 92 + 37 * i;
     frame_button(dc, 264, y, 190, 32, q[i], 21, A_QUEUE, i, busy);
-    if (d.known && listed.version.empty()) { icon(dc, i == 2 ? I_FRIEND : I_PEOPLE, 468, y + 8.5, 15, P.text2); tx(dc, fill(L"{} in queue", std::to_wstring(d.waiting[i])), 488, y + 7.5, g_f13, P.text2); }
+    if (d.known && listed.version.empty()) { icon(dc, i == 2 ? I_FRIEND : I_PEOPLE, 468, y + 8.5, 15, P.text2); queue_y[i] = y; }
   }
   if (!listed.version.empty()) {
     const std::wstring older(listed.version.begin(), listed.version.end());
@@ -749,6 +754,12 @@ void play_page(HDC dc, const launcher::yglobby::Data& d, double bottom) {
     const double bx = page_right() - 16 - tw - 16 - 76, by = 80 + (130 - 76) / 2.0;
     launcher::yglobby::draw_tier_badge(dc, t, X(bx), X(by), X(76));
     const double x = bx + 92;
+    // Who waits, up to the badge: a longer language has only the number beside its picture (German ran under the badge).
+    for (int i = 0; i < 3; ++i) if (queue_y[i] > 0) {
+      const std::wstring n = std::to_wstring(d.waiting[i]), line = fill(L"{} in queue", n);
+      const double room = bx - 6 - 488;
+      tx(dc, text_w(dc, g_f12, line) <= X(room) ? line : n, 488, queue_y[i] + 7.5, g_f13, P.text2, room);
+    }
     tx(dc, l1, x, top, g_f15, c1);
     if (big) { tx(dc, std::to_wstring(d.me.rating), x, top + 17, g_f30, P.text); if (!l3.empty()) tx(dc, l3, x, top + 54.5, g_f12, P.dim, tw); }
     else tx(dc, l3, x, top + 24, g_f12, P.dim, tw);

@@ -3069,7 +3069,17 @@ void launch_game_now() {
 }
 
 void set_iso(const std::string& path) {
-  g_iso = path; set_text(g_iso_edit, g_iso);
+  g_iso = path;
+  {   // the box is for reading: a path longer than it keeps its start and its file's name, not a cut letter
+    wchar_t shown[MAX_PATH * 4] = {}; wcsncpy_s(shown, widen(g_iso).c_str(), _TRUNCATE);
+    RECT r{}; GetClientRect(g_iso_edit, &r);
+    if (HDC dc = r.right > 40 ? GetDC(g_iso_edit) : nullptr) {
+      const HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(g_iso_edit, WM_GETFONT, 0, 0));
+      PathCompactPathW(dc, shown, (UINT)(r.right - 8));
+      SelectObject(dc, old); ReleaseDC(g_iso_edit, dc);
+    }
+    SetWindowTextW(g_iso_edit, shown);
+  }
   launcher::melee_assets::set_disc(g_iso);
   launcher::skin::repaint();
   EnableWindow(g_play_btn, !g_iso.empty() && !g_playing && !g_building);

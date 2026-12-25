@@ -272,6 +272,9 @@ bool restart_without_streamline() {
 }
 
 bool init(const std::wstring& exe_dir, bool load_frame_generation) {
+  // Test runs: each start has NVIDIA's updater look for new DLSS files, and in hidden runs those processes never ended
+  // (1,890 left after an afternoon of captures, 12-25).
+  if (host::test_env::getenv("MELEE_NO_STREAMLINE")) { host::log("dlss: Streamline not loaded (MELEE_NO_STREAMLINE)"); return false; }
   const char* force_fault = std::getenv("MELEE_SL_TEST_DEVICE_FAULT");   // tests the fallback below
   const std::wstring writable = writable_dir(exe_dir);
   g_fault_note = writable + L"/streamline-faulted.txt";

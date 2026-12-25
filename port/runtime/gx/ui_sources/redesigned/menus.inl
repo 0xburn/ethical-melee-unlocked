@@ -3468,10 +3468,7 @@ inline bool draw_main_menu(ImDrawList* dl, const theme::Fonts& fonts, MenuAnimSt
         theme::Type at = theme::role(fonts, theme::Role::Label, u, 15.0f);
         at.font = theme::pick_font(fonts.b700);
         at.tracking = 0.0f;
-        const float aw = ms::measure_type(at, "A");
-        const float acap = theme::cap_height(at.font, at.px);
-        theme::draw_text(dl, at, ImVec2(std::round(cx_btn - aw * 0.5f), std::round(rmid + acap * 0.5f)),
-                         tok::signal(row_a), "A");
+        theme::draw_text(dl, at, theme::ink_centred(at, ImVec2(cx_btn, rmid), "A"), tok::signal(row_a), "A");
       }
     };
 
@@ -4918,9 +4915,8 @@ inline void draw_sss(ImDrawList* dl, const theme::Fonts& fonts, assets::DiscAsse
         dl->AddCircleFilled(ac, ar, tok::signal_ink(ca), 24);
         theme::Type at = theme::role(fonts, theme::Role::Label, u, 13.0f);
         at.font = theme::pick_font(fonts.b700);
-        const float aw = ms::measure_type(at, "A");
-        theme::draw_text(dl, at, ImVec2(std::round(ac.x - aw * 0.5f), std::round(ac.y + theme::cap_height(at.font, at.px) * 0.5f)),
-                         tok::signal(ca), "A");
+        at.tracking = 0.0f;
+        theme::draw_text(dl, at, theme::ink_centred(at, ac, "A"), tok::signal(ca), "A");
       } else if (icon == 29) {
         const theme::Type mt = theme::role(fonts, theme::Role::Mono, u, 11.0f);
         const char* sub_tag = "LEGAL ONLY";

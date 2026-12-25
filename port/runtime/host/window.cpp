@@ -2060,7 +2060,10 @@ void apply_known_box_layout(int idx) {
   }
   if (std::memcmp(&g_hid_bindings[idx], &generic, sizeof generic) != 0 &&
       std::memcmp(&g_hid_bindings[idx], &before_hat, sizeof before_hat) != 0) return;
-  if (hidpad_b0xx_firmware4(idx)) {
+  if (hidpad_gc_adapter(idx)) {
+    g_hid_bindings[idx] = gc_adapter_bindings();
+    host::log("hid pad %d: %s, using the GameCube adapter layout", idx + 1, name.c_str());
+  } else if (hidpad_b0xx_firmware4(idx)) {
     g_hid_bindings[idx] = b0xx_firmware4_bindings();
     host::log("hid pad %d: %s, using the B0XX firmware 4.x layout", idx + 1, name.c_str());
   } else if (lower.find("vjoy") != std::string::npos) {

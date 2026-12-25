@@ -41,6 +41,7 @@ struct Surface {
 
 // ---------------------------------------------------------------- the font
 // The glyph sheet at one cell size and colour (area-averaged down from 32 px cells), kept for reuse.
+int rows_of(int cell) { return (cell * ma::kGlyphRows + 31) / 32; }   // a glyph's drawn height: the cell and the tails under it
 struct Sheet { int cell = 0; COLORREF color = 0; Surface s; };
 std::list<Sheet> g_sheets;
 Sheet* sheet(int cell, COLORREF color) {
@@ -48,13 +49,13 @@ Sheet* sheet(int cell, COLORREF color) {
     if (it->cell == cell && it->color == color) { g_sheets.splice(g_sheets.begin(), g_sheets, it); return &g_sheets.front(); }
   const ma::Font& f = ma::font(); if (!f.ok) return nullptr;
   Sheet sh; sh.cell = cell; sh.color = color;
-  const int W = 32 * cell, H = 9 * cell;   // 32 glyphs across, 9 rows
+  const int ch = rows_of(cell), W = 32 * cell, H = 9 * ch;   // 32 glyphs across, 9 rows
   if (!sh.s.make(W, H)) return nullptr;
   const double scale = 32.0 / cell;
   const uint32_t r = GetRValue(color), g = GetGValue(color), b = GetBValue(color);
   for (int y = 0; y < H; ++y)
     for (int x = 0; x < W; ++x) {
-      const double sx0 = x * scale, sx1 = (x + 1) * scale, sy0 = y * scale, sy1 = (y + 1) * scale;
+      const double sx0 = x * scale, sx1 = (x + 1) * scale, top = (double)(y / ch) * ma::kGlyphRows, sy0 = top + (y % ch) * scale, sy1 = std::min(top + ma::kGlyphRows, sy0 + scale);
       double sum = 0, area = 0;
       for (int sy = (int)sy0; sy < (int)std::ceil(sy1) && sy < f.sheet.h; ++sy)
         for (int sx = (int)sx0; sx < (int)std::ceil(sx1) && sx < f.sheet.w; ++sx) {
@@ -160,27 +161,28 @@ bool draw_line(HDC dc, const std::wstring& s, RECT r, HFONT size_from, COLORREF 
   int y = r.top;
   if (fmt & DT_VCENTER) y = r.top + (r.bottom - r.top - cell) / 2 + cell / 16;   // the letters' middle on the line's middle
   else if (fmt & DT_BOTTOM) y = r.bottom - cell;
+  const int tall = rows_of(cell);
   const ma::Font& f = ma::font(); const double sc = cell / 32.0;
   const BLENDFUNCTION bf{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
   if (skew != 0) {   // a slanted title: the line drawn upright, then each row slid right by its height over the baseline
     const double lean = std::tan(skew * 3.14159265358979 / 180.0);
     const int pad = (int)std::ceil(cell * lean) + 2, W = (int)std::ceil(w) + 2;
     Surface up, sl;
-    if (!up.make(W, cell) || !sl.make(W + pad, cell)) { up.free(); sl.free(); return false; }
-    std::fill(up.px, up.px + (size_t)W * cell, 0u); std::fill(sl.px, sl.px + (size_t)(W + pad) * cell, 0u);
+    if (!up.make(W, tall) || !sl.make(W + pad, tall)) { up.free(); sl.free(); return false; }
+    std::fill(up.px, up.px + (size_t)W * tall, 0u); std::fill(sl.px, sl.px + (size_t)(W + pad) * tall, 0u);
     double gx = 0;
     for (wchar_t c : shown) {
       if (c != L' ') {
         const ma::Glyph& g = f.glyph[c];
-        const int sx = (int)std::lround(((g.index % 32) * 32 + g.left) * sc), sy = (g.index / 32) * cell;
+        const int sx = (int)std::lround(((g.index % 32) * 32 + g.left) * sc), sy = (g.index / 32) * tall;
         const int gw = std::max(1, (int)std::lround((32 - g.left - g.right) * sc));
-        AlphaBlend(up.dc, (int)std::lround(gx), 0, gw, cell, sh->s.dc, sx, sy, gw, cell, bf);
+        AlphaBlend(up.dc, (int)std::lround(gx), 0, gw, tall, sh->s.dc, sx, sy, gw, tall, bf);
       }
       gx += advance(c, cell);
     }
     GdiFlush();
-    for (int j = 0; j < cell; ++j) {
-      const double shift = (cell - 1 - j) * lean; const int whole = (int)std::floor(shift); const double frac = shift - whole;
+    for (int j = 0; j < tall; ++j) {
+      const double shift = std::max(0, cell - 1 - j) * lean; const int whole = (int)std::floor(shift); const double frac = shift - whole;
       for (int i = 0; i < W + pad; ++i) {
         const int a = i - whole, b = a - 1;   // the pixel that lands here, and its left neighbour
         const uint32_t pa = a >= 0 && a < W ? up.px[(size_t)j * W + a] : 0, pb = b >= 0 && b < W ? up.px[(size_t)j * W + b] : 0;
@@ -189,19 +191,19 @@ bool draw_line(HDC dc, const std::wstring& s, RECT r, HFONT size_from, COLORREF 
         sl.px[(size_t)j * (W + pad) + i] = out;
       }
     }
-    const int save = SaveDC(dc); IntersectClipRect(dc, r.left, std::min((int)r.top, y), r.right + pad, std::max((int)r.bottom, y + cell));
-    AlphaBlend(dc, (int)std::lround(x), y, W + pad, cell, sl.dc, 0, 0, W + pad, cell, bf);
+    const int save = SaveDC(dc); IntersectClipRect(dc, r.left, std::min((int)r.top, y), r.right + pad, std::max((int)r.bottom, y + tall));
+    AlphaBlend(dc, (int)std::lround(x), y, W + pad, tall, sl.dc, 0, 0, W + pad, tall, bf);
     RestoreDC(dc, save); up.free(); sl.free();
     return true;
   }
-  const int save = SaveDC(dc); IntersectClipRect(dc, r.left, std::min((int)r.top, y), r.right, std::max((int)r.bottom, y + cell));
+  const int save = SaveDC(dc); IntersectClipRect(dc, r.left, std::min((int)r.top, y), r.right, std::max((int)r.bottom, y + tall));
   for (wchar_t c : shown) {
     if (c != L' ') {
       const ma::Glyph& g = f.glyph[c];
-      const int sx = (int)std::lround(((g.index % 32) * 32 + g.left) * sc), sy = (g.index / 32) * cell;
+      const int sx = (int)std::lround(((g.index % 32) * 32 + g.left) * sc), sy = (g.index / 32) * tall;
       const int gw = std::max(1, (int)std::lround((32 - g.left - g.right) * sc));
       const int dw = std::max(1, (int)std::lround(gw * squeeze));
-      AlphaBlend(dc, (int)std::lround(x), y, dw, cell, sh->s.dc, sx, sy, gw, cell, bf);
+      AlphaBlend(dc, (int)std::lround(x), y, dw, tall, sh->s.dc, sx, sy, gw, tall, bf);
     }
     x += advance(c, cell) * squeeze;
   }

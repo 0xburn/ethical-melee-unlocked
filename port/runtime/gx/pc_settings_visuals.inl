@@ -85,6 +85,25 @@ static void settings_forget_last_item() {
   g.LastItemData.ItemFlags = ImGuiItemFlags_None;
 }
 
+// Beside the last control when there is room there, else under it. The rows of most looks take the whole width: what
+// followed them on the same line stood outside the page, wrapped a letter a line (an empty gap in the page).
+static void settings_same_line(const char* button = nullptr) {
+  const ImGuiWindow* w = ImGui::GetCurrentWindow();
+  const ImGuiStyle& s = ImGui::GetStyle();
+  const float need = !button ? 110.0f : s.ItemSpacing.x + 2 * s.FramePadding.x + ImGui::CalcTextSize(settings_lang::text(button), nullptr, true).x;
+  if (w->WorkRect.Max.x - ImGui::GetItemRectMax().x >= need) ImGui::SameLine();
+}
+// A label as shown: what follows "##" is only its id.
+static const char* settings_shown_label(const char* label) {
+  const char* shown = settings_lang::text(label);
+  const char* end = std::strstr(shown, "##");
+  if (!end || end == shown) return shown;
+  static std::string cut[4];
+  static int at = 0;
+  std::string& s = cut[at++ & 3];
+  s.assign(shown, end);
+  return s.c_str();
+}
 // A setting row is about to draw. Returns whether it shows: always outside a search and a closed
 // section; in a search only when it matches, and then it is drawn in the shown list, with its page's
 // name to the right to go there. Pair a true answer with settings_row_end().
@@ -149,11 +168,22 @@ static void settings_row_end(const SettingsRow& r) {
 }
 
 // The pages' own ImGui controls, searchable the same way (a search shows the matching ones).
+static int g_settings_form_style = 0;
+static void settings_field_label(const char* label);
 static std::vector<SettingsRow> g_open_combos;
 static bool settings_begin_combo(const char* label, const char* preview, ImGuiComboFlags flags = 0) {
   SettingsRow row = settings_row_begin(label);
   if (!row.shown) return false;
-  if (!settings_widgets::BeginCombo(label, settings_lang::text(preview), flags)) { settings_row_end(row); return false; }
+  // The name over the list, as every other list has it: beside it, it ran out of a narrow page.
+  bool open;
+  if (g_settings_form_style != 6 && g_settings_form_style != 7 && label[0] != '#') {
+    settings_field_label(label);
+    open = settings_widgets::BeginCombo((std::string("##") + label).c_str(), settings_lang::text(preview), flags);
+    if (!open) settings_page::label_item(label);
+  } else {
+    open = settings_widgets::BeginCombo(label, settings_lang::text(preview), flags);
+  }
+  if (!open) { settings_row_end(row); return false; }
   g_open_combos.push_back(std::move(row));
   return true;
 }
@@ -191,7 +221,6 @@ static bool settings_page_shown(int active_tab, int page) {
   return true;
 }
 
-static int g_settings_form_style = 0;
 static ImFont* g_settings_rui_heading_font = nullptr;
 static ImFont* g_settings_rui_body_font = nullptr;
 static ImFont* g_settings_rui_mono_font = nullptr;
@@ -636,7 +665,7 @@ static bool settings_gd_combo(const char* label, int* value, const char* const i
   // The value sits between the two arrows: 158 units wide, with "<" at 340 and ">" at 522. A longer
   // value keeps its right edge and moves "<" toward the label, as far as the label leaves room,
   // so it is cut only when the whole row is too short for it.
-  const float label_end=112+std::min(216.0f,gd_kit_text_width("row",settings_lang::text(label)))+14;
+  const float label_end=112+std::min(216.0f,gd_kit_text_width("row",settings_shown_label(label)))+14;
   const auto left_arrow=[&](const char* text) {
     const float need=gd_kit_text_width("row",text);
     return need<=158.0f ? 340.0f : std::max(std::min(340.0f,label_end),498.0f-need);
@@ -1027,7 +1056,7 @@ static void settings_page_footer(SettingsState& state, int appearance) {
 // Label above value: narrow drawers and large desktop pages use the same readable rhythm.
 // A hidden label remains hidden for controls that already have a heading in their parent.
 static void settings_field_label(const char* label) {
-  label = settings_lang::text(label);   // shown only: the row's id and search use the English
+  label = settings_shown_label(label);   // shown only: the row's id and search use the English
   if (ImGui::GetCurrentWindow()->DC.IsSameLine)
     ImGui::NewLine();
   if (g_settings_form_style == 8 && label[0] != '#') {
@@ -1088,7 +1117,7 @@ static bool settings_toggle(const char* label, bool* value) {
 static bool settings_toggle_draw(const char* label, bool* value) {
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_toggle(label,value);
   if (g_settings_form_style == 6 || g_settings_form_style == 7) return settings_widgets::Checkbox(settings_lang::widget_label(label),value);
-  const char* shown = settings_lang::text(label);
+  const char* shown = settings_shown_label(label);
   if (ImGui::GetCurrentWindow()->DC.IsSameLine)
     ImGui::NewLine();
   ImGui::PushID(label);
@@ -1165,7 +1194,7 @@ static bool settings_combo_draw(const char* label, int* value, const char* const
   const char* const* shown_items = settings_lang::items(items, count);   // the choices as shown; the value is the same
   if (g_settings_form_style == 6 || g_settings_form_style == 7) {
     ImGui::PushID(label);
-    const char* shown = settings_lang::text(label);
+    const char* shown = settings_shown_label(label);
     const float available = ImGui::GetContentRegionAvail().x;
     const float width = std::min(330.0f, std::max(120.0f, available - ImGui::CalcTextSize(settings_lang::text(shown)).x - 12.0f));
     const bool stacked = *value >= 0 && *value < count &&
@@ -1200,7 +1229,7 @@ static bool settings_slider_draw(const char* label, int* value, int low, int hig
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_slider(label,value,low,high,format);
   if (g_settings_form_style == 6 || g_settings_form_style == 7) {
     ImGui::PushID(label);
-    const char* shown = settings_lang::text(label);
+    const char* shown = settings_shown_label(label);
     ImGui::SetNextItemWidth(std::min(330.0f, std::max(120.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(settings_lang::text(shown)).x - 12.0f)));
     const bool result=ImGui::SliderInt("##value",value,low,high,format,flags);
     settings_page::label_item(label);

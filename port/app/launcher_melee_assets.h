@@ -20,6 +20,7 @@ const Image& button_rim();    // the rules box rim (48x32), white
 const Image& button_fill();   // the same shape filled (the rim's own outline), white
 
 struct Glyph { int index = -1; int left = 0, right = 0; };
+constexpr int kGlyphRows = 36;   // a glyph's rows in the sheet: the disc's 32, then the rest of p, q and y's tails (font())
 struct Font { bool ok = false; Image sheet; Glyph glyph[128]; };   // 32 glyphs a row of 32x32 cells, white with alpha
 const Font& font();
 // Test runs: writes the hand, the rim, the fill and the font sheet as .bmp files into `dir`.

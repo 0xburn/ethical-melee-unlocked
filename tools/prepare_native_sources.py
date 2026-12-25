@@ -15,7 +15,8 @@ def prepare(decomp, archive=None):
     patches = [ROOT / 'sourceport/patches' / name
                for name in ('melee-native.patch', 'meleevs-native.patch', 'movement-assists-native.patch',
                             'squad-falcon-20xx-native.patch', 'squad-random-stage-switches.patch',
-                            'stagebuilder-native.patch', 'battlefield-background.patch')]
+                            'stagebuilder-native.patch', 'battlefield-background.patch',
+                            'native-crash-guards.patch')]
     patches = [p for p in patches if p.exists()]
     def git(*args):
         return subprocess.run(['git', '-C', str(decomp), *args], capture_output=True, text=True)
@@ -23,7 +24,8 @@ def prepare(decomp, archive=None):
         # GitHub tarballs use LF while Windows git archives can use CRLF.
         # The Falcon and stage-switch patches are tracked with LF in either case.
         whitespace = ['--ignore-space-change'] if patch.name in {
-            'squad-falcon-20xx-native.patch', 'squad-random-stage-switches.patch', 'battlefield-background.patch'
+            'squad-falcon-20xx-native.patch', 'squad-random-stage-switches.patch', 'battlefield-background.patch',
+            'native-crash-guards.patch'
         } else []
         return git('apply', *whitespace, *options, str(patch))
     def applied(patch):

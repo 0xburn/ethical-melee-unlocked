@@ -20,3 +20,5 @@ Linux: download `MeleeUnlocked-1.1.12-linux-x86_64.tar.gz`, extract it, and run 
 - **SHFFL would not install:** "The release changed. A verified catalog update is needed" came up every time. It installs again.
 - **Play unranked in the launcher:** the character select said Slippi Unranked while it searched YouGame. It now says YouGame Unranked.
 - **Leaderboard, Friends and Match history (Windows launcher)** open as their own pages instead of inside Settings.
+- **Skins online:** fighters wearing a skin stood in a T-pose while shielding or falling. They now move online as they do offline.
+- **Updates are always checked before installing.** If the check cannot be made, nothing is installed and the launcher says so.

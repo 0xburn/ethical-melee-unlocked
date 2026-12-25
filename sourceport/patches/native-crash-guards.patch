@@ -1,0 +1,64 @@
+diff --git a/src/melee/if/iftime.c b/src/melee/if/iftime.c
+--- a/src/melee/if/iftime.c
++++ b/src/melee/if/iftime.c
+@@ -323,10 +323,36 @@
+     }
+ }
+ 
++#ifdef MU_NATIVE
++/* A match that ends without its HUD being freed leaves its timers here until the next match resets them: a check in
++ * between (the first frame of another mode) read freed memory. A timer that is no longer among the game's objects is gone. */
++static HSD_GObj* ifTime_LiveTimer(HSD_GObj* timer)
++{
++    int p;
++    if (timer != NULL) {
++        for (p = 0; p < HSD_GObjLibInitData.p_link_max; p++) {
++            HSD_GObj* gobj = HSD_GObjPLinkHead[p];
++            for (; gobj != NULL; gobj = gobj->next) {
++                if (gobj == timer) {
++                    return timer;
++                }
++            }
++        }
++    }
++    return NULL;
++}
++#endif
++
+ bool ifTime_IsTimerHidden(void)
+ {
+     struct ifTime_data* x = &ifTime_data;
+     PAD_STACK(0x18);
++#ifdef MU_NATIVE
++    HSD_GObj* match_timer = ifTime_LiveTimer(x->match_timer);
++    HSD_GObj* countdown_timer = ifTime_LiveTimer(x->countdown_timer);
++    return (match_timer != NULL && (HSD_JObjGetFlags(match_timer->hsd_obj) & JOBJ_HIDDEN) != 0) ||
++           (countdown_timer != NULL && (HSD_JObjGetFlags(countdown_timer->hsd_obj) & JOBJ_HIDDEN) != 0);
++#else
+     if (x->match_timer != NULL &&
+         (HSD_JObjGetFlags(x->match_timer->hsd_obj) & JOBJ_HIDDEN) != 0)
+     {
+@@ -338,4 +364,5 @@
+         return true;
+     }
+     return false;
+-}
++#endif
++}
+diff --git a/src/melee/it/kinds/itsamusgrapple.c b/src/melee/it/kinds/itsamusgrapple.c
+--- a/src/melee/it/kinds/itsamusgrapple.c
++++ b/src/melee/it/kinds/itsamusgrapple.c
+@@ -1705,6 +1705,13 @@
+     Fighter* fp = GET_FIGHTER(gobj);
+     if (fp->u.ss.x223C != NULL) {
+         Item* ip = GET_ITEM(fp->u.ss.x223C);
++#ifdef MU_NATIVE
++        /* The beam can be gone while Samus still points at it (a Training Mode CE event reset): the console read low
++         * memory here and carried on. */
++        if (ip == NULL) {
++            return;
++        }
++#endif
+         if (ip->xDD4_itemVar.samusgrapple.unk_10) {
+             ip->xDD4_itemVar.samusgrapple.unk_10(fp->u.ss.x223C);
+         }

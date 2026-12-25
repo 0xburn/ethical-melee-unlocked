@@ -506,6 +506,13 @@ class D3D12Backend : public Backend {
     xess::shutdown(); fsr::shutdown(); if (std::getenv("MELEE_UI_DIAG")) host::log("ui diag: XeSS and FSR stopped");
     streamline::shutdown_for_process_exit();
     if (std::getenv("MELEE_UI_DIAG")) host::log("ui diag: Streamline left for process exit");
+    // The pipelines and the device stay for the process's end, as Streamline does: this runs only as the game closes (or
+    // when Direct3D 12 could not start), everything is saved, and releasing them one by one called into freed driver
+    // memory on some Intel graphics (reports 2026-12-24, twice on one PC): a crash report for a player who had quit.
+    if (device_) device_.Get()->AddRef();
+    (void)new decltype(psos_)(std::move(psos_));
+    (void)new decltype(fallback_psos_)(std::move(fallback_psos_));
+    (void)live_pso_.Detach();
     if (std::getenv("MELEE_UI_DIAG")) host::log("ui diag: backend destroyed"); }
   bool supports_game_reset() const override { return true; }
   void reset_game_state() override {

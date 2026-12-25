@@ -482,7 +482,7 @@ int mu_skin_accessory_draw(HSD_GObj* gobj, HSD_JObj* disc_hat, DObjList* disc_do
             v->rotate = g->rotate;
             v->scale = g->scale;
             v->translate = g->translate;
-            v->flags = (v->flags & ~JOBJ_HIDDEN) | (g->flags & JOBJ_HIDDEN);
+            v->flags = (v->flags & ~(JOBJ_HIDDEN | JOBJ_USE_QUATERNION)) | (g->flags & (JOBJ_HIDDEN | JOBJ_USE_QUATERNION));
             HSD_JObjSetMtxDirty(v);
         }
     }
@@ -561,13 +561,16 @@ static void skin_pose(Fighter* fp, MuSkinFighter* s, int borrow)
             const int driven = k < 3 || (animated >> k) & 1 || memcmp(&now.v[k], &s->disc_rest[i].v[k], sizeof(f32)) != 0;
             out.v[k] = driven ? now.v[k] : s->skin_rest[i].v[k];
         }
-        v->rotate.x = out.v[0]; v->rotate.y = out.v[1]; v->rotate.z = out.v[2];
+        /* The whole rotation, with how it is written: while a move blends two poses (falling, shielding, a move
+         * starting) the game keeps a bone's rotation as a quaternion and marks the bone. Its x, y and z read as
+         * angles, without w and the mark, are nearly no rotation: the skin stood in its T-pose (12-24 report). */
+        v->rotate = g->rotate;
         v->scale.x = out.v[3]; v->scale.y = out.v[4]; v->scale.z = out.v[5];
         v->translate.x = out.v[6]; v->translate.y = out.v[7]; v->translate.z = out.v[8];
         /* lbAnim sets the scaling convention from the animation tree. The
          * visual joint borrows tracks without going through lbAnim, so its
          * file flag can be stale (notably on exported Sheik costumes). */
-        const u32 pose_flags = JOBJ_HIDDEN | JOBJ_CLASSICAL_SCALE;
+        const u32 pose_flags = JOBJ_HIDDEN | JOBJ_CLASSICAL_SCALE | JOBJ_USE_QUATERNION;
         v->flags = (v->flags & ~pose_flags) | (g->flags & pose_flags);
         if (g->flags & JOBJ_USER_DEF_MTX) {
             v->flags |= JOBJ_USER_DEF_MTX;

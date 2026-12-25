@@ -2116,6 +2116,13 @@ static int melee_main(int argc, char** argv) {
   if (!settings_window_only) yougame::start_channel(automated);
   // YouGame's start hook, before the game window exists (its window must never sit behind ours).
   if (!settings_window_only) yougame::start_hook_at_boot(automated);
+#ifdef _WIN32
+  // The monitor's own pixels, whatever its scale in Windows: without this Windows told the game a smaller screen and
+  // stretched its picture (SecretSchizoid95 12-25: 5120x1440 on a 7680x2160 monitor at 150 percent). The settings window says so
+  // itself; in the YouGame app's box the app's own setting rules.
+  if (!settings_window_only && !yougame::embedded() && !SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+    host::log("window: the display scale is Windows' to apply (%lu)", (unsigned long)GetLastError());
+#endif
   gfx.pc_settings = !automated;
   // In YouGame's player box the app reports a stop from the exit code; a dialog there only kept the
   // process alive behind the frozen picture (yougame_mode_policy.h). The report files are still written.
@@ -2973,6 +2980,13 @@ static int melee_main(int argc, char** argv) {
     // Tests only (MELEE_TEST_WINDOW_PLACE=1): a hidden run's window does it too, so a hidden test can check it.
     if (!headless && !dump_hidden && (!hidden || host::test_env::getenv("MELEE_TEST_WINDOW_PLACE")))
       host::window_remember_place(gfx.settings_path);
+#ifdef _WIN32
+    // No size picked: the window opens as large on the screen as it did when Windows scaled it (a picked size is in pixels).
+    if (const UINT dpi = GetDpiForSystem(); !hidden && !headless && !gfx.window_pinned && !yougame::embedded() && dpi > 96) {
+      gfx.window_w = MulDiv(gfx.window_w, (int)dpi, 96); gfx.window_h = MulDiv(gfx.window_h, (int)dpi, 96);
+      host::log("window: display scale %u percent; the window opens at %dx%d", dpi * 100 / 96, gfx.window_w, gfx.window_h);
+    }
+#endif
     if (!headless && threaded) {
       backend = gx::create_threaded_backend(gfx, !hidden);
     } else if (!headless) {

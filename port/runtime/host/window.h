@@ -46,6 +46,9 @@ void window_set_fullscreen(bool enabled);
 // window is brought to the front. Nothing when it is already in front.
 void window_match_alert();
 bool window_is_fullscreen();
+// A text box of the settings has the keyboard: letters that are also a controller's buttons type, they do not steer the
+// menu (ryvnxx 12-25: with no controller, T F G H Z X Q W left the search box, so it took one letter).
+void window_set_text_input(bool on);
 // Before the game window is made: it opens where it was last closed (Windows; window-place.ini in the
 // settings file's folder). Only a visible game window uses it, never a hidden test window.
 void window_remember_place(const std::string& settings_path);

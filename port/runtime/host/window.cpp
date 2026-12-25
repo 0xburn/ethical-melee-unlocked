@@ -125,6 +125,12 @@ std::atomic<bool> g_capturing{false};   // a control rebind is waiting for its k
 MessageCallback g_on_message;
 std::atomic<bool> g_ui_capture{false};
 std::atomic<uint16_t> g_ui_withheld{0};
+std::atomic<bool> g_text_input{false};   // window_set_text_input
+// MELEE_TEST_KEYBOARD_PAD=1 (hidden tests): posted key messages play the keyboard's pad as in a window in front.
+bool posted_keys_play() {
+  static const bool on = host::test_env::getenv("MELEE_TEST_KEYBOARD_PAD") != nullptr;
+  return on;
+}
 std::atomic<uint8_t> g_keyboard_port_mask{0};   // bit n: the game's port n is fed by the keyboard (input_keyboard_button_label)
 std::mutex g_ui_pad_mutex;
 PadState g_ui_pad{};
@@ -647,6 +653,10 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
   }
   if (m == WM_KEYUP && w == VK_TAB) {
     std::lock_guard<std::mutex> lock(g_keys_mutex); g_keys[VK_TAB] = false; return 0;
+  }
+  // A window in front reads the keys' state, also while the menu takes their messages.
+  if ((m == WM_KEYDOWN || m == WM_KEYUP) && w < 256 && posted_keys_play()) {
+    std::lock_guard<std::mutex> lock(g_keys_mutex); g_keys[w] = m == WM_KEYDOWN;
   }
   // During renderer startup its worker is still installing ImGui's handler (window_responsive).
   if (!g_startup_busy.load())
@@ -2481,7 +2491,8 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
   debug.gc_mask = gc_mask;
 
   // Whether the game window has focus: without it, input follows the Background input option.
-  const bool focused = g_hwnd && window_focused(g_hwnd);
+  const bool posted_keys = posted_keys_play();
+  const bool focused = g_hwnd && (posted_keys || window_focused(g_hwnd));
   PadState kb{}; kb.err = 0;
   uint32_t keyboard_actions = 0;
   {
@@ -2499,7 +2510,7 @@ static void read_devices(PadState out[4], InputDebugSnapshot& debug, bool side_e
     // with Alt held the messages decide, since those keys arrive as system keys and never played.
     // In the player box the keys come from the window's messages only: the foreground window is
     // the app's, and a sandboxed program cannot read the keyboard while another program is in front.
-    const bool live = focused && !yougame::embedded() && !(GetAsyncKeyState(VK_MENU) & 0x8000);
+    const bool live = focused && !posted_keys && !yougame::embedded() && !(GetAsyncKeyState(VK_MENU) & 0x8000);
     // Shift+Tab, Shift+Enter, Shift+Backspace and Shift+Escape belong to YouGame (its menu, chats and
     // back), in the app and in its mini window. The mini takes them with a hotkey, which hides the
     // key's message but not its state, so the state read below still saw Enter go down and the menu
@@ -2857,7 +2868,7 @@ struct UiSnapshot {
     for (int i = 0; i < 4; ++i) {
       // Only ImGui receives the filtered keyboard copy. All chord/console/friends readers
       // below keep the original routed pad, including Start and the arrow-made stick.
-      g_ui_navigation_pads[i] = keyboard_ports[i] ? keyboard_navigation : pads[i];
+      g_ui_navigation_pads[i] = !keyboard_ports[i] ? pads[i] : g_text_input.load(std::memory_order_relaxed) ? PadState{} : keyboard_navigation;
       const uint16_t raw_buttons = pads[i].button;
       const bool opened_here =
           settings_shortcut::poll_z_start(pads[i].err == 0, pads[i].button,
@@ -3138,6 +3149,7 @@ bool short_key_name(int vk, char* out, size_t n) {
 
 void window_set_shffl_online_dpad(int mode) { g_shffl_online_dpad.store(mode, std::memory_order_relaxed); }
 
+void window_set_text_input(bool on) { g_text_input.store(on, std::memory_order_relaxed); }
 bool input_keyboard_button_label(int port, uint16_t pad_button, char* out, size_t n) {
   if (!out || n < 2 || port < 0 || port > 3 || !pad_button) return false;
   if (!(g_keyboard_port_mask.load(std::memory_order_relaxed) & (1u << port))) return false;

@@ -229,7 +229,8 @@ int hidpad_axis_capture_poll(int slot);
 // Gives `axis` to `role` (HID_ROLE_*) for this pad, taking it from any role that had it. The pad is
 // expected to be held where the capture found it: right or up for a stick, which sets or clears that
 // direction's invert switch so the push reads the way it was made; a trigger rests where the capture began.
-void hidpad_assign_axis(int slot, int role, int axis);
+// `negative`: the push was left or down instead (a direction's own box in the picture).
+void hidpad_assign_axis(int slot, int role, int axis, bool negative = false);
 const char* hidpad_axis_name(int slot, int axis);
 
 }  // namespace host

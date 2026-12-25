@@ -1164,6 +1164,15 @@ static std::string binding_label(host::CaptureDevice kind, int index, int action
   return binding_source_label(kind, action, v);
 }
 
+// The axis role (host::HID_ROLE_*) a generic pad's stick direction or trigger travel belongs to, -1 for a button.
+static int hid_role_of_action(int action) {
+  using A = host::BindAction;
+  if (host::is_cstick_action(action)) return action <= (int)A::CDown ? host::HID_ROLE_CSTICK_Y : host::HID_ROLE_CSTICK_X;
+  if (host::is_stick_action(action)) return action <= (int)A::SDown ? host::HID_ROLE_STICK_Y : host::HID_ROLE_STICK_X;
+  if (host::is_analog_action(action)) return action == (int)A::LAnalog ? host::HID_ROLE_TRIGGER_L : host::HID_ROLE_TRIGGER_R;
+  return -1;
+}
+
 static host::ProfileDevice profile_device_for(host::CaptureDevice kind) {
   switch (kind) {
     case host::CaptureDevice::Keyboard:  return host::ProfileDevice::Keyboard;
@@ -6973,6 +6982,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
   // opened no UI cannot click Start, Cancel, or acknowledge a later disconnect.
   host::PadState pads[4]{};
   host::PadState navigation_pads[4]{};
+  host::window_set_text_input(ImGui::GetIO().WantTextInput);
   const bool have_any_pad = host::window_ui_pads(pads, navigation_pads);
   if (!have_any_pad) for (host::PadState& p : pads) p.err = -1;
   host::settings_nav::Pad nav_pads[4];
@@ -13545,7 +13555,20 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
 
         // A rebind in progress for this device: wait for its next press.
         const bool capturing_here = state.rebind_action >= 0 && state.rebind_kind == tab_kind && state.rebind_index == tab_index;
-        if (capturing_here) {
+        // A pad whose sticks and triggers are its own axes (a GameCube adapter in PC mode): pushing the stick answers
+        // its box too, and that axis takes the role. It waited for a button for good (Aj.Ptm 12-25).
+        const int role_wanted = !capturing_here || tab_kind != host::CaptureDevice::HidPad ? -1 : hid_role_of_action(state.rebind_action);
+        const int role_axis = role_wanted < 0 ? -1 : host::hidpad_axis_capture_poll(tab_index);
+        if (role_axis >= 0) {
+          const int a = state.rebind_action;
+          host::hidpad_assign_axis(tab_index, role_wanted, role_axis,
+                                   a == (int)host::BindAction::CDown || a == (int)host::BindAction::CLeft ||
+                                   a == (int)host::BindAction::SDown || a == (int)host::BindAction::SLeft);
+          binding_set(tab_kind, tab_index, a, 0);
+          host::input_cancel_capture();
+          state.rebind_action = -1;
+          changed = true;
+        } else if (capturing_here) {
           host::CaptureDevice dev; int value; int device_index;
           if (host::input_poll_capture(dev, value, device_index)) {
             if (dev == host::CaptureDevice::None) {
@@ -13590,6 +13613,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         }
         auto begin_rebind = [&](int action) {
           host::input_begin_capture(tab_kind, tab_index);
+          if (tab_kind == host::CaptureDevice::HidPad) host::hidpad_axis_capture_begin(tab_index);
           state.rebind_action = action; state.rebind_kind = tab_kind; state.rebind_index = tab_index;
         };
         auto unbind = [&](int action) { binding_set(tab_kind, tab_index, action, 0); changed = true; };

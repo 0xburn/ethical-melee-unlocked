@@ -751,7 +751,7 @@ int hidpad_axis_capture_poll(int slot) {
   return hid_moved_axis(s.base_dec, s.dec, present);
 }
 
-void hidpad_assign_axis(int slot, int role, int axis) {
+void hidpad_assign_axis(int slot, int role, int axis, bool negative) {
   if (slot < 0 || slot >= kHidPadSlots || slot >= 4 || role < 0 || role >= HID_ROLE_COUNT || axis < 0 || axis >= 7) return;
   std::lock_guard<std::mutex> lock(g_mutex);
   Slot& s = g_slots[slot];
@@ -765,15 +765,15 @@ void hidpad_assign_axis(int slot, int role, int axis) {
     host::log("hid pad %d: %s trigger set to axis %s", slot + 1, role == HID_ROLE_TRIGGER_L ? "L" : "R", axis_name(ax.usage));
     return;
   }
-  // The push that chose it was right or up. Read it as the reader will, and turn it round if that comes out
-  // left or down.
+  // The push that chose it was right or up (left or down when `negative`). Read it as the reader will, and turn
+  // it round if that comes out the other way.
   const int8_t enc = s.stick_enc[axis] < 0 ? kStickDeclared : s.stick_enc[axis];
   bool flip = role == HID_ROLE_STICK_Y || role == HID_ROLE_CSTICK_Y;
   if (enc == kStickTwos && ax.logical_min >= 0) flip = false;
   const int8_t read = hid_stick_value(ax.logical_min, ax.logical_max, ax.bits, (unsigned long)s.val[axis], enc, flip);
   const uint8_t bit = (uint8_t)(1u << role);   // HID_INVERT_* are in the roles' order
-  g_hid_stick_invert[slot] = (uint8_t)((g_hid_stick_invert[slot] & ~bit) | (read < 0 ? bit : 0));
-  host::log("hid pad %d: role %d set to axis %s%s", slot + 1, role, axis_name(ax.usage), read < 0 ? ", inverted" : "");
+  g_hid_stick_invert[slot] = (uint8_t)((g_hid_stick_invert[slot] & ~bit) | ((read < 0) != negative ? bit : 0));
+  host::log("hid pad %d: role %d set to axis %s%s", slot + 1, role, axis_name(ax.usage), (read < 0) != negative ? ", inverted" : "");
 }
 
 const char* hidpad_axis_name(int slot, int axis) {

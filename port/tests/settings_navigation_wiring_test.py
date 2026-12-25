@@ -287,6 +287,7 @@ static bool g_ui_gamecube, g_ui_has_pad, gamecube;
 static constexpr bool console = false; // offline publisher still suppresses all gameplay ports
 static std::atomic<bool> g_ui_capture;
 static std::atomic<unsigned short> g_ui_withheld{0};
+static std::atomic<bool> g_watch_cover{false}, g_watch_cover_pressed{false};
 // The SHFFL online D-pad rule (window.cpp): off here, so it leaves the pads alone.
 #include <cstdint>
 static std::atomic<int> g_shffl_online_dpad{0};

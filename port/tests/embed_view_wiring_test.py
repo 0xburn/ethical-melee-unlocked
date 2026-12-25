@@ -17,7 +17,7 @@ class EmbedViewWiringTest(unittest.TestCase):
         self.assertIn('#include "yougame_embed_view.h"', window)
         self.assertRegex(window, r'sscanf\(line.c_str\(\), "view %d %d %d %d"[^;]+PostMessageW\(window, kBoxView,')
         self.assertRegex(window, r'case kBoxRect: case kBoxView:\s*apply_embed_geometry\(h, w, l, m == kBoxView\);')
-        geometry = window.split('void apply_embed_geometry(', 1)[1].split('LRESULT CALLBACK', 1)[0]
+        geometry = window.split('void apply_embed_geometry(', 1)[1].split('\n}\n', 1)[0]
         self.assertIn('yg_embed_view_update(&g_embed_view, box, is_view)', geometry)
         self.assertIn('SetWindowRgn(h, region, TRUE)', geometry)
         self.assertIn('result.resize ? 0 : SWP_NOSIZE', geometry)

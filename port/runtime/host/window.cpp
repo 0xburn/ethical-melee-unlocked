@@ -59,6 +59,7 @@
 #include "early_input.h"
 #include "window.h"
 #include "pip_move.h"
+#include <cmath>
 #include "send_logs.h"
 #include "mouse_menu.h"
 #include "cursor_idle.h"   // window_sdl.inl (Linux) hides the pointer after a rest

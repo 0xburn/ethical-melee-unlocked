@@ -107,6 +107,7 @@ void read_devices(PadState out[4],InputDebugSnapshot& debug,bool side_effects,Pa
 void current_scene(uint32_t* major,uint32_t* minor,uint32_t* frame) { *major=1; *minor=0; *frame=0; }
 int g_ui_start_waited[4]{};
 std::atomic<uint16_t> g_ui_withheld{0};
+std::atomic<bool> g_text_input{false}, g_watch_cover{false}, g_watch_cover_pressed{false};
 std::atomic<int> g_shffl_online_dpad{0};   // the SHFFL online D-pad rule (window.cpp): off here
 bool replay_viewing() { return false; }
 namespace walter_egg { void watch_pads(const PadState*) {} }

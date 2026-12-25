@@ -80,6 +80,7 @@ StageSplitAudit& subframe_stage_split_audit();
 
 // Rollback continuation (SubFrameSolver, below) is on: MELEE_ROLLBACK_CONTINUE=0 turns it off for A/B comparison.
 bool rollback_continue_enabled();
+bool rollback_settle_enabled();   // Rollback settling, MELEE_ROLLBACK_SETTLE=0 off
 class SubFrameSolver {
  public:
   // Thresholds for treating a per-frame delta as a discontinuity (world units / radians).
@@ -117,13 +118,17 @@ class SubFrameSolver {
   void present_shown() const;
   // A present that showed the current frame exactly as the game drew it (no build): nothing was
   // ahead of the game on screen, so the next tick has nothing to glide back.
-  void present_as_drawn() const { pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); shown_sequence_ = 0; glide_sequence_ = 0; glide_has_.clear(); }
+  void present_as_drawn() const { pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); shown_sequence_ = 0; glide_sequence_ = 0; glide_has_.clear(); camera_shown_ok_ = false; }
   // The new game frame `f`, presented on its arrival before it is paired: when the last presented
   // frame put a draw beyond where the game had it and the new frame turns it back, `out` gets every
   // draw's own matrices with that overshoot kept as an offset (true), the start of the same glide a
   // paired build gives; the builds of this tick that follow fade it. False: nothing to glide, present
   // the frame as drawn. Needs no pairing: draws are found by identity in what was last shown.
   bool arrival_glide(const Frame& f, std::vector<DrawMatrices>& out) const;
+
+  // Rollback settling (below): `f`, the next game frame, still carries a rollback's correction, so its first present is
+  // re-posed like the others instead of shown exactly as drawn (which would drop the correction in one step).
+  bool settling(const Frame& f) const { return camera_fix_on_ || fighter_fix_on_ || (rolled_sequence_ && rolled_sequence_ + 1 == f.sequence); }
 
   // Exposed for tests: apply fraction t of the rigid/blended delta between prev and cur 3x4 matrices.
   static void fractional(const float prev[12], const float cur[12], double t, bool interpolate,
@@ -192,7 +197,49 @@ class SubFrameSolver {
   // MELEE_SUBFRAME_TRACE=<file> (tests): one line per built frame, the sequence, phase, whether it is a rollback's frame,
   // each fighter's drawn position (median of its draws' first rows) and the stage's, to measure motion through rollbacks.
   void rollback_trace(const char* path, double t, const std::vector<DrawMatrices>& out, bool rollback) const;
-  uint64_t shown_rows(size_t i) const { return rollback_continue_ && i < rb_slots_.size() ? rb_slots_[i] : glide_rows(i); }
+  // Rollback settling (12-25, Predict ahead): at 90 ms and more nearly every second frame is a rollback's. The camera a
+  // rollback corrects popped (nothing glided it), and a fighter's glide began by standing still where it was last shown:
+  // the whole picture shook. Now a rollback's frame, and the frame after it, go on from what was on screen, moved on
+  // for the time since at the pace the game has, and the difference fades: the camera's as one rigid transform for the
+  // whole scene (camera_fix_), each fighter's on top of it. MELEE_ROLLBACK_SETTLE=0 turns it off (A/B comparison only).
+  uint64_t rolled_sequence_ = 0;               // the last rollback's frame seen by set_frames
+  bool settle_ = false;                        // this frame is a rollback's, or the one after it
+  mutable bool camera_fix_on_ = false;
+  mutable float camera_fix_[12] = {};          // the scene's rigid correction at full strength
+  mutable double camera_fix_at_ = 0;           // the moment (sequence + phase) it has full strength
+  mutable float camera_shown_[12] = {}, camera_pending_[12] = {};   // the view as last presented, the correction included
+  mutable double camera_shown_at_ = 0, camera_pending_at_ = 0;
+  mutable bool camera_shown_ok_ = false, camera_pending_ok_ = false;
+  mutable float camera_applied_[12] = {}, camera_applied_pending_[12] = {};   // the correction those presents carried
+  mutable bool camera_applied_ok_ = false, camera_applied_pending_ok_ = false;
+  // Each fighter's own correction, on top of the scene's: it fades over the same few ticks. Squeezed into the one tick, a
+  // correction larger than the fighter's own step drew them sliding backwards for a moment.
+  mutable bool fighter_fix_on_ = false;
+  mutable float fighter_fix_[8][3] = {};
+  mutable double fighter_fix_at_[8] = {};
+  mutable float fighter_applied_[8][3] = {}, fighter_applied_pending_[8][3] = {};   // what the last present carried
+  // Where a fighter is on screen: the centre of its drawn vertices, draw by draw (a bone's matrix alone swings far about
+  // with the bone's turn). Kept for each present while rollbacks come; what is matched between two is drawn in both.
+  struct DrawCentre { uint64_t identity; float sum[3]; float count; };
+  mutable std::vector<DrawCentre> centres_, centres_pending_;
+  bool settling_match_ = false;                // rollbacks came lately: the centres are kept
+  bool draw_centre(size_t i, const float* pos, const Vertex* vertices, DrawCentre& c) const;
+  void camera_settle(double t, std::vector<DrawMatrices>& out) const;
+  // Each fighter bone's last real step (a tick that is not a rollback's: the game's own pose in it and in the frame it
+  // came from). A rollback's frame moves every bone on by it, so limbs keep moving too; two rollbacks in a row still
+  // have the last real one, where the step between two corrected frames would hold the correction itself.
+  struct BoneStep { uint64_t identity; uint64_t rows; uint32_t offset; };   // offset: 12 floats a row in bone_back_
+  std::vector<BoneStep> bones_;
+  std::vector<float> bone_back_;               // per row: from the pose now to the pose one tick before
+  float group_step_[8][3] = {};                // per fighter: its median step in that tick
+  float group_turn_[8] = {};                   // per fighter: its fastest bone's turn (radians)
+  bool group_step_ok_[8] = {};
+  uint64_t bones_sequence_ = 0;
+  void record_bones();
+  mutable bool rb_bones_[8] = {};              // this rollback's frame moves the fighter bone by bone
+  mutable std::vector<int32_t> rb_bone_;       // per draw: its entry in bones_, -1 none
+  void camera_settle_apply(std::vector<DrawMatrices>& out) const;
+  uint64_t shown_rows(size_t i) const { return (rollback_continue_ || settle_) && i < rb_slots_.size() ? rb_slots_[i] : glide_rows(i); }
   bool menu_mode_ = false;
   mutable SubFrameStats stats_;
 };

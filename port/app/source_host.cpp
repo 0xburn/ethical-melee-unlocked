@@ -696,6 +696,22 @@ void apply_detected_mods() {
   mods::status().detected = true;
   mods::status().te_owned = found.te;
   g_mod_layers.insert(g_mod_layers.end(), found.layers.begin(), found.layers.end());
+  // Started by RecompLauncher there is no launcher of ours to hand over a whole mod disc (ACE, Akaneia, an m-ex build):
+  // the disc switched on in Mods starts here, by the same rule as our launcher's PLAY (exactly one on) and with the same
+  // save folder of its own (Filipopoi 12-25: ACE was On and "Restart to apply" kept starting the retail game).
+  const char* recomp_launcher = std::getenv("RECOMPLAUNCHER");
+  if (!recomp_launcher || std::string(recomp_launcher) != "1") return;
+  const auto view = mods::panel_view();
+  const mods::Detected* disc = nullptr;
+  int discs = 0;
+  for (const auto& d : view.result.items)
+    if (d.enabled && d.can_enable && d.kind == mods::Kind::Mex && !d.copy && mods::runs_on(d, true)) { disc = &d; ++discs; }
+  if (discs > 1) host::log("mods: %d mod discs are on; switch on only the one to play", discs);
+  if (discs != 1) return;
+  g_mod_layers.push_back({mods::LayerKind::Iso, disc->path});
+  g_explicit_mod_layers.push_back(g_mod_layers.back());
+  host::options.card_dir = (std::filesystem::u8path(host::options.card_dir).parent_path() / "Mods" / std::filesystem::u8path(disc->key)).u8string();
+  host::log("mods: %s is on and starts from RecompLauncher; its saves are in %s", disc->name.c_str(), host::options.card_dir.c_str());
 }
 
 // Validate local cosmetics against the original disc before keeping them in the retail view.

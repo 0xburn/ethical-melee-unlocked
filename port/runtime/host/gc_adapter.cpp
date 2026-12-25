@@ -97,6 +97,7 @@ enum : uint16_t {
 
 libusb_context* g_ctx = nullptr;
 libusb_device_handle* g_dev = nullptr;
+bool g_ctx_kept = false;   // the USB library still holds a read (g_reads_left): it is not shut down
 bool g_claimed = false;
 // Nintendo's WUP-028 puts its data on interface 0 with endpoints 0x81 in and 0x02 out, and we used to
 // assume that. Third-party adapters (the Hand Held Legend GC Pocket+) report the same USB identity but
@@ -445,6 +446,7 @@ struct ReadQueue {
   std::thread::id reader;
   void (*deliver)(void* ctx, const uint8_t* data, int size) = nullptr;
   void* ctx = nullptr;
+  std::atomic<bool> abandoned{false};
 };
 
 bool submit_read(QueuedRead& r) {
@@ -459,10 +461,16 @@ bool submit_read(QueuedRead& r) {
   return true;
 }
 
+// A read the controller never gave back: the USB library still holds it, with its device. Releasing or closing that device,
+// or shutting the library down, then crashed inside the library (report 1.0.99: "queued reads did not all return", then
+// a crash at once). Both stay as they are until the program ends; a new connection opens a new handle.
+std::atomic<bool> g_reads_left{false};
+
 void LIBUSB_CALL read_finished(libusb_transfer* t) {
   QueuedRead& r = *static_cast<QueuedRead*>(t->user_data);
   ReadQueue& q = *r.queue;
   r.busy.store(false);
+  if (q.abandoned.load()) return;   // back after all, once its reader is gone
   if (t->status == LIBUSB_TRANSFER_COMPLETED) {
     q.failures.store(0);
     uint8_t report[64];
@@ -560,7 +568,11 @@ bool queued_reads(SendStart& send_start, TakeReport& take_report, StaleCheck& st
   if (drained) {
     for (auto& r : q.reads) libusb_free_transfer(r.transfer);
     delete queue;
-  } else log("gc adapter: queued reads did not all return; left allocated");
+  } else {
+    q.abandoned.store(true);
+    g_reads_left.store(true);
+    log("gc adapter: queued reads did not all return; left allocated, with their device");
+  }
   return true;
 }
 
@@ -736,6 +748,10 @@ void close_adapter(bool reset_transport = false) {
     if (!HidD_FlushQueue(g_hid))
       log("gc adapter: HID queue flush failed (%lu); reopening the connection", GetLastError());
 #endif
+  }
+  if (g_dev && g_reads_left.exchange(false)) {
+    g_dev = nullptr;
+    g_ctx_kept = true;
   }
   if (g_dev) {
     if (g_claimed) libusb_release_interface(g_dev, g_iface);
@@ -1475,7 +1491,7 @@ void gcadapter_shutdown() {
   close_adapter();
   g_reset_requested.store(false);
   g_resetting.store(false);
-  if (g_ctx) { libusb_exit(g_ctx); g_ctx = nullptr; }
+  if (g_ctx) { if (!g_ctx_kept) libusb_exit(g_ctx); g_ctx = nullptr; }
 }
 
 bool steam_running() { return steam_is_running(); }

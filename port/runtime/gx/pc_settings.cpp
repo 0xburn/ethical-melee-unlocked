@@ -11495,8 +11495,23 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         // Costume packs: every source of skins as one row, with buttons that fill every slot the pack
         // covers in one go. A set that would replace another pack's picks says so first; the viewer
         // has no dialogs, so the confirm step is a second row of buttons.
+        // Both lists are read again when they change, after any action here (its message), and every few seconds for a
+        // picture file put in place by hand. Read each frame, a big library took 26 ms of it (18 fps, report 12-25).
+        static std::vector<host::cosmetics::PackInfo> kept_packs;
+        static std::vector<host::cosmetics::AssetInfo> kept_assets;
         {
-          const auto skin_packs = host::cosmetics::packs();
+          static uint64_t kept_revision = 0;
+          static std::string kept_message;
+          static double kept_at = -100.0;
+          const uint64_t revision = host::cosmetics::list_revision();
+          if (revision != kept_revision || kept_message != mod_message || ImGui::GetTime() - kept_at > 5.0) {
+            kept_packs = host::cosmetics::packs();
+            kept_assets = host::cosmetics::assets();
+            kept_revision = revision; kept_message = mod_message; kept_at = ImGui::GetTime();
+          }
+        }
+        {
+          const auto& skin_packs = kept_packs;
           static std::string pending_pack, pending_variant, pending_label;
           static host::cosmetics::PackSetResult pending_preview;
           if (!skin_packs.empty()) {
@@ -11567,7 +11582,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
           }
         }
 
-        const auto installed_mods = host::cosmetics::assets();
+        const auto& installed_mods = kept_assets;
         if (installed_mods.empty()) {
           ImGui::Spacing();
           settings_hint("No supported cosmetic assets imported.");

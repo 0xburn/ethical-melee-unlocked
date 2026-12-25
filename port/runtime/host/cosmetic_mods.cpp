@@ -5519,6 +5519,14 @@ bool rename_asset(const std::string& asset_id, const std::string& display_name,
 }
 
 bool profile_enabled() { std::lock_guard<std::mutex> lock(g_mutex); return g_profile.enabled; }
+uint64_t list_revision() {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  const auto runtime = std::atomic_load(&g_runtime);
+  uint64_t r = 1469598103934665603ull;
+  for (const uint64_t v : {g_profile.generation, (uint64_t)g_assets.size(), (uint64_t)g_profile.enabled, (uint64_t)(uintptr_t)runtime.get()})
+    r = (r ^ v) * 1099511628211ull;
+  return r;
+}
 
 bool set_profile_enabled(bool enabled, std::string* error) {
   std::string local;

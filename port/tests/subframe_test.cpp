@@ -607,7 +607,8 @@ int main() {
       std::printf("rollback continuation: shown %g / %g, first present %g / %g\n", shown_world, shown_arm, first_world, first_arm);
       // At phase 0.2 the corrected, continued fighter is at 3.1 (world) and 9.1 (arm): one offset moves both.
       // Shown at 3.5, this present is at 4.2: the fighter goes on at its own pace (0.5 a tick) from there, no standing still.
-      check(near(first_world, shown_world + 0.7f * 0.5f) && near(first_arm - 9.1f, first_world - 3.1f),
+      // The correction has faded for the 0.7 of a tick since that present, so it is a little further on than its own pace.
+      check(first_world > shown_world + 0.7f * 0.5f && first_world < 3.1f - 0.5f && near(first_arm - 9.1f, first_world - 3.1f),
             "a rollback's correction goes on from where the fighter was shown, every draw of it by one offset");
       rb.build(1.0, false, mats, true);
       const float world = mats.size() == 3 ? mats[1].pos[3] : 0, arm = mats.size() == 3 ? mats[2].pos[3] : 0;
@@ -646,6 +647,24 @@ int main() {
         check(together, "the whole scene settles by one transform");
         check(hud_still, "the HUD never moves with the camera's correction");
         check(std::abs(last - 6.9f) < 0.2f, "under a fifth of the correction is left after three ticks");
+      }
+      // Rollbacks on every second frame (100 ms and more): each corrects the camera a little, and what is left of the
+      // corrections before it keeps fading, so the picture stays by the game instead of drifting away from it.
+      for (const int presents : {1, 2, 4}) {
+        gx::SubFrameSolver dense; dense.max_rotation = 3.0f;
+        std::vector<gx::Frame> ticks;
+        for (uint64_t n = 1; n <= 60; ++n) { ticks.push_back(fighter_at(n, (float)(n / 2) * 1.5f)); ticks.back().discontinuous = n > 3 && n % 2 == 0; }
+        float worst = 0;
+        for (size_t n = 1; n < ticks.size(); ++n) {
+          dense.set_frames(&ticks[n - 1], &ticks[n]);
+          for (int k = 0; k < presents; ++k) {
+            const double t = (k + 0.3) / presents;
+            dense.build(t, false, mats, true); dense.present_shown();
+            if (n > 20) worst = std::max(worst, std::abs(mats[0].pos[3] - ticks[n].draws[0].posMatrices[3]));
+          }
+        }
+        std::printf("dense rollbacks: %d presents a tick, camera at most %g from the game\n", presents, worst);
+        check(worst < 3.0f, "corrections that overlap keep fading");   // two ticks of its travel
       }
       // A hard cut (a Training Lab load, a replay seek) still holds.
       gx::Frame r5 = fighter_at(4, 3.0f); r5.discontinuous = r5.hard_cut = true;

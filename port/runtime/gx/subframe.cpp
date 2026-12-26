@@ -993,7 +993,10 @@ void SubFrameSolver::record_bones() {
 
 // Rollback settling (subframe.h), before the fighters' glide: the view this present has, and on a frame that settles the
 // rigid step from it to the view last shown, moved on by the camera's own pace for the time between the two presents.
-static constexpr double kSettleTicks = 1.5;    // a correction falls to a third in this many ticks
+// A correction falls to a third in this many ticks, counted from the last present and not from the new frame's first one:
+// at 100 ms nearly every second frame is a rollback's, and a fade that began again at full strength on each never got
+// anywhere. The picture was then drawn up to kGlideMax from the game: fighters slid about and the camera wandered.
+static constexpr double kSettleTicks = 0.7;
 void SubFrameSolver::camera_settle(double t, std::vector<DrawMatrices>&) const {
   const double at = (double)cur_->sequence + t;
   camera_pending_ok_ = false;
@@ -1034,7 +1037,7 @@ void SubFrameSolver::camera_settle(double t, std::vector<DrawMatrices>&) const {
             const float off = fix.m[r * 4 + c] - (r == c ? 1.0f : 0.0f);
             if (!std::isfinite(off) || std::abs(off) > (c == 3 ? kGlideMax : 0.08f)) { fits = false; break; }
           }
-        if (fits) { std::memcpy(camera_fix_, fix.m, sizeof camera_fix_); camera_fix_at_ = at; camera_fix_on_ = true; }
+        if (fits) { std::memcpy(camera_fix_, fix.m, sizeof camera_fix_); camera_fix_at_ = camera_shown_at_; camera_fix_on_ = true; }
       }
     }
   }
@@ -1341,7 +1344,7 @@ void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) con
             for (int c = 0; c < 3; ++c) { o[c] = target[c] - (float)(now[f][c] / count[f]); found = found && std::isfinite(o[c]) && std::abs(o[c]) < kGlideMax; }
           } else found = groups.offset((uint32_t)f, o);
           if (!found) { fighter_fix_[f][0] = fighter_fix_[f][1] = fighter_fix_[f][2] = 0; continue; }
-          std::memcpy(fighter_fix_[f], o, sizeof o); fighter_fix_at_[f] = (double)cur_->sequence + t; fighter_fix_on_ = true;
+          std::memcpy(fighter_fix_[f], o, sizeof o); fighter_fix_at_[f] = camera_shown_at_; fighter_fix_on_ = true;
         }
         groups.rows.clear();
       }

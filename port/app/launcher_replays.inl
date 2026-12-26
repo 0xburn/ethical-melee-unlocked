@@ -195,10 +195,6 @@ int g_replay_delete_armed=-1;   // the row whose delete pill is armed, -1 none
 // Right-click on a replay card (Wiseman's request, 11-08): show the file in Explorer, or move it to the
 // Recycle Bin (never deleted outright, so a slip can be undone).
 // Export video (below, beside replay_start): used by the list's menu, which comes first.
-bool video_export_busy();
-bool video_export_rendering();
-void cancel_replay_video();
-void export_replay_video(const std::filesystem::path& file);
 
 void replay_context_menu(int x, int y) {
   HWND list=g_replays[0];
@@ -237,8 +233,6 @@ void replay_context_menu(int x, int y) {
   AppendMenuW(menu,MF_STRING|(g_compress_replays?MF_CHECKED:MF_UNCHECKED),3,L"Keep replays compressed (.slpz)");
   AppendMenuW(menu,MF_STRING|(g_replay_compressing.load()?MF_GRAYED:0),4,L"Compress all replays now (.slpz)");
   // Back to .slp, for tools that read only that (Project Clippi, Dolphin's replay viewer; player request 11-23).
-  AppendMenuW(menu,MF_STRING|(g_playing||g_building||video_export_busy()?MF_GRAYED:0),7,L"Export video (MP4)");
-  if(video_export_rendering()) AppendMenuW(menu,MF_STRING,8,L"Cancel video export");
   if(file.extension()==L".slpz") AppendMenuW(menu,MF_STRING,5,L"Uncompress this replay (.slp)");
   AppendMenuW(menu,MF_STRING|(g_replay_compressing.load()?MF_GRAYED:0),6,L"Uncompress all replays now (.slp)");
   const int pick=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_RIGHTBUTTON,pt.x,pt.y,0,g_main,nullptr);

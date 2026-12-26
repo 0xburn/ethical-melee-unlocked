@@ -52,6 +52,7 @@ char* getenv(const char* name);
 #include <mu_ranked_setup_online.h>
 #endif
 #include <sysdolphin/baselib/sislib.h>
+#include "../../../port/runtime/abi/mu_motion_snapshot.h"
 
 int mu_online_abi_command(unsigned int command, const unsigned char* payload, unsigned int size,
                           unsigned char* response, unsigned int capacity, unsigned int* response_size);
@@ -291,6 +292,8 @@ typedef struct MuOnlineState {
     float corr_pos[ONLINE_PORTS][2];
     u8 corr_valid[ONLINE_PORTS];
     int corr_pending;
+    /* The frame before the drawn one as the last rollback re-simulated it, for the renderer (mu_motion_v1). */
+    MuMotionFrame motion_before;
     double corr_sum;
     float corr_max;
     unsigned int corr_n, corr_over1, corr_over4;
@@ -574,6 +577,16 @@ static void correction_capture(void)
         }
     }
     mu_online.corr_pending = 1;
+}
+/* The renderer's question (mu_snapshot.c mu_motion_v1): NULL outside an online match. */
+void mu_read_motion(MuMotionFrame* out, int frame);
+const MuMotionFrame* mu_online_motion_before(int* frame)
+{
+    if (!mu_online.active) {
+        return NULL;
+    }
+    *frame = global_frame() - 1;
+    return &mu_online.motion_before;
 }
 static void correction_measure(void)
 {
@@ -1652,6 +1665,7 @@ int mu_online_frame_end(void)
     }
     if (current < mu_online.stable_rollback_end_frame) {
         camera_tasks();
+        mu_read_motion(&mu_online.motion_before, current);
         return ENGINE_RESIM;
     }
     mu_online.rollback_active = 0;

@@ -19,6 +19,7 @@
 #include <melee/mp/types.h>
 #include "../../../port/runtime/abi/mu_look_snapshot.h"
 #include "../../../port/runtime/abi/mu_reach_snapshot.h"
+#include "../../../port/runtime/abi/mu_motion_snapshot.h"
 
 /* Optional read-only host probe. An older module without it is never assumed safe. */
 MU_EXPORT int mu_update_ranked_busy_v1(void)
@@ -149,6 +150,62 @@ MU_EXPORT int mu_reach_snapshot_v2(MuReachFrame* out)
     __builtin_memset(out->partners, 0, sizeof out->partners);
     __builtin_memset(out->knockback, 0, sizeof out->knockback);
     return mu_read_reach(&out->match, out->partners, out->knockback);
+}
+
+/* The camera and the fighters as the game has them now. Reads only: the camera's cached matrix, never its setup. */
+void mu_read_motion(MuMotionFrame* out, int frame)
+{
+    const HSD_GObj* camera;
+    const HSD_CObj* c;
+    int scene, slot, partner;
+    __builtin_memset(out, 0, sizeof *out);
+    scene = gm_804D6720 ? (int) gm_804D6720->scene_kind : -1;
+    if (scene != GS_VS && scene != GS_SUDDEN_DEATH) return;
+    camera = Camera_80030A50();
+    if (!camera || !mu_is_game_memory(camera, sizeof *camera)) return;
+    c = camera->hsd_obj;
+    if (!c || !mu_is_game_memory(c, sizeof *c)) return;
+    __builtin_memcpy(out->view, c->view_mtx, sizeof out->view);
+    for (slot = 0; slot < MU_MOTION_PORTS; ++slot) {
+        if (Player_GetPlayerState(slot) != 2) continue;
+        for (partner = 0; partner < 2; ++partner) {
+            HSD_GObj* gobj = Player_GetEntityAtIndex(slot, partner);
+            MuMotionFighter* dst = &out->fighters[slot][partner];
+            const Fighter* fp;
+            if (!gobj || !mu_is_game_memory(gobj, sizeof *gobj)) continue;
+            if (partner && gobj == Player_GetEntity(slot)) continue;
+            fp = gobj->user_data;
+            if (!fp || !mu_is_game_memory(fp, sizeof *fp) || fp->gobj != gobj || fp->player_idx != slot || fp->is_sleeping) continue;
+            dst->present = 1;
+            dst->motion = fp->motion_id;
+            dst->x = fp->cur_pos.x; dst->y = fp->cur_pos.y; dst->z = fp->cur_pos.z;
+            dst->facing = fp->facing_dir;
+            dst->anim = fp->cur_anim_frame;
+        }
+    }
+    out->frame = frame;
+    out->valid = 1;
+}
+
+/* For the frame being handed to the renderer: `now`, that frame, and `before`, the frame before it as the last
+ * rollback re-simulated it (mu_online.c keeps it). Returns 1 when `before` is this frame's own neighbour. */
+MU_EXPORT int mu_motion_v1(MuMotionFrame* now, MuMotionFrame* before)
+{
+#ifdef MU_NO_SLIPPI
+    __builtin_memset(now, 0, sizeof *now);
+    __builtin_memset(before, 0, sizeof *before);
+    return 0;
+#else
+    const MuMotionFrame* mu_online_motion_before(int* frame);
+    int frame = 0;
+    const MuMotionFrame* kept = mu_online_motion_before(&frame);
+    __builtin_memset(now, 0, sizeof *now);
+    __builtin_memset(before, 0, sizeof *before);
+    if (!kept) return 0;
+    mu_read_motion(now, frame);
+    *before = *kept;
+    return now->valid && before->valid && before->frame + 1 == now->frame;
+#endif
 }
 
 /* Optional read-only item snapshot. Lab styles replace the 3D scene, so their projectiles

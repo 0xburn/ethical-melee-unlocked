@@ -58,6 +58,8 @@
 #include "launcher_lang.h"
 #include "disc_rvz.h"
 #include "replay_slpz.h"
+#include <shlwapi.h>   // PathCompactPathW
+#pragma comment(lib, "shlwapi.lib")
 #include "lunar_upload_http.h"  // Lunar Melee replay uploads (launcher_lunar.inl)
 #include "launcher_crash_text.h"   // with launcher_crash_zip.h; launcher_crash.inl sits inside the namespace below
 #ifndef MELEE_NO_SLIPPI
@@ -482,7 +484,6 @@ std::string slippi_account_line() {
       out << updated.dump(2);
       if (out) {
         out.close();
-        slippi_account_keep(slippi::account::Profile{local, updated});
         log_line("slippi: the nickname changed on Slippi's server: the game uses it now");
       }
     }
@@ -1793,7 +1794,6 @@ std::string static_recomp_exe() {
   if (want_compat && file_exists(dir + "\\melee_port_compat.exe")) return dir + "\\melee_port_compat.exe";
   return dir + "\\melee_port.exe";
 }
-#include "launcher_stage_picture.inl"
 void launch_game_now() {
   // A processor without AVX2 needs its own build, a separate download since 0.9.98: the start waits
   // for it (the timer below starts the game when it is in place) instead of starting the AVX2 build,

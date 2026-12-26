@@ -560,6 +560,62 @@ void SubFrameSolver::set_frames(const Frame* prev, const Frame* cur) {
       if (!best || v.draws > best->draws) best = &v;
     if (best) { camera_previous_ = best->previous; camera_current_ = best->current; }
   }
+  // Rollback continuation (subframe.h): the camera step of each real tick, and on a rollback's frame a camera one such
+  // step before this frame's, so the unpaired draws move as on any other tick.
+  rollback_continue_ = false;
+  settle_ = false;
+  rollback_camera_prev_.reset();
+  const bool continue_on = rollback_continue_enabled();
+  if (!cur->discontinuous) {
+    has_last_camera_step_ = false;
+    if (camera_previous_ && camera_current_ && camera_previous_->has_view && camera_current_->has_view &&
+        !camera_previous_->quake && !camera_current_->quake) {
+      Affine pv{}, cv{}, ip{};
+      std::memcpy(pv.m, camera_previous_->view.data(), sizeof pv.m);
+      std::memcpy(cv.m, camera_current_->view.data(), sizeof cv.m);
+      if (invert(pv, ip)) { const Affine step = mul(cv, ip); std::memcpy(last_camera_step_, step.m, sizeof step.m); has_last_camera_step_ = true; }
+    }
+  } else if (cur->hard_cut || !continue_on || menu_mode_) {
+    has_last_camera_step_ = false;
+  } else {
+    rollback_continue_ = true;
+    // No draw paired, so no camera was voted: this frame's own, the view most of its draws carry.
+    const AuthoredPose* view = nullptr;
+    {
+      std::vector<std::pair<const AuthoredPose*, int>> votes;
+      for (const DrawCall& d : cur->draws) {
+        const AuthoredPose* a = d.authored_pose.get();
+        if (!a || !a->has_view || a->model_shift || d.xf_regs[0x26] != 0) continue;
+        bool counted = false;
+        for (auto& v : votes) if (v.first->view == a->view) { ++v.second; counted = true; break; }
+        if (!counted) votes.push_back({a, 1});
+      }
+      int most = 0;
+      for (const auto& v : votes) if (v.second > most) { most = v.second; view = v.first; }
+    }
+    camera_current_ = view;
+    camera_previous_ = nullptr;
+    if (view && has_last_camera_step_ && !view->quake) {
+      Affine cv{}, step{}, inv_step{};
+      std::memcpy(cv.m, view->view.data(), sizeof cv.m);
+      std::memcpy(step.m, last_camera_step_, sizeof step.m);
+      if (invert(step, inv_step)) {
+        const Affine pv = mul(inv_step, cv);   // step = cur * inverse(prev), so prev = inverse(step) * cur
+        auto prev = std::make_shared<AuthoredPose>();
+        prev->has_view = true;
+        std::memcpy(prev->view.data(), pv.m, sizeof pv.m);
+        rollback_camera_prev_ = prev;
+        camera_previous_ = prev.get();
+      }
+    }
+  }
+  if (rollback_continue_) rolled_sequence_ = cur->sequence;
+  settle_ = rollback_settle_enabled() && !menu_mode_ && !cur->hard_cut &&
+            (rollback_continue_ || (!cur->discontinuous && rolled_sequence_ && rolled_sequence_ + 1 == cur->sequence));
+  if (cur->hard_cut || menu_mode_) { camera_fix_on_ = fighter_fix_on_ = false; camera_shown_ok_ = false; bones_sequence_ = 0; }
+  // Only while rollbacks come (the last 10 seconds had one): offline nothing here runs.
+  settling_match_ = rollback_settle_enabled() && !menu_mode_ && rolled_sequence_ && cur->sequence - rolled_sequence_ < 600;
+  if (!cur->discontinuous && prev && !menu_mode_ && rolled_sequence_ && cur->sequence - rolled_sequence_ < 600 && rollback_settle_enabled()) record_bones();
   // Reserve a disjoint range of the blend buffer for every draw whose geometry is animated, so the
   // parallel solver chunks can fill them without sharing anything.
   size_t blended_vertices = 0;
@@ -827,18 +883,343 @@ void add_glide(float* pos, uint64_t rows, const float o[3], float w) {
 }
 }  // namespace
 
+bool rollback_continue_enabled() {
+  static const bool on = [] { const char* v = std::getenv("MELEE_ROLLBACK_CONTINUE"); return !(v && *v == '0'); }();
+  return on;
+}
+
+bool rollback_settle_enabled() {
+  static const bool on = [] { const char* v = std::getenv("MELEE_ROLLBACK_SETTLE"); return !(v && *v == '0'); }();
+  return on && rollback_continue_enabled();
+}
+
+bool SubFrameSolver::draw_centre(size_t i, const float* pos, const Vertex* vertices, DrawCentre& c) const {
+  const DrawCall& d = cur_->draws[i];
+  if (d.owner_player >= 6 || d.xf_regs[0x26] != 0 || !d.vertex_count) return false;
+  const Vertex* vs = vertices ? vertices : &cur_->vertices[d.first_vertex];
+  c = {d.identity, {0, 0, 0}, 0};
+  const uint32_t step = std::max<uint32_t>(1, std::min<uint32_t>(8, d.vertex_count / 6));   // a sample is enough for a centre
+  for (uint32_t v = 0; v < d.vertex_count; v += step) {
+    const int r = (int)(((d.components & VB_HAS_POSMTXIDX) ? vs[v].posmtx : d.matrix_index_a) & 63);
+    if (r + 3 > 64) continue;
+    const float* m = pos + (size_t)r * 4;
+    for (int k = 0; k < 3; ++k) c.sum[k] += m[k * 4] * vs[v].pos[0] + m[k * 4 + 1] * vs[v].pos[1] + m[k * 4 + 2] * vs[v].pos[2] + m[k * 4 + 3];
+    c.count += 1;
+  }
+  return c.count > 0 && std::isfinite(c.sum[0] + c.sum[1] + c.sum[2]);
+}
+
+void SubFrameSolver::record_bones() {
+  bones_.clear(); bone_back_.clear();
+  std::array<std::array<std::vector<float>, 3>, 8> steps;
+  for (float& turn : group_turn_) turn = 0;
+  for (size_t i = 0; i < pairs_.size(); ++i) {
+    const DrawCall& d = cur_->draws[i];
+    const Pair& p = pairs_[i];
+    if (d.owner_player >= 6 || p.prev_draw < 0 || p.blend_vertices || !p.pos_slots || d.xf_regs[0x26] != 0) continue;
+    const DrawCall& pd = prev_->draws[p.prev_draw];
+    BoneStep b{d.identity, 0, (uint32_t)bone_back_.size()};
+    for (uint64_t r = p.pos_slots; r; ) {
+      unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
+      if (bit + 3 > 64) continue;
+      Affine now{}, before{}, inverse{};
+      std::memcpy(now.m, &d.posMatrices[(size_t)bit * 4], sizeof now.m);
+      std::memcpy(before.m, &pd.posMatrices[(size_t)bit * 4], sizeof before.m);
+      if (!invert(now, inverse)) continue;
+      const Affine back = mul(before, inverse);
+      bool finite = true;
+      for (float v : back.m) finite = finite && std::isfinite(v);
+      if (!finite) continue;
+      b.rows |= 1ull << bit;
+      bone_back_.insert(bone_back_.end(), back.m, back.m + 12);
+      const float cosine = std::clamp((back.m[0] + back.m[5] + back.m[10] - 1.0f) * 0.5f, -1.0f, 1.0f);
+      group_turn_[d.owner_player] = std::max(group_turn_[d.owner_player], std::acos(cosine));
+      float s[3]; bool near_by = true;
+      for (int c = 0; c < 3; ++c) { s[c] = now.m[c * 4 + 3] - before.m[c * 4 + 3]; near_by = near_by && std::abs(s[c]) < kGlideMax; }
+      if (near_by) for (int c = 0; c < 3; ++c) steps[d.owner_player][c].push_back(s[c]);
+    }
+    if (b.rows) bones_.push_back(b);
+  }
+  std::sort(bones_.begin(), bones_.end(), [](const BoneStep& a, const BoneStep& b) { return a.identity < b.identity; });
+  for (int g = 0; g < 8; ++g) {
+    group_step_ok_[g] = steps[g][0].size() >= 2;
+    if (!group_step_ok_[g]) continue;
+    for (int c = 0; c < 3; ++c) { auto& v = steps[g][c]; std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); group_step_[g][c] = v[v.size() / 2]; }
+  }
+  bones_sequence_ = cur_->sequence;
+}
+
+// Rollback settling (subframe.h), before the fighters' glide: the view this present has, and on a frame that settles the
+// rigid step from it to the view last shown, moved on by the camera's own pace for the time between the two presents.
+static constexpr double kSettleTicks = 1.5;    // a correction falls to a third in this many ticks
+void SubFrameSolver::camera_settle(double t, std::vector<DrawMatrices>&) const {
+  const double at = (double)cur_->sequence + t;
+  camera_pending_ok_ = false;
+  camera_applied_pending_ok_ = false;
+  if (!rollback_settle_enabled() || !camera_current_ || !camera_current_->has_view || camera_current_->quake ||
+      (camera_previous_ && camera_previous_->quake)) { camera_fix_on_ = false; return; }
+  Affine cur{}, view{}, step{};
+  std::memcpy(cur.m, camera_current_->view.data(), sizeof cur.m);
+  view = cur;
+  bool stepped = false;
+  if (camera_previous_ && camera_previous_->has_view) {
+    float carry[12], inverse[12]; bool has_inverse = false;
+    if (camera_sub_frame_carry(*camera_previous_, *camera_current_, t, carry, inverse, has_inverse)) {
+      Affine c{}; std::memcpy(c.m, carry, sizeof c.m); view = mul(c, cur);
+    }
+    Affine prev{}, inv{};
+    std::memcpy(prev.m, camera_previous_->view.data(), sizeof prev.m);
+    if (invert(prev, inv)) { step = mul(cur, inv); stepped = true; }
+  }
+  if (settle_ && glide_sequence_ != cur_->sequence && camera_shown_ok_) {
+    const double ahead = at - camera_shown_at_;
+    camera_fix_on_ = false;
+    if (ahead > 0.0 && ahead < 2.0) {
+      Affine from{}, moved{}, inv{};
+      std::memcpy(from.m, camera_shown_, sizeof from.m);
+      moved = from;
+      Affine step_inv{};
+      if (stepped && invert(step, step_inv)) {
+        const Affine before = mul(step_inv, from);
+        extrapolate_matrix(before.m, from.m, std::min(ahead, 1.0), moved.m);
+      }
+      if (invert(view, inv)) {
+        const Affine fix = mul(moved, inv);
+        // A cut or a teleporting camera snaps as before: only a correction's size is faded.
+        bool fits = true;
+        for (int r = 0; r < 3 && fits; ++r)
+          for (int c = 0; c < 4; ++c) {
+            const float off = fix.m[r * 4 + c] - (r == c ? 1.0f : 0.0f);
+            if (!std::isfinite(off) || std::abs(off) > (c == 3 ? kGlideMax : 0.08f)) { fits = false; break; }
+          }
+        if (fits) { std::memcpy(camera_fix_, fix.m, sizeof camera_fix_); camera_fix_at_ = at; camera_fix_on_ = true; }
+      }
+    }
+  }
+  Affine applied{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
+  if (camera_fix_on_) {
+    const float w = (float)std::exp(-std::max(0.0, at - camera_fix_at_) / kSettleTicks);
+    if (w < 0.03f) camera_fix_on_ = false;
+    else for (int r = 0; r < 3; ++r) for (int c = 0; c < 4; ++c) { const float one = r == c ? 1.0f : 0.0f; applied.m[r * 4 + c] = one + w * (camera_fix_[r * 4 + c] - one); }
+  }
+  const Affine shown = mul(applied, view);
+  std::memcpy(camera_pending_, shown.m, sizeof camera_pending_);
+  camera_pending_at_ = at; camera_pending_ok_ = true;
+  std::memcpy(camera_applied_pending_, applied.m, sizeof applied.m);
+  camera_applied_pending_ok_ = camera_fix_on_;
+}
+
+// Last of all: the scene's draws through that correction, all by the same transform, so nothing in it comes apart. Only
+// the scene's own camera: the HUD (flat, or through a camera of its own) never moves with it.
+void SubFrameSolver::camera_settle_apply(std::vector<DrawMatrices>& out) const {
+  std::memset(fighter_applied_pending_, 0, sizeof fighter_applied_pending_);
+  if (fighter_fix_on_ && camera_pending_ok_ && rb_group_.size() == out.size()) {
+    bool any = false;
+    for (int f = 0; f < 6; ++f) {
+      const float w = (float)std::exp(-std::max(0.0, camera_pending_at_ - fighter_fix_at_[f]) / kSettleTicks);
+      if (w < 0.03f) continue;
+      for (int c = 0; c < 3; ++c) { fighter_applied_pending_[f][c] = w * fighter_fix_[f][c]; any = any || fighter_fix_[f][c] != 0; }
+    }
+    fighter_fix_on_ = any;
+    for (size_t i = 0; any && i < out.size(); ++i)
+      if (rb_group_[i] >= 0 && rb_group_[i] < 6 && rb_slots_[i]) add_glide(out[i].pos, rb_slots_[i], fighter_applied_pending_[rb_group_[i]], 1.0f);
+  } else fighter_fix_on_ = false;
+  if (!camera_applied_pending_ok_ || rb_slots_.size() != out.size()) return;
+  const DrawCall* scene_draw = frame_scene_draw(*cur_);
+  if (!scene_draw) return;
+  Affine fix{};
+  std::memcpy(fix.m, camera_applied_pending_, sizeof fix.m);
+  for (size_t i = 0; i < out.size(); ++i) {
+    const DrawCall& d = cur_->draws[i];
+    if (!rb_slots_[i] || (d.authored_pose && d.authored_pose->has_view && !d.authored_pose->model_shift && d.authored_pose->view != camera_current_->view) ||
+        std::memcmp(&d.xf_regs[0x20], &scene_draw->xf_regs[0x20], 7 * sizeof(uint32_t)) != 0) continue;
+    uint64_t done = 0;
+    for (uint64_t r = rb_slots_[i]; r; ) {
+      unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
+      if (done & (7ull << bit)) continue;   // two matrices sharing rows: moved once
+      done |= 7ull << bit;
+      Affine m{};
+      std::memcpy(m.m, &out[i].pos[(size_t)bit * 4], sizeof m.m);
+      m = mul(fix, m);
+      std::memcpy(&out[i].pos[(size_t)bit * 4], m.m, sizeof m.m);
+    }
+  }
+}
+
+// Rollback continuation (subframe.h), once per tick: each draw's position rows, the fighter group it moves with, and each
+// group's motion over the last real tick (the game's own pose of its draws in the two ticks before, found by identity).
+void SubFrameSolver::rollback_prepare() const {
+  if (rb_sequence_ == cur_->sequence) return;
+  rb_sequence_ = cur_->sequence;
+  const size_t n = cur_->draws.size();
+  rb_slots_.assign(n, 0);
+  rb_group_.assign(n, -1);
+  for (auto& v : rb_vec_) v[0] = v[1] = v[2] = 0;
+  for (bool& ok : rb_ok_) ok = false;
+  for (size_t i = 0; i < n; ++i) {
+    const DrawCall& d = cur_->draws[i];
+    if (d.xf_regs[0x26] != 0) continue;   // the HUD is in screen space
+    uint64_t slots = 0;
+    if (d.components & VB_HAS_POSMTXIDX) {
+      for (uint32_t v = 0; v < d.vertex_count; ++v) {
+        const uint32_t idx = cur_->vertices[d.first_vertex + v].posmtx;
+        if (idx < 64) slots |= 1ull << idx;
+      }
+    } else {
+      slots |= 1ull << (d.matrix_index_a & 63);
+    }
+    for (uint64_t r = slots; r;) { unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1; if (bit + 3 > 64) slots &= ~(1ull << bit); }
+    rb_slots_[i] = slots;
+    if (d.owner_player < 6) rb_group_[i] = (int8_t)d.owner_player;
+  }
+  auto first_row = [&](size_t i, float xyz[3]) {
+    const uint64_t s = rb_slots_[i];
+    if (!s) return false;
+    unsigned long bit = 0; _BitScanForward64(&bit, s);
+    for (int c = 0; c < 3; ++c) xyz[c] = cur_->draws[i].posMatrices[(size_t)bit * 4 + (size_t)c * 4 + 3];
+    return true;
+  };
+  // A shield, a reflector or a held item moves with the fighter it is at (they carry no player of their own).
+  {
+    std::array<std::array<std::vector<float>, 3>, 6> at;
+    for (size_t i = 0; i < n; ++i) { float p[3]; if (rb_group_[i] >= 0 && first_row(i, p)) for (int c = 0; c < 3; ++c) at[(size_t)rb_group_[i]][c].push_back(p[c]); }
+    float centre[6][3]; bool have[6] = {};
+    for (int g = 0; g < 6; ++g) {
+      if (at[g][0].empty()) continue;
+      for (int c = 0; c < 3; ++c) { auto& v = at[g][c]; std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); centre[g][c] = v[v.size() / 2]; }
+      have[g] = true;
+    }
+    for (size_t i = 0; i < n; ++i) {
+      const uint8_t o = cur_->draws[i].owner_player;
+      if (rb_group_[i] >= 0 || (o != kModelEffectOwner && o != kGameplayOwner)) continue;
+      float p[3]; if (!first_row(i, p)) continue;
+      int best = -1; float best_d = 20.0f * 20.0f;
+      for (int g = 0; g < 6; ++g) {
+        if (!have[g]) continue;
+        const float dx = p[0] - centre[g][0], dy = p[1] - centre[g][1], dz = p[2] - centre[g][2], d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < best_d) { best_d = d2; best = g; }
+      }
+      rb_group_[i] = (int8_t)best;
+    }
+  }
+  // Rollback settling: the last real tick's motion (record_bones), bone by bone where every part of the fighter has it.
+  for (bool& on : rb_bones_) on = false;
+  rb_bone_.assign(n, -1);
+  if (rollback_settle_enabled() && rollback_continue_ && bones_sequence_ && cur_->sequence - bones_sequence_ <= 4) {
+    bool whole[8]; for (bool& w : whole) w = true;
+    for (size_t i = 0; i < n; ++i) {
+      const DrawCall& d = cur_->draws[i];
+      if (d.owner_player >= 6 || !rb_slots_[i]) continue;
+      const auto it = std::lower_bound(bones_.begin(), bones_.end(), d.identity, [](const BoneStep& a, uint64_t id) { return a.identity < id; });
+      const bool found = it != bones_.end() && it->identity == d.identity && !(it + 1 != bones_.end() && (it + 1)->identity == d.identity) &&
+                         (it->rows & rb_slots_[i]) == rb_slots_[i];
+      if (found) rb_bone_[i] = (int32_t)(it - bones_.begin()); else whole[d.owner_player] = false;
+    }
+    for (int g = 0; g < 6; ++g) {
+      if (!group_step_ok_[g]) continue;
+      for (int c = 0; c < 3; ++c) rb_vec_[g][c] = group_step_[g][c];
+      rb_ok_[g] = true;
+      rb_bones_[g] = whole[g];
+    }
+    return;
+  }
+  // Each group's motion: the median of its rows' steps between the two ticks shown before this one.
+  if (shown_.empty() || before_.empty() || shown_sequence_ + 1 != cur_->sequence || before_sequence_ + 2 != cur_->sequence ||
+      shown_game_.size() < shown_xyz_.size()) return;
+  auto by_id = [](const ShownDraw& a, const ShownDraw& b) { return a.identity < b.identity; };
+  std::sort(shown_.begin(), shown_.end(), by_id);
+  std::sort(before_.begin(), before_.end(), by_id);
+  auto unique_find = [](const std::vector<ShownDraw>& v, uint64_t id) -> const ShownDraw* {
+    auto it = std::lower_bound(v.begin(), v.end(), id, [](const ShownDraw& a, uint64_t x) { return a.identity < x; });
+    if (it == v.end() || it->identity != id || (it + 1 != v.end() && (it + 1)->identity == id) || (it != v.begin() && (it - 1)->identity == id)) return nullptr;
+    return &*it;
+  };
+  std::array<std::array<std::vector<float>, 3>, 6> steps;
+  for (size_t i = 0; i < n; ++i) {
+    const int g = rb_group_[i];
+    if (g < 0) continue;
+    const ShownDraw* a = unique_find(shown_, cur_->draws[i].identity);
+    const ShownDraw* b = unique_find(before_, cur_->draws[i].identity);
+    if (!a || !b || a->rows != b->rows) continue;
+    const float* ga = &shown_game_[a->offset];
+    const float* gb = &before_game_[b->offset];
+    for (uint64_t r = a->rows; r; ) {
+      unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
+      float s[3]; bool fits = true;
+      for (int c = 0; c < 3; ++c, ++ga, ++gb) { s[c] = *ga - *gb; if (!std::isfinite(s[c]) || std::abs(s[c]) > kGlideMax) fits = false; }
+      if (fits) for (int c = 0; c < 3; ++c) steps[(size_t)g][c].push_back(s[c]);
+    }
+  }
+  for (int g = 0; g < 6; ++g) {
+    if (steps[g][0].size() < 2) continue;
+    for (int c = 0; c < 3; ++c) { auto& v = steps[g][c]; std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); rb_vec_[g][c] = v[v.size() / 2]; }
+    rb_ok_[g] = true;
+  }
+}
+
+void SubFrameSolver::rollback_trace(const char* path, double t, const std::vector<DrawMatrices>& out, bool rollback) const {
+  static FILE* f = std::fopen(path, "w");
+  if (!f || !cur_ || !frame_in_match(*cur_)) return;
+  std::array<std::array<std::vector<float>, 3>, 7> at;   // groups 0..5 by owner, 6 the stage (no owner)
+  for (size_t i = 0; i < cur_->draws.size() && i < out.size(); ++i) {
+    const DrawCall& d = cur_->draws[i];
+    if (d.xf_regs[0x26] != 0) continue;
+    const int g = d.owner_player < 6 ? d.owner_player : d.owner_player == 0xFF ? 6 : -1;
+    if (g < 0) continue;
+    if (g < 6) {   // a fighter: where its drawn vertices are (their centre below), not one matrix of it
+      const Vertex* vs = out[i].vertices ? out[i].vertices : d.vertex_count ? &cur_->vertices[d.first_vertex] : nullptr;
+      for (uint32_t v = 0; vs && v < d.vertex_count; v += 5) {
+        const int r = (int)(((d.components & VB_HAS_POSMTXIDX) ? vs[v].posmtx : d.matrix_index_a) & 63);
+        if (r + 3 > 64) continue;
+        const float* m = &out[i].pos[(size_t)r * 4];
+        for (int c = 0; c < 3; ++c) at[(size_t)g][c].push_back(m[c * 4] * vs[v].pos[0] + m[c * 4 + 1] * vs[v].pos[1] + m[c * 4 + 2] * vs[v].pos[2] + m[c * 4 + 3]);
+      }
+      continue;
+    }
+    const int row = (int)(d.matrix_index_a & 63);
+    if (row + 3 > 64) continue;
+    for (int c = 0; c < 3; ++c) at[(size_t)g][c].push_back(out[i].pos[(size_t)row * 4 + (size_t)c * 4 + 3]);
+  }
+  std::fprintf(f, "%llu %.4f %d", (unsigned long long)cur_->sequence, t, rollback ? 1 + (rollback_camera_prev_ ? 2 : 0) + (has_last_camera_step_ ? 4 : 0) + (camera_current_ ? 8 : 0) : 0);
+  for (int g : {0, 1, 6}) {
+    float m[3] = {0, 0, 0};
+    for (int c = 0; c < 3; ++c) {
+      auto& v = at[(size_t)g][c]; if (v.empty()) continue;
+      if (g < 6) { double sum = 0; for (float x : v) sum += x; m[c] = (float)(sum / (double)v.size()); continue; }
+      std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end()); m[c] = v[v.size() / 2];
+    }
+    std::fprintf(f, " %.4f %.4f %.4f", m[0], m[1], m[2]);
+  }
+  std::fprintf(f, "\n");
+  if ((cur_->sequence & 63) == 0) std::fflush(f);
+}
+
 void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) const {
   const size_t n = cur_->draws.size();
   if (glide_sequence_ != cur_->sequence) {
     glide_sequence_ = cur_->sequence;
     glide_t0_ = t;
+    // A rollback's tick (rollback continuation): a fighter group glides the whole jump from where it was shown to where
+    // the corrected frame has it, over the rest of the tick, instead of popping by the correction; anything else, and a
+    // jump past the glide's limit (a teleport, a respawn), as before.
+    const bool correcting = (rollback_continue_ || settle_) && rb_group_.size() == n;
+    // Settling: the time since the last present, and what the camera's correction already carries (camera_settle).
+    const double ahead = camera_shown_at_ > 0 ? (double)cur_->sequence + t - camera_shown_at_ : 0.0;
+    const bool settle = settle_ && correcting && camera_pending_ok_ && camera_shown_ok_ && ahead > 0.0 && ahead < 2.0;
+    Affine last_fix{{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}}, now_fix = last_fix, now_fix_inverse = last_fix;
+    if (settle && camera_applied_ok_) std::memcpy(last_fix.m, camera_applied_, sizeof last_fix.m);
+    if (settle && camera_applied_pending_ok_) { std::memcpy(now_fix.m, camera_applied_pending_, sizeof now_fix.m); if (!invert(now_fix, now_fix_inverse)) now_fix_inverse = last_fix; }
+    const auto through = [](const Affine& a, const float p[3], float o[3]) {
+      for (int r = 0; r < 3; ++r) o[r] = a.m[r * 4] * p[0] + a.m[r * 4 + 1] * p[1] + a.m[r * 4 + 2] * p[2] + a.m[r * 4 + 3];
+    };
+    glide_span_ = correcting ? std::max(0.25, 1.0 - t) : kGlideTicks;
     glide_vec_.assign(n * 3, 0.0f);
     glide_has_.assign(n, 0);
     if (shown_sequence_ + 1 == cur_->sequence && !shown_.empty() && shown_game_.size() == shown_xyz_.size()) {
       std::sort(shown_.begin(), shown_.end(), [](const ShownDraw& a, const ShownDraw& b) { return a.identity < b.identity; });
       std::vector<std::pair<uint64_t, uint32_t>> ids;
       ids.reserve(n);
-      for (size_t i = 0; i < n; ++i) if (glide_rows(i)) ids.emplace_back(cur_->draws[i].identity, (uint32_t)i);
+      for (size_t i = 0; i < n; ++i) if (shown_rows(i)) ids.emplace_back(cur_->draws[i].identity, (uint32_t)i);
       std::sort(ids.begin(), ids.end());
       GlideGroups groups;
       std::vector<uint8_t> matched(n, 0);
@@ -848,26 +1229,88 @@ void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) con
         const uint64_t id = ids[k].first; const size_t i = ids[k].second;
         auto it = std::lower_bound(shown_.begin(), shown_.end(), id, [](const ShownDraw& a, uint64_t v) { return a.identity < v; });
         if (it == shown_.end() || it->identity != id || (it + 1 != shown_.end() && (it + 1)->identity == id)) continue;
-        const uint64_t rows = glide_rows(i);
+        const uint64_t rows = shown_rows(i);
         if (it->rows != rows) continue;
         matched[i] = 1;
         const float* shown = &shown_xyz_[it->offset];
         const float* game = &shown_game_[it->offset];
-        const uint32_t key = GlideGroups::key(cur_->draws[i], i);
+        const bool whole = correcting && rb_group_[i] >= 0;
+        const uint32_t key = whole ? (uint32_t)rb_group_[i] : GlideGroups::key(cur_->draws[i], i);
         for (uint64_t r = rows; r; ) {
           unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
           float g[3];
-          for (int c = 0; c < 3; ++c, ++shown, ++game) g[c] = row_glide(*shown, *game, out[i].pos[(size_t)bit * 4 + (size_t)c * 4 + 3]);
+          if (settle) {
+            // Anything but a fighter is carried by the camera's correction alone: a glide of its own would part it from the stage.
+            if (whole) {
+              float on_screen[3], want[3], target[3];
+              const float* had = fighter_applied_[rb_group_[i]];
+              const float with[3] = {shown[0] + had[0], shown[1] + had[1], shown[2] + had[2]};
+              through(last_fix, with, on_screen);
+              for (int c = 0; c < 3; ++c) {
+                const float pace = rollback_continue_ ? (rb_ok_[rb_group_[i]] ? rb_vec_[rb_group_[i]][c] : 0.0f)
+                                                      : cur_->draws[i].posMatrices[(size_t)bit * 4 + (size_t)c * 4 + 3] - game[c];
+                want[c] = on_screen[c] + (std::isfinite(pace) && std::abs(pace) < kGlideMax ? (float)ahead * pace : 0.0f);
+              }
+              through(now_fix_inverse, want, target);
+              for (int c = 0; c < 3; ++c) {
+                const float jump = target[c] - out[i].pos[(size_t)bit * 4 + (size_t)c * 4 + 3];
+                g[c] = std::isfinite(jump) && std::abs(jump) >= kGlideMin ? jump : 0.0f;
+              }
+              groups.add(key, g);
+            }
+            shown += 3; game += 3;
+            continue;
+          }
+          for (int c = 0; c < 3; ++c, ++shown, ++game) {
+            const float now = out[i].pos[(size_t)bit * 4 + (size_t)c * 4 + 3];
+            const float jump = *shown - now;
+            g[c] = whole ? (std::isfinite(jump) && std::abs(jump) >= kGlideMin ? jump : 0.0f) : row_glide(*shown, *game, now);
+          }
           groups.add(key, g);
         }
+      }
+      if (settle) {   // the fighters' corrections, faded with the scene's (camera_settle_apply); nothing glides on its own
+        fighter_fix_on_ = false;
+        double then[6][3] = {}, now[6][3] = {}, still[6][3] = {}, count[6] = {};
+        for (size_t i = 0; i < n; ++i) {
+          DrawCentre here, held;
+          if (!draw_centre(i, out[i].pos, out[i].vertices, here) || !draw_centre(i, cur_->draws[i].posMatrices, nullptr, held)) continue;
+          const auto was = std::lower_bound(centres_.begin(), centres_.end(), here.identity, [](const DrawCentre& a, uint64_t id) { return a.identity < id; });
+          if (was == centres_.end() || was->identity != here.identity || was->count != here.count ||
+              (was + 1 != centres_.end() && (was + 1)->identity == here.identity)) continue;
+          const int f = cur_->draws[i].owner_player;
+          for (int c = 0; c < 3; ++c) { then[f][c] += was->sum[c]; now[f][c] += here.sum[c]; still[f][c] += held.sum[c]; }
+          count[f] += here.count;
+        }
+        for (int f = 0; f < 6; ++f) {
+          float o[3] = {0, 0, 0};
+          bool found = count[f] > 0;
+          if (found) {
+            float raw[3], on_screen[3], want[3], target[3];
+            for (int c = 0; c < 3; ++c) raw[c] = (float)(then[f][c] / count[f]) + fighter_applied_[f][c];
+            through(last_fix, raw, on_screen);
+            for (int c = 0; c < 3; ++c) {
+              // Its own pace, from how far this present already has it beyond the frame's pose; at the very start of a tick
+              // that says nothing yet, and the last real step does.
+              const float pace = t > 0.08 ? (float)((now[f][c] - still[f][c]) / count[f] / t) : group_step_ok_[f] ? group_step_[f][c] : 0.0f;
+              want[c] = on_screen[c] + (std::isfinite(pace) && std::abs(pace) < kGlideMax ? (float)ahead * pace : 0.0f);
+            }
+            through(now_fix_inverse, want, target);
+            for (int c = 0; c < 3; ++c) { o[c] = target[c] - (float)(now[f][c] / count[f]); found = found && std::isfinite(o[c]) && std::abs(o[c]) < kGlideMax; }
+          } else found = groups.offset((uint32_t)f, o);
+          if (!found) { fighter_fix_[f][0] = fighter_fix_[f][1] = fighter_fix_[f][2] = 0; continue; }
+          std::memcpy(fighter_fix_[f], o, sizeof o); fighter_fix_at_[f] = (double)cur_->sequence + t; fighter_fix_on_ = true;
+        }
+        groups.rows.clear();
       }
       PredictGlideStats& g = subframe_predict_glide();
       bool any = false;
       for (size_t i = 0; i < n; ++i) {
         // A fighter's draws all move with it, matched last tick or not; anything else only when matched.
-        if (!glide_rows(i) || (cur_->draws[i].owner_player >= 6 && !matched[i])) continue;
+        const bool whole = correcting && rb_group_[i] >= 0;
+        if (!shown_rows(i) || (cur_->draws[i].owner_player >= 6 && !whole && !matched[i])) continue;
         float o[3];
-        if (!groups.offset(GlideGroups::key(cur_->draws[i], i), o)) continue;
+        if (!groups.offset(whole ? (uint32_t)rb_group_[i] : GlideGroups::key(cur_->draws[i], i), o)) continue;
         std::memcpy(&glide_vec_[i * 3], o, sizeof o);
         glide_has_[i] = 1; any = true;
         ++g.draws;
@@ -876,10 +1319,19 @@ void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) con
       if (any) ++g.ticks;
     }
   }
-  const float w = (float)std::clamp(1.0 - (t - glide_t0_) / kGlideTicks, 0.0, 1.0);
+  const float w = (float)std::clamp(1.0 - (t - glide_t0_) / glide_span_, 0.0, 1.0);
+  centres_pending_.clear();
+  if (settling_match_) {
+    DrawCentre c;
+    for (size_t i = 0; i < n; ++i) if (draw_centre(i, out[i].pos, out[i].vertices, c)) {
+      if (w > 0 && glide_has_.size() == n && glide_has_[i]) for (int k = 0; k < 3; ++k) c.sum[k] += c.count * w * glide_vec_[i * 3 + k];
+      centres_pending_.push_back(c);
+    }
+    std::sort(centres_pending_.begin(), centres_pending_.end(), [](const DrawCentre& a, const DrawCentre& b) { return a.identity < b.identity; });
+  }
   pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear();
   for (size_t i = 0; i < n; ++i) {
-    const uint64_t rows = glide_rows(i);
+    const uint64_t rows = shown_rows(i);
     if (!rows) continue;
     if (w > 0 && glide_has_.size() == n && glide_has_[i]) add_glide(out[i].pos, rows, &glide_vec_[i * 3], w);
     pending_shown_.push_back({cur_->draws[i].identity, rows, (uint32_t)pending_xyz_.size()});
@@ -897,6 +1349,15 @@ void SubFrameSolver::predict_glide(double t, std::vector<DrawMatrices>& out) con
 
 void SubFrameSolver::present_shown() const {
   if (!pending_sequence_) return;
+  // A new tick on screen: what was shown becomes the tick before (rollback continuation's motion, subframe.h).
+  std::memcpy(camera_shown_, camera_pending_, sizeof camera_shown_); camera_shown_at_ = camera_pending_at_; camera_shown_ok_ = camera_pending_ok_;
+  centres_.swap(centres_pending_);
+  std::memcpy(fighter_applied_, fighter_applied_pending_, sizeof fighter_applied_);
+  std::memcpy(camera_applied_, camera_applied_pending_, sizeof camera_applied_); camera_applied_ok_ = camera_applied_pending_ok_;
+  if (pending_sequence_ != shown_sequence_) {
+    if (shown_sequence_ && pending_sequence_ == shown_sequence_ + 1) { before_.swap(shown_); before_game_.swap(shown_game_); before_sequence_ = shown_sequence_; }
+    else { before_.clear(); before_game_.clear(); before_sequence_ = 0; }
+  }
   shown_.swap(pending_shown_); shown_xyz_.swap(pending_xyz_); shown_game_.swap(pending_game_);
   shown_sequence_ = pending_sequence_;
   pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); pending_sequence_ = 0;
@@ -910,6 +1371,7 @@ void SubFrameSolver::present_shown() const {
 // frame goes out with each draw's own matrices plus that offset. The builds of this tick fade it.
 bool SubFrameSolver::arrival_glide(const Frame& f, std::vector<DrawMatrices>& out) const {
   pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); pending_sequence_ = 0;
+  camera_pending_ok_ = camera_applied_pending_ok_ = false;
   if (shown_.empty() || shown_sequence_ + 1 != f.sequence || shown_game_.size() != shown_xyz_.size() || (subframe_diag() & 256)) return false;
   const size_t n = f.draws.size();
   std::sort(shown_.begin(), shown_.end(), [](const ShownDraw& a, const ShownDraw& b) { return a.identity < b.identity; });
@@ -966,6 +1428,7 @@ bool SubFrameSolver::arrival_glide(const Frame& f, std::vector<DrawMatrices>& ou
   // Keyed by draw index: the pairing that follows keeps this frame's draws in this order.
   glide_sequence_ = f.sequence;
   glide_t0_ = 0.0;
+  glide_span_ = kGlideTicks;
   glide_vec_.swap(vec);
   glide_has_.swap(has);
   return true;
@@ -1012,6 +1475,9 @@ bool SubFrameSolver::build(double t, bool interpolate, std::vector<DrawMatrices>
     const uint32_t diag = subframe_diag();
     const bool sample_rigid = kSampleRigidObjects && !(diag & 1);
     const size_t n = cur_->draws.size();
+    // Rollback continuation (subframe.h): Predict ahead only; Interpolate holds at the previous pose as before.
+    const bool continuing = rollback_continue_ && !interpolate && !menu_mode_;
+    if (continuing || (!interpolate && !menu_mode_ && (settle_ || camera_fix_on_ || fighter_fix_on_))) rollback_prepare();
     set_authored_interpolate(interpolate);
     SolverPool& pool = solver_pool();
     const int chunks = n >= 128 ? pool.chunks() : 1;
@@ -1039,7 +1505,7 @@ bool SubFrameSolver::build(double t, bool interpolate, std::vector<DrawMatrices>
     float stage_carry[12], stage_carry_inv[12];
     bool stage_carry_has_inverse = false, have_stage_carry = false;
     // Not across a rollback: the previous camera is the mispredicted one (see rollback_continuity).
-    if (camera_previous_ && camera_current_ && (!cur_->discontinuous || rollback_continuity()))
+    if (camera_previous_ && camera_current_ && (!cur_->discontinuous || rollback_continuity() || continuing))
       have_stage_carry = camera_sub_frame_carry(*camera_previous_, *camera_current_, t, stage_carry, stage_carry_inv, stage_carry_has_inverse);
     Affine camera_step{};
     bool have_camera_step = false;
@@ -1147,7 +1613,10 @@ bool SubFrameSolver::build(double t, bool interpolate, std::vector<DrawMatrices>
           // previous, mispredicted frame, and carrying stage geometry by a fraction of it is exactly
           // the cross-timeline blend mark_discontinuity exists to avoid. Held at its exact pose
           // instead, as every draw was before fighters were exempted above.
-          if (!cur_->discontinuous && camera_previous_ && camera_current_ && d.xf_regs[0x26] == 0 && own_camera_matches && scene_projection) {
+          // A rollback's frame (rollback continuation): the camera is one real step before this one, so the carry is the
+          // last real tick's own camera motion, not the mispredicted frame's. A fighter group moves by its own motion below.
+          const bool fighter_moves = continuing && i < rb_group_.size() && rb_group_[i] >= 0 && rb_ok_[rb_group_[i]];
+          if ((!cur_->discontinuous || continuing) && !fighter_moves && camera_previous_ && camera_current_ && d.xf_regs[0x26] == 0 && own_camera_matches && scene_projection) {
             uint64_t slots = 0;
             if (d.components & VB_HAS_POSMTXIDX) {
               for (uint32_t v = 0; v < d.vertex_count; ++v) {
@@ -1715,10 +2184,50 @@ bool SubFrameSolver::build(double t, bool interpolate, std::vector<DrawMatrices>
     }
     last_posed_ = routes_;
     last_build_phase_ = t;
+    // Rollback continuation: each fighter group, held at this frame's pose above, moves on by the phase's share of its
+    // motion over the last real tick, as one piece (one offset for every draw of it, as the glide moves it).
+    if (continuing) {
+      for (size_t i = 0; i < n && i < rb_group_.size(); ++i) {
+        const int g = rb_group_[i];
+        if (g < 0 || !rb_ok_[g]) continue;
+        if (rb_bones_[g] && i < rb_bone_.size() && rb_bone_[i] >= 0) {
+          // Every bone by its own last real step. A very fast turn would part neighbouring bones: the whole fighter's
+          // limbs then go less far, together, and what is missing of its travel is added as one piece.
+          const float share = std::min(1.0f, 0.35f / std::max(group_turn_[g], 1e-3f));
+          const BoneStep& b = bones_[(size_t)rb_bone_[i]];
+          uint32_t at = b.offset;
+          for (uint64_t r = b.rows; r; at += 12) {
+            unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
+            if (!(rb_slots_[i] >> bit & 1)) continue;
+            Affine back{}, now{};
+            std::memcpy(back.m, &bone_back_[at], sizeof back.m);
+            std::memcpy(now.m, &cur_->draws[i].posMatrices[(size_t)bit * 4], sizeof now.m);
+            const Affine before = mul(back, now);
+            float moved[12];
+            extrapolate_matrix(before.m, now.m, t * share, moved);
+            for (int c = 0; c < 3; ++c) moved[c * 4 + 3] += (float)t * (1.0f - share) * rb_vec_[g][c];
+            std::memcpy(&out[i].pos[(size_t)bit * 4], moved, sizeof moved);
+          }
+          routes_[i] = 10;
+          continue;
+        }
+        for (uint64_t r = rb_slots_[i]; r; ) {
+          unsigned long bit = 0; _BitScanForward64(&bit, r); r &= r - 1;
+          for (int c = 0; c < 3; ++c) out[i].pos[(size_t)bit * 4 + (size_t)c * 4 + 3] += (float)t * rb_vec_[g][c];
+        }
+        routes_[i] = 10;
+      }
+    }
     // Predict only: glide a reversed or stopped draw back from where the last presented frame put
     // it (MELEE_SUBFRAME_DIAG bit 256 turns this off for an A/B comparison).
-    if (!interpolate && !menus && !(diag & 256)) predict_glide(t, out);
-    else { shown_.clear(); shown_xyz_.clear(); shown_game_.clear(); pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); shown_sequence_ = pending_sequence_ = 0; glide_sequence_ = 0; }
+    if (!interpolate && !menus && !(diag & 256)) {
+      camera_settle(t, out);
+      predict_glide(t, out);
+      camera_settle_apply(out);
+    }
+    else { shown_.clear(); shown_xyz_.clear(); shown_game_.clear(); pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); shown_sequence_ = pending_sequence_ = 0; glide_sequence_ = 0; before_.clear(); before_game_.clear(); before_sequence_ = 0; }
+    // MELEE_SUBFRAME_TRACE (tests): the frame as it goes out, glide included.
+    if (const char* path = std::getenv("MELEE_SUBFRAME_TRACE"); path && *path && !menus) rollback_trace(path, t, out, continuing);
     if (dump_sequence() && cur_->sequence == dump_sequence() && pair_reason_.size() == n) {
       if (FILE* f = std::fopen("subframe_dump.txt", "a")) {
         std::fprintf(f, "# sequence %llu phase %.3f interpolate %d camera_holds %d stage_carry %d: i identity gen verts posmtxidx reason route dist(out,prev) dist(out,cur) dist(prev,cur) tex0\n", (unsigned long long)cur_->sequence, t, (int)interpolate, (int)camera_holds, (int)have_stage_carry);

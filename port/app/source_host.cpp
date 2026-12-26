@@ -5467,6 +5467,11 @@ int run(void (*shutdown)(int)) {
     if (!g_resim && !host::tick_redo_active())
       frame.reach = gx::reach_overlay::capture(reach_snapshot, frame.sequence, frame.discontinuous || frame.hard_cut);
   };
+  static int (*motion_snapshot)(MuMotionFrame*, MuMotionFrame*);
+  motion_snapshot = (int (*)(MuMotionFrame*, MuMotionFrame*))game_proc("mu_motion_v1");
+  gx::capture_motion = [](gx::Frame& frame) {
+    if (motion_snapshot && !g_resim) frame.motion_neighbour = motion_snapshot(&frame.motion, &frame.motion_before) != 0;
+  };
   g_blast_map = (int (*)(MuBlastMap*))game_proc("mu_blast_map_v1");
   g_look_snapshot = (void (*)(MuLookSnapshot*))game_proc("mu_look_snapshot_v1");
   g_look_items = (void (*)(MuLookItems*))game_proc("mu_look_items_v1");

@@ -1026,6 +1026,7 @@ void bp_write(uint32_t value) {
         const bool unseen = replay_control::skip_render();
         if (capture_attack_reach && !unseen && !clean_replay_active())
           capture_attack_reach(g_frame);
+        if (capture_motion && !unseen) capture_motion(g_frame);
         g_vertex_decoder.join();   // the frame's vertices are complete before anyone else sees them
         if (g_backend && !unseen) {
           host::perf::Scope submit_cost(host::perf::Stage::Submit);

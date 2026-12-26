@@ -81,6 +81,7 @@ StageSplitAudit& subframe_stage_split_audit();
 // Rollback continuation (SubFrameSolver, below) is on: MELEE_ROLLBACK_CONTINUE=0 turns it off for A/B comparison.
 bool rollback_continue_enabled();
 bool rollback_settle_enabled();   // Rollback settling, MELEE_ROLLBACK_SETTLE=0 off
+bool rollback_motion_enabled();   // Rollback true motion, MELEE_ROLLBACK_MOTION=0 off
 class SubFrameSolver {
  public:
   // Thresholds for treating a per-frame delta as a discontinuity (world units / radians).
@@ -118,7 +119,7 @@ class SubFrameSolver {
   void present_shown() const;
   // A present that showed the current frame exactly as the game drew it (no build): nothing was
   // ahead of the game on screen, so the next tick has nothing to glide back.
-  void present_as_drawn() const { pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); shown_sequence_ = 0; glide_sequence_ = 0; glide_has_.clear(); camera_shown_ok_ = false; }
+  void present_as_drawn() const { pending_shown_.clear(); pending_xyz_.clear(); pending_game_.clear(); shown_sequence_ = 0; glide_sequence_ = 0; glide_has_.clear(); camera_shown_ok_ = false; for (bool& ok : root_shown_ok_) ok = false; }
   // The new game frame `f`, presented on its arrival before it is paired: when the last presented
   // frame put a draw beyond where the game had it and the new frame turns it back, `out` gets every
   // draw's own matrices with that overshoot kept as an offset (true), the start of the same glide a
@@ -225,6 +226,32 @@ class SubFrameSolver {
   bool settling_match_ = false;                // rollbacks came lately: the centres are kept
   bool draw_centre(size_t i, const float* pos, const Vertex* vertices, DrawCentre& c) const;
   void camera_settle(double t, std::vector<DrawMatrices>& out) const;
+  // Rollback true motion (12-26): the two guesses above go by the last tick that was not a rollback's, and at 70 ms and
+  // more rollbacks come 10 to 20 ticks in a row. A fighter that turned or stopped in such a run was drawn going on as
+  // before it, and the camera with them: they slid. The game now says where the camera and every fighter were in the
+  // frame before this one as re-simulated (Frame::motion_before), so a rollback's frame pairs with the frame before it
+  // like any other, and only what the prediction had wrong is set right: the camera's step, a fighter's step, and a
+  // fighter in another action than predicted moves as one piece by its real step. Predictions are wrong about the other
+  // player only, so the player's own fighter moves exactly as offline. Without the game's word: the guesses above.
+  bool resolved_ = false;
+  std::shared_ptr<AuthoredPose> camera_true_prev_;   // the re-simulated camera of the frame before, null when as shown
+  float group_shift_[8][3] = {};               // per fighter: what one tick of its paired motion is short of the real step
+  bool rb_rigid_[8] = {};                      // per fighter: predicted in another action, moves as one piece
+  bool resolve_rollback();
+  // Where the game has each fighter on the stage, from the same word, on every tick that has it: now, its last real step,
+  // and at the last present. A correction is measured by this, on the stage and apart from the camera's. By the centre of
+  // what is drawn (centres_) a fighter that turned out to be dashing, not turning, was dragged off by the difference
+  // between the two poses; in the view, a screen shake's steps were glided out of the fighters and not of the stage.
+  float root_now_[8][3] = {}, root_step_[8][3] = {};
+  bool rooted_ = false, root_ok_[8] = {};
+  mutable float root_shown_[8][3] = {}, root_pending_[8][3] = {};   // the place at that present, the correction included
+  mutable bool root_shown_ok_[8] = {}, root_pending_ok_[8] = {};
+  mutable double root_shown_at_ = 0, root_pending_at_ = 0;
+  mutable float root_fix_[8][3] = {};
+  void root_settle(double at, double t) const;
+  void note_roots();
+  const AuthoredPose* camera_before() const { return camera_true_prev_ ? camera_true_prev_.get() : camera_previous_; }
+  void move_scene(const float move[12], std::vector<DrawMatrices>& out) const;
   // Each fighter bone's last real step (a tick that is not a rollback's: the game's own pose in it and in the frame it
   // came from). A rollback's frame moves every bone on by it, so limbs keep moving too; two rollbacks in a row still
   // have the last real one, where the step between two corrected frames would hold the correction itself.

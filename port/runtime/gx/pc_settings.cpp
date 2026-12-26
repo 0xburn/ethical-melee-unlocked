@@ -5215,13 +5215,6 @@ static void draw_native_practice(SettingsState& state, RenderOptions& options,
     f.search.searching = practice.phase == Phase::Searching || (kept_search && state.practice_open);
     f.search.mode = slippi::native_practice::match_mode_name(practice.mode);
     f.search.elapsed = slippi::native_practice::format_search_duration(practice.search_elapsed_ms);
-    // A search kept from the character select (L+R into Training) is a search too: the row said "Off" while the
-    // banner above it said Searching (ZETETIK 12-17). The row shows the kept one, its own mode and time.
-    if (!f.search.searching && practice.kept.stage == 1) {
-      f.search.searching = true;
-      f.search.mode = practice.kept.mode;
-      f.search.elapsed = slippi::native_practice::format_search_duration((uint32_t)((uint64_t)practice.kept.elapsed_ms * 60 / 1000));
-    }
     f.search.state = matchmaking_state_text(practice.matchmaking_state);
     f.search.opponent = practice.opponent;
     f.search.code = practice.connect_code;
@@ -7305,6 +7298,7 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         }
         dl->PopClipRect();
       }
+    }
   }
   if (!host::options.spectate)   // the room's live match window: no replay bar (see replay_hud above)
     replay_bar::draw(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y, state.open || state.menu_open || state.practice_open || state.fill_window);
@@ -7623,21 +7617,18 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
       settings_wide_home(state);
     if (clean_home) {
       settings_clean_home(state);
-      if (!settings_clean_tools(state)) { settings_home_quit(state, 0); settings_logs_entry(state, 0); }
+      if (!settings_clean_tools(state)) { settings_home_quit(state, 0); }
       confirm_popup();
     } else if (dashboard_home) {
       settings_dashboard_home(state);
       settings_home_quit(state, 1);
-      settings_logs_entry(state, 1);
       confirm_popup();
     } else if (gd_home) {
       settings_gd_home(state);
       settings_home_quit(state, 2);
-      settings_logs_entry(state, 2);
       confirm_popup();
     } else if (radial_home) {
       settings_home_quit(state, 3);
-      settings_logs_entry(state, 3);
       confirm_popup();
       ImDrawList* draw = ImGui::GetWindowDrawList();
       const ImVec2 window_pos = ImGui::GetWindowPos();
@@ -7797,7 +7788,6 @@ bool settings_frame(SettingsState& state, RenderOptions& options) {
         }
     }
     ImGui::BeginDisabled(!state.open);
-    if (options.overlay_style == 4 || options.overlay_style == 5 || options.overlay_style == 8) settings_logs_entry(state, options.overlay_style);
     if ((options.overlay_style != 2 || state.fill_window) && !clean_detail_theme &&
         !redesigned_detail_theme &&
         !(options.overlay_style == 3 && !state.fill_window) &&

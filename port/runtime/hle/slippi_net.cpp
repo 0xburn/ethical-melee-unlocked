@@ -615,7 +615,7 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
         if (received.error == receive::PadError::TooMany) { host::log("slippi: pad packet with too many frames (%lld)", (long long)inputs_to_copy); break; }
         remote_checksums_[pidx] = {checksum_frame, checksum};
         // This build's early pads are judged against the pads they stood for, oldest first.
-        for (int64_t i = machine_pad_format_ ? -1 : inputs_to_copy - 1; i >= 0; --i)
+        for (int64_t i = inputs_to_copy - 1; i >= 0; --i)
           if (early_pads_[pidx].confirm((int32_t)((int64_t)frame - i), packet.data() + 14 + i * PAD_WIRE_SIZE))
             host::log("slippi: player %u's early inputs ignored for the rest of the game from frame %d: %u of %u were worse than repeating the last pad",
                       packet_player_port, (int32_t)((int64_t)frame - i), early_pads_[pidx].worse(), early_pads_[pidx].judged());
@@ -844,7 +844,7 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       {
         std::lock_guard<std::mutex> lk(pad_mutex_);
         // Only frames still to come, and none a peer could not have meant (as suggestions, kMaxSuggestionLeadFrames).
-        const auto& real = port_inputs_->pads[port];
+        const auto& real = remote_pads_[port];
         const int32_t latest = real.empty() ? 0 : real.front()->frame;
         if (target <= latest || target > latest + suggestions::kMaxSuggestionLeadFrames) break;
         if (!early_pads_[pidx].add(target, pad, revision)) early_out_of_order_.fetch_add(1, std::memory_order_relaxed);

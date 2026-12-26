@@ -15,6 +15,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "host.h"
 #include "early_input.h"
+#ifdef __APPLE__
+#include "../../mac/gc_adapter_hid_mac.h"
+#endif
 #include "phob.h"
 #include "phob_adapter_input.h"
 #define NOMINMAX

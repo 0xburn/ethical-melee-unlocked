@@ -2877,42 +2877,7 @@ void tabular_text(ImDrawList* dl, float right, float cy, float px, ImU32 col, co
 // own ink, text_y_centered); the edge to the dot equals the timer to the edge, and the dot to the words
 // equals the words to the slot. Found: the rim and dot turn green, OPPONENT FOUND, the countdown in the
 // slot.
-// On the online menu it is one of three in a row (owner 12-24: "it looks bad how the pill is in between party and the
-// online, not uniform"): the Party box's own height, corners, gold edge and lettering, on its line, with the same gap to
-// the players-online line and to the Party box. Places are those pictures' (mu_yg_panel.inc), in a 1440 x 1080 capture.
-void look_row(ImDrawList* dl, const Geo& g, const SearchBanner& b) {
-  const bool found = b.stage == 2;
-  const float k = g.h / 1080.0f, mid = (g.x0 + g.x1) * 0.5f;
-  const auto X = [&](float v) { return mid + (v - 720.0f) * k; };
-  const std::string what = found ? std::string("Opponent found") : b.service + (b.service.empty() ? "" : " ") + (b.mode.empty() ? std::string("Unranked") : b.mode);
-  const std::string slot = found ? (b.countdown_ms > 0 ? std::to_string((b.countdown_ms + 999) / 1000) : std::string()) : clock_text(b.elapsed_ms);
-  std::string doing = found ? std::string() : std::string("Searching");
-  float px = 22.0f * k;
-  const float pad = 16.0f * k, dot = 13.0f * k, gap = 12.0f * k, room = (b.row_right - b.row_left - 2 * 18.0f) * k;
-  const auto width = [&] { return pad + dot + gap + text_width(px, what.c_str()) + (doing.empty() ? 0.0f : gap + text_width(px, doing.c_str())) + gap + tabular_slot(px) + pad; };
-  if (width() > room) doing.clear();           // a long name or a full party: the dot and the clock already say it searches
-  while (width() > room && px > 13.0f * k) px -= 0.5f * k;
-  const float w = width(), in = banner_in(b), a = clamp01(in * 1.4f);
-  const float h = 47.0f * k, rest = g.y0 + 27.8f * k, y0 = rest - (rest + h + 4.0f) * (1.0f - in), cy = y0 + h * 0.5f;
-  const float x0 = (X(b.row_left) + X(b.row_right) - w) * 0.5f, x1 = x0 + w, r = 7.2f * k;
-  const float f = found ? smooth01((float)b.found_ms / 250.0f) : 0.0f;
-  const ImU32 gold = IM_COL32(255, 200, 60, 255), green = IM_COL32(127, 224, 140, 255);
-  dl->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y0 + h), with_alpha(IM_COL32(26, 20, 51, 217), a), r);
-  dl->AddRect(ImVec2(x0, y0), ImVec2(x1, y0 + h), with_alpha(mix(gold, green, f), a), r, 0, std::max(1.0f, 2.3f * k));
-  const float pulse = found ? 1.0f : 0.5f + 0.5f * std::sin((float)b.clock_ms * 0.0063f);
-  const ImVec2 dc(x0 + pad + dot * 0.5f, cy);
-  dl->AddCircleFilled(dc, dot * (0.62f + 0.16f * pulse), with_alpha((green & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 70), a), 20);
-  dl->AddCircleFilled(dc, dot * 0.42f, with_alpha(green, a), 18);
-  float x = x0 + pad + dot + gap;
-  text(dl, x, text_y_centered(cy, px), px, with_alpha(mix(gold, green, f), a), what.c_str(), 0.0f, true);
-  x += text_width(px, what.c_str()) + gap;
-  if (!doing.empty()) text(dl, x, text_y_centered(cy, px), px, with_alpha(IM_COL32(210, 203, 240, 255), a), doing.c_str(), 0.0f, true);
-  if (!slot.empty()) tabular_text(dl, x1 - pad, cy, px, with_alpha(kWhite, a), slot);
-  if (b.hold > 0.0f) hold_bar(dl, x0 + r, x1 - r, y0 + h + 3.0f * g.u, g.u, b.hold, a);
-}
-
 void look_pill(ImDrawList* dl, const Geo& g, const SearchBanner& b) {
-  if (b.row_right > b.row_left + 200.0f) { look_row(dl, g, b); return; }
   const bool found = b.stage == 2;
   const std::string words = found ? std::string("OPPONENT FOUND") : banner_mode(b) + "  SEARCHING";
   const std::string search_words = banner_mode(b) + "  SEARCHING";

@@ -773,64 +773,7 @@ static void settings_home_quit(SettingsState& state, int appearance) {
   }
   ImGui::SetCursorPos(saved);
 }
-// Send logs where the panel opens, beside the selections (owner 12-21: "clear button ... as soon as you open settings"; it
-// was only under Game > Help). Every style: under the list where there is room, else in the header. Not in the launcher's
-// settings window, which has no game to report and a Send logs of its own.
-static void settings_logs_entry(SettingsState& state, int appearance) {
-  if (state.fill_window) return;
-  const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize(), saved = ImGui::GetCursorPos();
-  const char* full = settings_lang::text("Send logs so we can fix bugs");
-  const char* brief = settings_lang::text("Send logs");
-  // The heading face, drawn over the button: the body text was too small to stand out beside the categories.
-  ImFont* font = settings_heading_font();
-  const float text_size = appearance == 2 ? 15.0f * s.x / 640.0f * 0.8f : appearance <= 3 ? 19.0f : 16.0f;
-  const auto width = [&](const char* text) { return font->CalcTextSizeA(text_size, FLT_MAX, 0.0f, text).x; };
-  const float full_w = width(full) + 28.0f, brief_w = width(brief) + 24.0f;
-  const float quit_w = ImGui::CalcTextSize(settings_lang::text("Quit game")).x + 20.0f;
-  ImVec2 at, size;
-  bool whole = true;
-  if (appearance == 0) {
-    const float row_h = std::min(61.0f, (s.y - 210.0f) / 8.0f), below = 161.0f + 8.0f * (row_h - 1.0f) + 26.0f;
-    if (s.y - 62.0f - below >= 40.0f && full_w <= s.x - 44.0f) { at = ImVec2(p.x + 22.0f, p.y + below); size = ImVec2(s.x - 44.0f, 40.0f); }
-    else { whole = false; size = ImVec2(brief_w, 28.0f); at = ImVec2(p.x + s.x - 47.0f - quit_w - 8.0f - brief_w, p.y + 16.0f); }
-  } else if (appearance == 1) {
-    whole = full_w <= s.x - 40.0f;
-    size = ImVec2(whole ? full_w + 20.0f : brief_w, 38.0f); at = ImVec2(p.x + (s.x - size.x) * 0.5f, p.y + s.y - 88.0f);
-  } else if (appearance == 2) {
-    const float k = s.x / 640.0f;
-    whole = full_w <= 390.0f * k;
-    size = ImVec2(whole ? 390.0f * k : brief_w, 30.0f * k); at = ImVec2(p.x + 72.0f * k, p.y + 354.0f * k);
-  } else if (appearance == 3) {
-    const float radius = std::min(224.0f, std::min(s.x, s.y) * 0.315f), wheel = s.y * 0.51f + radius;
-    whole = full_w <= s.x - 2.0f * (quit_w + 60.0f);
-    size = ImVec2(whole ? full_w + 20.0f : brief_w, 38.0f);
-    at = ImVec2(p.x + (s.x - size.x) * 0.5f, p.y + std::min(wheel + 28.0f, s.y - 46.0f));
-  } else {
-    const float edge = appearance == 8 ? 54.0f : 20.0f, title = ImGui::GetFontSize() * 9.0f + 30.0f;
-    whole = full_w <= s.x - title - edge;
-    size = ImVec2(whole ? full_w : brief_w, 30.0f); at = ImVec2(p.x + s.x - edge - size.x, p.y + (appearance == 8 ? 17.0f : 12.0f));
-  }
-  ImGui::SetCursorScreenPos(at);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.5f);
-  // In the style's own accent (owner 12-24: not a green banner over every look).
-  const ImVec4 tone = ImGui::ColorConvertU32ToFloat4(settings_accent(appearance));
-  const auto shade = [&](float k, float a) { return ImVec4(tone.x * k, tone.y * k, tone.z * k, a); };
-  ImGui::PushStyleColor(ImGuiCol_Button, shade(0.22f, 0.95f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, shade(0.62f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, shade(0.80f, 1.0f));
-  ImGui::PushStyleColor(ImGuiCol_Border, shade(1.0f, 0.75f));
-  if (ImGui::Button("##home_logs", size)) host::send_logs::request();
-  const char* label = whole ? full : brief;
-  ImGui::GetWindowDrawList()->AddText(font, text_size, ImVec2(at.x + (size.x - width(label)) * 0.5f, at.y + (size.y - text_size) * 0.5f),
-                                      IM_COL32_WHITE, label);
-  if (ImGui::IsItemHovered())
-    ImGui::SetTooltip("%s", settings_lang::text("Opens a box for a short note. Nothing is sent until you press Send."));
-  ImGui::PopStyleColor(4);
-  ImGui::PopStyleVar(2);
-  ImGui::SetCursorPos(saved);
-}
-// Clean side: Send logs and Quit game as two cards in the menu's own slant, right under its categories (owner 12-24: the
+// Clean side: Quit game as a card in the menu's own slant, right under its categories (owner 12-24: the
 // green banner did not belong; a player: "I'm always trying to find the quit button"). False when the window is too short
 // for them; the two buttons in the header then stay.
 static bool settings_clean_tools(SettingsState& state) {
@@ -840,9 +783,9 @@ static bool settings_clean_tools(SettingsState& state) {
   if (y + h > p.y + s.y - 52.0f) return false;
   ImDrawList* draw = ImGui::GetWindowDrawList();
   static float glow[2] = {};
-  const float gap = 10.0f, total = s.x - 39.0f, w = (total - gap) * 0.5f;
-  for (int i = 0; i < 2; ++i) {
-    const float x = p.x + 19.0f + i * (w + gap), rise = (x - p.x - 19.0f) * 0.10f, tilt = w * 0.10f;   // on the categories' own line
+  const float w = s.x - 39.0f;
+  for (int i = 1; i < 2; ++i) {
+    const float x = p.x + 19.0f, rise = (x - p.x - 19.0f) * 0.10f, tilt = w * 0.10f;   // on the categories' own line
     ImGui::SetCursorScreenPos(ImVec2(x, y - rise - tilt * 0.5f));
     const bool clicked = settings_shaped_hit_button(i ? "##home_quit" : "##home_logs", ImVec2(w, h));
     const bool nav_frame = settings_nav_frame_on_item(), hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
@@ -865,7 +808,7 @@ static bool settings_clean_tools(SettingsState& state) {
     while (size > 11.0f && font->CalcTextSizeA(size, FLT_MAX, 0.0f, label).x > w - 40.0f) size -= 0.5f;
     settings_slanted_text(draw, font, size, ImVec2(x + (w - font->CalcTextSizeA(size, FLT_MAX, 0.0f, label).x) * 0.5f, top + (h - size) * 0.5f - tilt * 0.25f),
                           IM_COL32_WHITE, label, 0.10f);
-    if (clicked && state.open) { if (i) state.confirm = SettingsState::Confirm::Quit; else host::send_logs::request(); }
+    if (clicked && state.open) { state.confirm = SettingsState::Confirm::Quit; }
   }
   ImGui::SetCursorPos(saved);
   return true;
@@ -881,8 +824,6 @@ static void settings_page_footer(SettingsState& state, int appearance) {
     if (ImGui::Button(settings_lang::widget_label("Save settings"),ImVec2(ImGui::CalcTextSize(settings_lang::text("Save settings")).x + 20.0f,27))) state.dirty=true;
     ImGui::SameLine(0.0f,6.0f);
     if (ImGui::Button(settings_lang::widget_label("Close"),ImVec2(70,27))) state.open=false;
-    ImGui::SameLine(0.0f,6.0f);
-    if (ImGui::Button(settings_lang::widget_label("Send logs"),ImVec2(ImGui::CalcTextSize(settings_lang::text("Send logs")).x + 20.0f,27))) host::send_logs::request();
     settings_quit_button(state, ImVec2(p.x+s.x-8-quit_w, top+6), ImVec2(quit_w, 27));
     return;
   }

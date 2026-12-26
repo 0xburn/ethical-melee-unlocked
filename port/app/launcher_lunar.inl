@@ -25,7 +25,7 @@ void lunar_init() {
   if (g_lunar) return;
   lunar::Uploader::Config c;
   c.ledger_path = g_dir + "\\User\\lunar-uploads.json";
-  c.user_agent = std::string("MeleeUnlocked/") + MELEE_PORT_VERSION + " (+https://github.com/Hero88go/melee-unlocked)";
+  c.user_agent = std::string("MeleeUnlocked/") + MELEE_PORT_VERSION + " (+https://github.com/0xburn/ethical-melee-unlocked)";
   // The launcher's own tests never send a replay anywhere: no answer, the queue waits.
   if (g_launcher_test) c.transport = [](const lunar::Request&) { return lunar::Reply{}; };
   else c.transport = lunar::http_send;

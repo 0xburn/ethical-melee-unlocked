@@ -76,6 +76,7 @@ def main():
         'port/linux/renderer_presenter.cpp', 'port/mac/mac_gl.mm', 'port/mac/file_picker.mm', 'port/mac/elf_loader.cpp', str(BUILD.relative_to(ROOT)/'gen/FObjHost.cpp'),
         'port/app/melee_reach/core/reach.cpp', 'port/app/main.cpp', 'port/app/source_host.cpp', 'port/app/source_guest_boundary.cpp', 'port/app/source_p2p.cpp']]
     sources += sorted(p for p in Path('port/linux/full').glob('*.cpp') if p.name != 'video_export_ffmpeg.cpp')
+    sources += [Path('port/mac/gc_adapter_hid_mac.cpp')]
     sources += sorted(Path('port/third_party/enet').glob('*.c'))
     sources += sorted(Path('port/third_party/monocypher').glob('*.c'))
     # .slpz replays (main.cpp playable_replay and the compress path): replay_slpz.cpp and zstd both ways, as
@@ -109,6 +110,8 @@ def main():
         obj = objects/(str(source).replace('/','_')+'.o')
         dep, stamp = obj.with_suffix('.d'), obj.with_suffix('.flags')
         opts = [*flags, *(['-std=c++17'] if source.suffix == '.mm' else cflags if source.suffix == '.c' else cpp)]
+        if source.name == 'gc_adapter_hid_mac.cpp':
+            opts = [*flags, '-std=c++17']   # IOKit must not see the Win32 compatibility types
         if source.name == 'gc_adapter.cpp':
             opts.append('-Iport/third_party/libusb/libusb')
         if source.suffix == '.mm' and args.squad_strike:
@@ -152,7 +155,7 @@ def main():
         library.unlink()  # ar must not retain objects removed from the source list
     subprocess.run(['/usr/bin/ar', 'rcs', str(library), *[p for p in paths if p not in app_objects]], check=True)
     subprocess.run(['/usr/bin/clang++',*flags,*app_objects,str(library),str(usb_library),'-L'+str(SDL/'lib'),'-lSDL2-2.0.0','-lcurl','-liconv',
-                    '-framework','OpenGL','-framework','AppKit','-framework','CoreGraphics','-framework','Security',
+                    '-framework','OpenGL','-framework','AppKit','-framework','CoreGraphics','-framework','Security','-framework','IOKit',
                     '-framework','CoreServices','-framework','CoreFoundation','-Wl,-pagezero_size,0x10000',
                     '-Wl,-rpath,@executable_path/../Frameworks','-Wl,-rpath,@executable_path','-Wl,-rpath,'+str(SDL/'lib'),
                     '-o',str(BUILD/'MeleeUnlocked')],check=True)

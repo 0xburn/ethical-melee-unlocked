@@ -230,6 +230,22 @@ int main() {
     std::remove((game + "/melee_port.prev.log").c_str());
   }
   {
+    // Send logs: a crash of another version than the session's log is an old one and stays out (12-22).
+    const auto has_crash = [&] {
+      const auto sent = names(launcher::crash::collect_logs(game, launcher_dir, {}, true));
+      return std::count(sent.begin(), sent.end(), std::string("melee_port_crash.txt")) == 1;
+    };
+    put(game + "/melee_port.log", text("Melee Unlocked 1.1.4, melee_source.exe\n"));
+    put(game + "/melee_port_crash.txt", text("FATAL: the game stopped itself (abort), version 0.9.113\n"));
+    CHECK(!has_crash());
+    put(game + "/melee_port_crash.txt", text("FATAL: the game stopped itself (abort), version 1.1.4\n"));
+    CHECK(has_crash());
+    put(game + "/melee_port_crash.txt", text("FATAL: no version named\n"));
+    CHECK(has_crash());
+    put(game + "/melee_port_crash.txt", error);
+    put(game + "/melee_port.log", log);
+  }
+  {
     // Send logs: when neither of the two newest sessions played online, the newest older one that did
     // travels too (a ranked report sent after two Training sessions, 11-22); an offline one never does.
     put(game + "/melee_port.prev.log", text("scene: major 1C minor 02 (frame 94)\n"));
@@ -289,6 +305,14 @@ int main() {
   CHECK(names(entries) == std::vector<std::string>({"melee_port_crash.txt", "melee_port.log"}));
   CHECK(std::string(safe_zip.begin(), safe_zip.end()).find("PRIVATE_BINARY") == std::string::npos);
 
+#ifdef __APPLE__
+  std::vector<File> errors = {{"melee_port.stderr.log", text("renderer stopped\npassword=PRIVATE_VALUE\n")}};
+  CHECK(read_zip(launcher::crash::capped_zip(errors), entries));
+  CHECK(names(entries) == std::vector<std::string>({"melee_port.stderr.log"}));
+  const std::string cleaned(errors.front().second.begin(), errors.front().second.end());
+  CHECK(cleaned.find("renderer stopped") != std::string::npos);
+  CHECK(cleaned.find("PRIVATE_VALUE") == std::string::npos);
+#endif
   // Numeric diagnosis still fits a smaller report cap; error text survives log removal.
   std::string many;
   for (size_t i = 0; i < 2000; ++i) many += "scene: major 08 minor 00 (frame 3919)\n";

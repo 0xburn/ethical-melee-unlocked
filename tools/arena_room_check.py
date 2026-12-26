@@ -43,6 +43,8 @@ def bot_script(index, hand=False):
         "# Select Direct, then lock the character pick on the room screen.",
         "400 sy=80", "408", "480 A", "490",
         "@scene 8", "60 sx=61 sy=127", "77", "100 A", "110", *hand_steps,
+        # ARENA_SELECT_EXTRA_M<i>: more steps for member i on the select, ";" between them (tests).
+        *[s for s in os.environ.get(f"ARENA_SELECT_EXTRA_M{index}", "").split(";") if s],
         "@match", "@loop 240", "0", f"{run_from} sx=-127", "238", ""])
 
 

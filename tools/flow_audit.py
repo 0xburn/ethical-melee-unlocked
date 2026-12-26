@@ -758,7 +758,7 @@ class Runner:
         (d / "user").mkdir(parents=True)
         (d / "settings.ini").write_text(rc.settings_text(mode, self.args.res, "4:3"))
         (d / "script.txt").write_text(s.text())
-        env = {k: v for k, v in os.environ.items() if not k.startswith("MELEE_TEST_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("MELEE_TEST_") or k == "MELEE_TEST_UI_AUDIT"}
         env.update(env_extra)
         for kv in getattr(self.args, "env", None) or []:   # --env KEY=VALUE: extra switches for every run
             k, _, v = kv.partition("=")
@@ -767,6 +767,7 @@ class Runner:
         if not getattr(self.args, "signed_in", False):   # a missing sign-in file: signed out, never the player's account
             env["YOUGAME_SLIPPI_USER_JSON"] = str(d / "no-user.json")
         env["MELEE_NO_GC_ADAPTER"] = "1"
+        env["MELEE_NO_STREAMLINE"] = "1"
         env["MELEE_TEST_BIG_WINDOW"] = "1"
         if capture is not None:
             env["MELEE_TEST_RUI_FIXED_DT"] = "1"   # the same animation frame in both runs of a pair
@@ -785,7 +786,7 @@ class Runner:
         try:
             with (d / "stdout.txt").open("w") as so:
                 code = subprocess.run(cmd, cwd=ROOT, env=env, stdout=so, stderr=subprocess.STDOUT, timeout=self.args.timeout,
-                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
+                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)).returncode
         except subprocess.TimeoutExpired:
             code = "timeout"
         log = (d / "game.log").read_text(errors="replace") if (d / "game.log").is_file() else ""

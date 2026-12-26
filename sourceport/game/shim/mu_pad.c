@@ -35,12 +35,31 @@ static int mu_pad_rumble_allowed(int port)
 /* A motor the online code sets itself, when a rollback or the match ends. */
 void mu_pad_motor(int port, int on) { mu_host->pad_rumble(port, on && mu_pad_rumble_allowed(port)); }
 
+/* The controller last used, from the pads as they are plugged in (before the Friends lobby moves them to a seat):
+ * a button pressed or the stick pushed that was not on the read before. -1 until one is. A select opened without
+ * a press (the launcher's rooms) asks which controller is the player's (mu_slippi_menu.c). */
+static unsigned short pad_seen[4];
+static int pad_last = -1;
+int mu_pad_last_used(void) { return pad_last; }
+static void mu_pad_note_use(const MuPadStatus pads[4])
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        /* 0x2000: a bit PADStatus.button never carries, here the stick off its middle */
+        const int push = pads[i].stick_x > 40 || pads[i].stick_x < -40 || pads[i].stick_y > 40 || pads[i].stick_y < -40;
+        const unsigned short now = pads[i].err == 0 ? (unsigned short) ((pads[i].button & 0x1FFF) | (push ? 0x2000 : 0)) : 0;
+        if (now & ~pad_seen[i]) pad_last = i;
+        pad_seen[i] = now;
+    }
+}
+
 u32 PADRead(PADStatus* status)
 {
     MuPadStatus pads[4];
     u32 mask = 0;
     int i;
     mu_host->pad_read(pads);
+    mu_pad_note_use(pads);
     for (i = 0; i < 4; i++) {
         /* The padding byte after err too: copied into the pad queues, it would hold stack bytes. */
         memset(&status[i], 0, sizeof status[i]);

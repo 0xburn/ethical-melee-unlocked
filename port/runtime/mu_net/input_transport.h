@@ -83,7 +83,7 @@ enum MessageType : uint8_t {
 constexpr int kMaxCommitHistory = 128;        // frames one COMMIT can carry
 constexpr size_t kCommitHeader = 22;
 // SAMPLE: type, version (1), the wire frame the pad first appears in, the sender's slot, the eight
-// pad bytes, six reserved zero bytes. A version this build does not know is ignored, never refused.
+// pad bytes, its place in the sender's order (32 bits; zero from a build before it), two reserved zero bytes. A version this build does not know is ignored, never refused.
 constexpr size_t kSampleSize = 21;
 constexpr uint8_t kSampleVersion = 1;
 constexpr int kTimeSyncSamples = 30;
@@ -182,6 +182,7 @@ class InputTransport {
   TransportStats stats_;
   bool accept_samples_ = false;
   host::early_input::Buffer samples_;
+  uint32_t sample_revision_ = 0;   // never starts over: a sample of an earlier game is older than any of this one
 };
 
 }  // namespace mu_net

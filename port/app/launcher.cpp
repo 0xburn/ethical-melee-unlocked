@@ -58,6 +58,7 @@
 #include "launcher_lang.h"
 #include "disc_rvz.h"
 #include "replay_slpz.h"
+#include "lunar_upload_http.h"  // Lunar Melee replay uploads (launcher_lunar.inl)
 #include "launcher_crash_text.h"   // with launcher_crash_zip.h; launcher_crash.inl sits inside the namespace below
 #ifndef MELEE_NO_SLIPPI
 #include "slippi_account.h"
@@ -162,6 +163,9 @@ std::string g_notes_seen;   // launcher.ini notesseen=: the version whose What's
 std::string g_mod_launch_iso, g_mod_launch_key, g_mod_launch_engine, g_mod_launch_kind;
 bool g_launcher_test = std::getenv("MELEE_LAUNCHER_TEST") != nullptr;
 namespace mod_manager { std::string summary(); void test_get();
+  struct PlayDisc { std::string key, name; bool on = false; };   // an installed mod disc the Play button can start
+  std::vector<PlayDisc> play_discs(const std::string& selected);
+  void choose_play_disc(const std::string& selected, const std::string& key);
   bool disc_for_play(const std::string& selected, std::string* iso, std::string* key, std::string* kind, std::string* engine); }
 void start_game();
 std::string static_recomp_exe();
@@ -222,12 +226,14 @@ int g_replay_after_compat_place = 0, g_replay_after_compat_count = 0;
 // that has a session trace file beside it; see launcher_replays.inl.
 bool g_replay_as_played = false;
 bool g_save_replays = true;   // launcher.ini savereplays=0 turns it off
+bool g_lunar_upload = false;   // launcher.ini lunarupload=1: auto-upload to Lunar Melee, which the player turns on (launcher_lunar.inl)
 bool g_compress_replays = false;   // launcher.ini compressreplays=1: the game keeps earlier replays as .slpz
 std::string g_replay_folder;  // launcher.ini replaydir=: where replays are saved; empty = <g_dir>\Replays
 // Replay Viewer list: the sort order (launcher.ini replaysort=1..3; none or 0 is most recent first,
 // an index into kReplaySorts) and "Hide short games" (replayhideshort=1).
 int g_replay_sort = 0;
 bool g_replay_hide_short = false;
+bool g_replay_favs_only = false;   // launcher.ini replayfavsonly=1: the list shows favourite replays only (12-19)
 std::string g_slippi_line, g_version_line;
 COLORREF g_version_dot = C_FAINT;
 std::atomic<bool> g_building{false}, g_playing{false};
@@ -342,9 +348,11 @@ void load_ini() {
       else if (line == "dlss5asked=1") g_dlss5_asked = true;
       else if (line == "replayasplayed=1") g_replay_as_played = true;
       else if (line == "savereplays=0") g_save_replays = false;
+      else if (line == "lunarupload=1") g_lunar_upload = true;
       else if (line == "compressreplays=1") g_compress_replays = true;
       else if (line.rfind("replaydir=", 0) == 0) g_replay_folder = line.substr(10);
       else if (line == "replayhideshort=1") g_replay_hide_short = true;
+      else if (line == "replayfavsonly=1") g_replay_favs_only = true;
       else if (line.rfind("replaysort=", 0) == 0) g_replay_sort = std::clamp(std::atoi(line.c_str() + 11), 0, 3);
       else if (line.rfind("lobbyopen=", 0) == 0) g_lobby_prefs.open_to = line.substr(10);
       else if (line.rfind("lobbyiso=", 0) == 0) g_lobby_prefs.custom_iso = line.substr(9);
@@ -383,10 +391,12 @@ void save_ini() {
     if (g_dlss5_asked) f << "dlss5asked=1\n";
     if (g_replay_as_played) f << "replayasplayed=1\n";
     if (!g_save_replays) f << "savereplays=0\n";
+    if (g_lunar_upload) f << "lunarupload=1\n";
     if (g_compress_replays) f << "compressreplays=1\n";
     if (!g_replay_folder.empty()) f << "replaydir=" << g_replay_folder << "\n";
     if (g_replay_sort != 0) f << "replaysort=" << g_replay_sort << "\n";
     if (g_replay_hide_short) f << "replayhideshort=1\n";
+    if (g_replay_favs_only) f << "replayfavsonly=1\n";
     // Kept so that browsing for a disc does not silently undo a hand-set override.
     if (g_cpu_build != CPU_AUTO) f << "cpubuild=" << g_cpu_build << "\n";
     f << "engine=" << g_engine << "\n";   // always: no line means a player from before the Source Port default
@@ -457,6 +467,24 @@ std::string slippi_account_line() {
       std::lock_guard<std::mutex> lock(g_slippi_fresh_mutex);
       if (g_slippi_fresh_uid == uid && !g_slippi_fresh_name.empty()) name = g_slippi_fresh_name;
       if (g_slippi_fresh_uid == uid && !g_slippi_fresh_code.empty()) code = g_slippi_fresh_code;
+    }
+    // A nickname changed in the Slippi Launcher reached the game only after Slippi Dolphin was opened once, the one
+    // that rewrites user.json (12-17, a player: "you have to open Slippi, then Dolphin and Melee through Slippi for it
+    // to apply"). The server's name goes into this install's own copy, which the game reads first. Same account only.
+    if (name != "?" && !name.empty() && name != slippi::account::text(profile.data, "displayName") &&
+        code == slippi::account::text(profile.data, "connectCode")) {
+      nlohmann::json updated = profile.data;
+      updated["displayName"] = name;
+      const auto local = std::filesystem::path(g_dir) / "User" / "Slippi" / "user.json";
+      std::error_code ec;
+      std::filesystem::create_directories(local.parent_path(), ec);
+      std::ofstream out(local, std::ios::binary | std::ios::trunc);
+      out << updated.dump(2);
+      if (out) {
+        out.close();
+        slippi_account_keep(slippi::account::Profile{local, updated});
+        log_line("slippi: the nickname changed on Slippi's server: the game uses it now");
+      }
     }
     if (name.empty()) name = "?";
     launcher::lobby::set_account(name, code);
@@ -1190,6 +1218,7 @@ void paint_build(HDC dc) {
 namespace crash_report { void note_launch(); }   // launcher_crash.inl, below: the replay viewer counts as a launch too
 void settings_standby_stop();
 #include "launcher_replays.inl"
+#include "launcher_lunar.inl"
 #include "launcher_match_character.inl"
 #include "launcher_theme_picker.inl"
 #include "launcher_crash.inl"
@@ -1764,6 +1793,7 @@ std::string static_recomp_exe() {
   if (want_compat && file_exists(dir + "\\melee_port_compat.exe")) return dir + "\\melee_port_compat.exe";
   return dir + "\\melee_port.exe";
 }
+#include "launcher_stage_picture.inl"
 void launch_game_now() {
   // A processor without AVX2 needs its own build, a separate download since 0.9.98: the start waits
   // for it (the timer below starts the game when it is in place) instead of starting the AVX2 build,
@@ -1796,6 +1826,9 @@ void launch_game_now() {
     if (g_mod_launch_engine == "source" && !saved_layers)
       args += " --mod-iso \"" + g_mod_launch_iso + "\"";
     args += " --threaded-renderer --settings-path \"" + settings_ini_path() + "\"";
+    // Play on Training Mode CE opens its own menu (ZETETIK 12-18: the game stayed on the main menu and the plain
+    // Training select, so the mod looked off).
+    if (g_mod_launch_kind == "tmce") args += " --open-mode tmce";
     // Explicit Source layers take precedence over automatic layers. Keep enabled TE alongside a disc.
     if (g_mod_launch_engine == "source" && !saved_layers)
       for (const auto& entry : mod_manager::view().installed)
@@ -1846,7 +1879,17 @@ void launch_game_now() {
 }
 
 void set_iso(const std::string& path) {
-  g_iso = path; set_text(g_iso_edit, g_iso);
+  g_iso = path;
+  {   // the box is for reading: a path longer than it keeps its start and its file's name, not a cut letter
+    wchar_t shown[MAX_PATH * 4] = {}; wcsncpy_s(shown, widen(g_iso).c_str(), _TRUNCATE);
+    RECT r{}; GetClientRect(g_iso_edit, &r);
+    if (HDC dc = r.right > 40 ? GetDC(g_iso_edit) : nullptr) {
+      const HGDIOBJ old = SelectObject(dc, (HFONT)SendMessageW(g_iso_edit, WM_GETFONT, 0, 0));
+      PathCompactPathW(dc, shown, (UINT)(r.right - 8));
+      SelectObject(dc, old); ReleaseDC(g_iso_edit, dc);
+    }
+    SetWindowTextW(g_iso_edit, shown);
+  }
   EnableWindow(g_play_btn, !g_iso.empty() && !g_playing && !g_building);
   EnableWindow(g_build_btn, !g_iso.empty() && !g_building);
   invalidate(drop_sub_rect());
@@ -2137,8 +2180,12 @@ void choose_version() {
   RECT r{}; GetWindowRect(g_versions_btn, &r);
   // The Brawl Online look asks from its status line, where that button is not: the menu opened at the hidden
   // button's place, far above (11-29 report). There it opens at the mouse, above the line.
-  POINT at{r.left, r.top};
-  const UINT picked = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, at.x, at.y, 0, g_main, nullptr);
+  POINT at{r.left, r.bottom};
+  // Owner 12-16 ("the dialog doesn't open near the Choose version button"): the list is taller than the room above the
+  // button, so Windows pushed it to the top of the screen. Windows now places it beside the button, below it when it
+  // fits and else above, never over it (TPM_VERTICAL with the button as the rectangle to keep clear).
+  TPMPARAMS keep{sizeof keep, r};
+  const UINT picked = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_VERTICAL, at.x, at.y, g_main, &keep);
   DestroyMenu(menu);
   SetTimer(g_main, ID_TIMER_STANDBY, 800, nullptr);
   if (picked == 1901) { g_auto_update = !g_auto_update; save_ini(); g_update_prompted = false; return; }
@@ -2241,6 +2288,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       if (!g_launcher_test) PostMessageW(hwnd, WM_APP + 77, 0, 0);   // offer DLSS 5 once the window is up
 #endif
       SetTimer(hwnd, ID_TIMER, 500, nullptr);
+      lunar_init();   // Lunar Melee uploads: this game's replay folders, launcher.ini read above
       if (!g_launcher_test) SetTimer(hwnd, ID_TIMER_STANDBY, 1500, nullptr);
       DragAcceptFiles(hwnd, TRUE);
       // A launcher running elevated (started by an elevated program, or as administrator) gets no drops from
@@ -2405,6 +2453,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case ID_REPLAY_QUEUE: watch_replay_queue(); break;
         case ID_REPLAY_QUEUE_CLEAR: replay_queue_clear(); break;
         case ID_REPLAY_LIVE: watch_live_toggle(); break;
+        case ID_REPLAY_LUNAR: lunar_toggle(); break;
         case ID_REPLAY_SAVE:
           g_save_replays = !g_save_replays;
           if (g_replays[13]) InvalidateRect(g_replays[13], nullptr, FALSE);
@@ -2529,6 +2578,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       // The lobby answers requests from here too (a banner), also before its page was opened, and
       // hears about a changed Game Build, setup or Mods folder within two seconds.
       launcher::lobby::tick_ui();
+      lunar_tick();
       replay_live_tick();   // "Watch live": opens a new broadcast game as it appears
       // Test mode: What's new opens once the notes arrive, and its text is written beside the launcher.
       if (static bool shown; g_launcher_test && !shown && std::getenv("MELEE_LAUNCHER_TEST_CHANGELOG") && !host::updater::releases().empty()) {
@@ -2708,6 +2758,7 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       SetTextColor(dc, C_TEXT); SetBkColor(dc, C_FIELD); return (LRESULT)g_br_field;
     }
     case WM_DESTROY:
+      lunar_shutdown();
       launcher::lobby::shutdown();
       KillTimer(hwnd, ID_TIMER); settings_standby_stop(); host::updater::shutdown();
       if (g_dog) DeleteObject(g_dog);

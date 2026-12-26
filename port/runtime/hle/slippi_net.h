@@ -390,6 +390,13 @@ class NetplayClient {
   // not take this build's early pads (Slippi Dolphin, and the Static Recomp). Any thread: it only queues.
   void SendSlippiPadSuggestion(int32_t target_frame, uint32_t seq, const uint8_t pad[host::early_input::kPadBytes]);
   void EarlyPads(int index, int32_t latest, std::vector<host::early_input::Entry>& out);
+  uint64_t EarlyPadsOutOfOrder() const { return early_out_of_order_.load(std::memory_order_relaxed); }
+  // Everyone's early pads this game: judged, exactly the pad that came, worse than repeating the last pad.
+  void EarlyPadsJudged(uint32_t& judged, uint32_t& exact, uint32_t& worse, int& ignored) {
+    std::lock_guard<std::mutex> lk(pad_mutex_);
+    judged = exact = worse = 0; ignored = 0;
+    for (const auto& b : early_pads_) { judged += b.judged(); exact += b.exact(); worse += b.worse(); ignored += b.ignored(); }
+  }
   // Live pick previews (display only). SendPickPreview: the game thread, every CSS frame; sends
   // to the peers that take them, only while CONNECTED, only on change, at most one per
   // MU_PICK_PREVIEW_INTERVAL frames. RemotePickPreview: remote `index`'s latest preview and its
@@ -507,6 +514,8 @@ class NetplayClient {
   PeerSetupHash setup_hash_[REMOTE_PLAYER_MAX];   // under build_mutex_
   std::atomic<uint64_t> connected_at_ms_{0};
   host::early_input::Buffer early_pads_[REMOTE_PLAYER_MAX];   // under pad_mutex_
+  std::atomic<uint32_t> early_revision_{0};                   // this side's early pads, counted for the whole connection
+  std::atomic<uint64_t> early_out_of_order_{0};
   std::mutex arena_mutex_;                       // arena_inbox_ (network thread in, game thread out)
   std::deque<std::vector<uint8_t>> arena_inbox_;
   std::mutex gecko_mutex_;                       // gecko_inbox_ (network thread in, game thread out)

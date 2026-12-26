@@ -94,7 +94,35 @@ int main(int argc, char** argv) {
   const std::string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
   check(download_matches("abc", abc), "a download that matches the listed digest passes");
   check(!download_matches("abd", abc), "a damaged download of the same size is refused");
-  check(download_matches("anything", ""), "a release without a listed digest keeps the size check only");
+  check(!download_matches("anything", ""), "a download with no digest to compare it to is refused");
+
+  // The release page's checksum, for when the list came from the feed (no digest in it).
+  {
+    using host::updater::digest_from_page_for_test;
+    const std::string a(64, 'a'), b(64, 'b');
+    const auto row = [](const std::string& name, const std::string& digest) {
+      return "<a href=\"/Hero88go/melee-unlocked/releases/download/v9.9.9/" + name + "\"><span>" + name + "</span></a>" +
+             (digest.empty() ? std::string() : "<span>sha256:" + digest + "</span><clipboard-copy value=\"sha256:" + digest + "\">") + "</li>";
+    };
+    const std::string page = row("linux.tar.gz", a) + row("win64.zip", b);
+    check(digest_from_page_for_test(page, "v9.9.9", "linux.tar.gz") == a, "the page's checksum belongs to its own file (first)");
+    check(digest_from_page_for_test(page, "v9.9.9", "win64.zip") == b, "the page's checksum belongs to its own file (last)");
+    check(digest_from_page_for_test(row("win64.zip", "") + row("linux.tar.gz", a), "v9.9.9", "win64.zip").empty(), "a file without a checksum never takes the next one's");
+    check(digest_from_page_for_test(page, "v9.9.8", "win64.zip").empty(), "another version's page gives nothing");
+    check(digest_from_page_for_test(row("win64.zip", b.substr(1)), "v9.9.9", "win64.zip").empty(), "a cut checksum is not one");
+    check(digest_from_page_for_test("", "v9.9.9", "win64.zip").empty(), "an empty page gives nothing");
+    check(host::updater::listed_digest_for_test("https://example.com/a/releases/download/v1/x.zip").empty(), "only this project's downloads are looked up");
+  }
+
+  // What update.bat starts again: a link's characters never reach it.
+  {
+    using host::updater::relaunch_line;
+    const std::wstring exe = L"C:\\Games\\100% Melee\\MeleeUnlockedLauncher.exe";
+    const std::string alone = "\"C:\\Games\\100%% Melee\\MeleeUnlockedLauncher.exe\"";
+    check(relaunch_line(L"\"" + exe + L"\" --iso \"D:\\my game.iso\"", exe) == alone + " --iso \"D:\\my game.iso\"", "a normal start is repeated exactly");
+    check(relaunch_line(L"\"" + exe + L"\" \"meleeunlocked://play/ranked\"", exe) == alone, "after a link the launcher alone is started");
+    check(relaunch_line(L"\"" + exe + L"\" \"MeleeUnlocked://x\" & calc & \"\"", exe) == alone, "a link's quote and commands never reach update.bat");
+  }
 
   // The releases feed (the fallback when GitHub's API refuses the check) carries each release's notes as
   // escaped HTML; What's new showed "(no notes)" for all of them before (player report 11-21).

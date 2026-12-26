@@ -14,6 +14,7 @@
 // adapter through as a HID device, and on Windows for an adapter still on its stock HID driver.
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "host.h"
+#include "early_input.h"
 #include "phob.h"
 #include "phob_adapter_input.h"
 #define NOMINMAX
@@ -58,6 +59,7 @@ enum : uint16_t {
 
 libusb_context* g_ctx = nullptr;
 libusb_device_handle* g_dev = nullptr;
+bool g_ctx_kept = false;   // the USB library still holds a read (g_reads_left): it is not shut down
 bool g_claimed = false;
 // Nintendo's WUP-028 puts its data on interface 0 with endpoints 0x81 in and 0x02 out, and we used to
 // assume that. Third-party adapters (the Hand Held Legend GC Pocket+) report the same USB identity but
@@ -224,7 +226,20 @@ libusb_device* find_adapter(libusb_device** list, ssize_t count, std::string* ot
 
 // One overlapped read or write on the HID handle, with the result in libusb's terms so both routes
 // share the reader's error handling.
-#ifndef _WIN32
+#if defined(__APPLE__)
+// macOS: Apple's HID driver owns the adapter, so this is the route that normally reads it.
+int hid_transfer(bool write, uint8_t* data, DWORD length, DWORD* done, DWORD timeout_ms) {
+  if (write) {
+    const int rc = mac_gc_hid::write(data, length);
+    *done = rc == 0 ? length : 0;
+    return rc;
+  }
+  size_t got = 0;
+  const int rc = mac_gc_hid::read(data, length, &got, timeout_ms);
+  *done = (DWORD)got;
+  return rc;
+}
+#elif !defined(_WIN32)
 // Linux reads the adapter through libusb only (no WinUSB problem to work around), so the HID route
 // is never opened there.
 int hid_transfer(bool, uint8_t*, DWORD, DWORD* done, DWORD) { *done = 0; return LIBUSB_ERROR_IO; }
@@ -297,6 +312,7 @@ struct ReadQueue {
   std::thread::id reader;
   void (*deliver)(void* ctx, const uint8_t* data, int size) = nullptr;
   void* ctx = nullptr;
+  std::atomic<bool> abandoned{false};
 };
 
 bool submit_read(QueuedRead& r) {
@@ -311,10 +327,16 @@ bool submit_read(QueuedRead& r) {
   return true;
 }
 
+// A read the controller never gave back: the USB library still holds it, with its device. Releasing or closing that device,
+// or shutting the library down, then crashed inside the library (report 1.0.99: "queued reads did not all return", then
+// a crash at once). Both stay as they are until the program ends; a new connection opens a new handle.
+std::atomic<bool> g_reads_left{false};
+
 void LIBUSB_CALL read_finished(libusb_transfer* t) {
   QueuedRead& r = *static_cast<QueuedRead*>(t->user_data);
   ReadQueue& q = *r.queue;
   r.busy.store(false);
+  if (q.abandoned.load()) return;   // back after all, once its reader is gone
   if (t->status == LIBUSB_TRANSFER_COMPLETED) {
     q.failures.store(0);
     uint8_t report[64];
@@ -412,7 +434,11 @@ bool queued_reads(SendStart& send_start, TakeReport& take_report, StaleCheck& st
   if (drained) {
     for (auto& r : q.reads) libusb_free_transfer(r.transfer);
     delete queue;
-  } else log("gc adapter: queued reads did not all return; left allocated");
+  } else {
+    q.abandoned.store(true);
+    g_reads_left.store(true);
+    log("gc adapter: queued reads did not all return; left allocated, with their device");
+  }
   return true;
 }
 
@@ -479,11 +505,16 @@ void reader_thread() {
       }
       reports_in_window = 0;
     }
-    std::lock_guard<std::mutex> lk(g_mutex);
-    std::memcpy(g_report, buf, 37);
-    g_report_time = received;
-    g_have_report = true;
-    phob_process(buf, received);
+    bool changed;
+    {
+      std::lock_guard<std::mutex> lk(g_mutex);
+      changed = std::memcmp(g_report, buf, 37) != 0;
+      std::memcpy(g_report, buf, 37);
+      g_report_time = received;
+      g_have_report = true;
+      phob_process(buf, received);
+    }
+    if (changed) early_input::note_report();   // an online match looks at it now
   };
   auto stale_check = [&] {
     const auto now = std::chrono::steady_clock::now();
@@ -599,8 +630,16 @@ void close_adapter(bool reset_transport = false) {
     const int rc = libusb_reset_device(g_dev);
     log("gc adapter: USB reset %s; reopening the connection", libusb_error_name(rc));
   } else if (reset_transport && g_hid != INVALID_HANDLE_VALUE) {
+#ifdef __APPLE__
+    mac_gc_hid::flush();
+#else
     if (!HidD_FlushQueue(g_hid))
       log("gc adapter: HID queue flush failed (%lu); reopening the connection", GetLastError());
+#endif
+  }
+  if (g_dev && g_reads_left.exchange(false)) {
+    g_dev = nullptr;
+    g_ctx_kept = true;
   }
   if (g_dev) {
     if (g_claimed) libusb_release_interface(g_dev, g_iface);
@@ -612,7 +651,11 @@ void close_adapter(bool reset_transport = false) {
     g_dev = nullptr;
   }
   g_claimed = false;
+#ifdef __APPLE__
+  if (g_hid != INVALID_HANDLE_VALUE) { mac_gc_hid::close(); g_hid = INVALID_HANDLE_VALUE; }
+#else
   if (g_hid != INVALID_HANDLE_VALUE) { CloseHandle(g_hid); g_hid = INVALID_HANDLE_VALUE; }
+#endif
   std::lock_guard<std::mutex> lk(g_mutex);
   g_have_report = false;
   for (auto& o : g_origin) o.set = false;
@@ -632,7 +675,33 @@ void start_threads() {
 
 // The adapter as a HID device. Only interface paths that name the adapter are opened, so no other
 // HID device is touched by the scan.
-#ifndef _WIN32
+#if defined(__APPLE__)
+bool open_hid() {
+  if (!direct_adapter_allowed()) return false;
+#ifdef GC_ADAPTER_TEST_HOOK
+  ++g_test_hid_opens;
+  return false;
+#endif
+  uint32_t in_len = 37, out_len = 5;
+  bool seen = false;
+  std::string error;
+  if (!mac_gc_hid::open(&in_len, &out_len, &seen, &error)) {
+    if (seen && !g_logged_hid_fail) {
+      log("gc adapter: present as a HID device but cannot be opened (%s)", error.c_str());
+      g_logged_hid_fail = true;
+    }
+    return false;
+  }
+  g_hid_in_len = in_len; g_hid_out_len = out_len;
+  g_hid = (HANDLE)(uintptr_t)1;   // the route is open; the device itself lives in gc_adapter_hid_mac.cpp
+  set_problem("");
+  log("gc adapter: opened through HID (input report %lu bytes, output report %lu bytes)",
+      (unsigned long)g_hid_in_len, (unsigned long)g_hid_out_len);
+  g_logged_hid_fail = false;
+  start_threads();
+  return true;
+}
+#elif !defined(_WIN32)
 bool open_hid() { return false; }
 #else
 bool open_hid() {
@@ -857,7 +926,13 @@ bool open_libusb() {
 // libusb first, so an adapter that works today is opened exactly as before.
 bool open_adapter() {
   if (!direct_adapter_allowed()) return false;
+#ifdef __APPLE__
+  // macOS's own HID driver always holds the adapter, so libusb would be refused (and would blame another
+  // program): the HID route first, libusb only for an adapter that is not a HID device.
+  return open_hid() || open_libusb();
+#else
   return open_libusb() || open_hid();
+#endif
 }
 
 // Finding and opening the adapter runs here, never on the game's thread. Listing the USB devices
@@ -974,15 +1049,22 @@ static void decode_socket(const uint8_t* c, const Origin& o, PadState& p) {
   p.trig_r = (uint8_t)(c[8] > o.tr ? c[8] - o.tr : 0);
 }
 
+// MELEE_TEST_ADAPTER_MATCH=1 with MELEE_TEST_ADAPTER_SCRIPT (hidden runs): the scripted controller plays the match, through
+// this same read, from when the input script lets go (@release). Reports come and go as a 1 kHz adapter's do.
+static bool test_match_on() {
+  static const bool on = [] { const char* v = host::test_env::getenv("MELEE_TEST_ADAPTER_MATCH"); return v && *v == '1' && options.no_gc_adapter; }();
+  return on;
+}
+
 uint32_t gcadapter_poll(PadState out[4]) {
-  if (options.no_gc_adapter || g_resetting.load()) return 0;
+  if ((options.no_gc_adapter && !test_match_on()) || g_resetting.load()) return 0;
   uint8_t rep[37];
   // Held for the whole report: the scanner thread resets the origins under it when the adapter closes.
   std::unique_lock<std::mutex> lk(g_mutex, std::defer_lock);
   {
-    ensure_scanner_started();
+    if (!test_match_on()) ensure_scanner_started();
     auto now = std::chrono::steady_clock::now();
-    if (!g_running.load()) return 0;
+    if (!test_match_on() && !g_running.load()) return 0;
     lk.lock();
     if (g_resetting.load() || !g_have_report) return 0;
     std::memcpy(rep, g_report, 37);
@@ -1169,8 +1251,10 @@ void test_script_thread(std::vector<ScriptStep> steps) {
     next += std::chrono::milliseconds(1);
     std::this_thread::sleep_until(next);
     const auto now = std::chrono::steady_clock::now();
+    bool changed;
     {
       std::lock_guard<std::mutex> lk(g_mutex);
+      changed = std::memcmp(g_report, rep, 37) != 0;
       // Neutral points come from the reports through take_origin, as on a real adapter.
       if (!(rep[1] & 0x30)) g_origin[0].set = false; else if (!g_origin[0].set) take_origin(0, rep + 1);
       std::memcpy(g_report, rep, 37);
@@ -1178,6 +1262,7 @@ void test_script_thread(std::vector<ScriptStep> steps) {
       g_have_report = true;
       phob_process(rep, now);
     }
+    if (changed) early_input::note_report();
     g_poll_rate_hz.store(1000.0, std::memory_order_relaxed);
     static int ticks = 0; static auto tick_start = now;
     if (++ticks == 5000) { log("gc adapter: test script %.0f reports/s", 5000.0 / std::chrono::duration<double>(now - tick_start).count()); ticks = 0; tick_start = now; }
@@ -1188,7 +1273,7 @@ void test_script_thread(std::vector<ScriptStep> steps) {
     while (!steps.empty() && elapsed > 0) {
       const int used = std::min(elapsed, left);
       left -= used; elapsed -= used;
-      if (left <= 0) { if (i + 1 >= steps.size()) break; left = steps[++i].ms; fill(steps[i]); if (i % 20 == 0) log("gc adapter: test script step %zu", i); }
+      if (left <= 0) { if (i + 1 >= steps.size()) break; left = steps[++i].ms; fill(steps[i]); if (i % (test_match_on() ? 5000 : 20) == 0) log("gc adapter: test script step %zu", i); }
     }
     if (std::chrono::steady_clock::now() - next > std::chrono::milliseconds(50)) next = std::chrono::steady_clock::now();
   }
@@ -1265,7 +1350,7 @@ void gcadapter_shutdown() {
   close_adapter();
   g_reset_requested.store(false);
   g_resetting.store(false);
-  if (g_ctx) { libusb_exit(g_ctx); g_ctx = nullptr; }
+  if (g_ctx) { if (!g_ctx_kept) libusb_exit(g_ctx); g_ctx = nullptr; }
 }
 
 bool steam_running() { return steam_is_running(); }

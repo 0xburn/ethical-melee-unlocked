@@ -70,6 +70,7 @@ int main() {
   const std::string abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
   check(download_matches("abc", abc), "a download that matches the listed digest passes");
   check(!download_matches("abd", abc), "a damaged download of the same size is refused");
+  check(!download_matches("anything", ""), "a download with no digest to compare it to is refused");
 
   // A release folder as the Linux package has it: programs with their exec bit, Sys, lib, a long file name.
   const std::string release = "MeleeUnlocked-9.9.9";

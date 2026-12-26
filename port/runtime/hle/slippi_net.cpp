@@ -614,6 +614,11 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
         if (received.error == receive::PadError::TooSmall) { host::log("slippi: pad packet too small for %lld inputs", (long long)inputs_to_copy); break; }
         if (received.error == receive::PadError::TooMany) { host::log("slippi: pad packet with too many frames (%lld)", (long long)inputs_to_copy); break; }
         remote_checksums_[pidx] = {checksum_frame, checksum};
+        // This build's early pads are judged against the pads they stood for, oldest first.
+        for (int64_t i = machine_pad_format_ ? -1 : inputs_to_copy - 1; i >= 0; --i)
+          if (early_pads_[pidx].confirm((int32_t)((int64_t)frame - i), packet.data() + 14 + i * PAD_WIRE_SIZE))
+            host::log("slippi: player %u's early inputs ignored for the rest of the game from frame %d: %u of %u were worse than repeating the last pad",
+                      packet_player_port, (int32_t)((int64_t)frame - i), early_pads_[pidx].worse(), early_pads_[pidx].judged());
       }
       // Input suggestions check their predictions against the real inputs, oldest first.
       static const bool trace_suggestions = [] { const char* v = std::getenv("MELEE_EARLY_TRACE"); return v && *v == '1'; }();
@@ -825,6 +830,9 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       bool ok = true;
       for (uint8_t& b : pad) if (!(packet >> b)) { ok = false; break; }
       if (!ok) { host::log("slippi: early input message too small"); break; }
+      // Its place in the sender's order, after the pad: a build before it stops reading here, and sends none (0).
+      uint32_t revision = 0;
+      if (!(packet >> revision)) revision = 0;
       const uint8_t pidx = PlayerIdxFromPort(port);
       if (pidx >= remote_player_count_) break;
       {
@@ -835,7 +843,11 @@ void NetplayClient::OnData(Packet& packet, ENetPeer* peer) {
       host::early_input::clamp_rest(pad);
       {
         std::lock_guard<std::mutex> lk(pad_mutex_);
-        early_pads_[pidx].add(target, pad);
+        // Only frames still to come, and none a peer could not have meant (as suggestions, kMaxSuggestionLeadFrames).
+        const auto& real = port_inputs_->pads[port];
+        const int32_t latest = real.empty() ? 0 : real.front()->frame;
+        if (target <= latest || target > latest + suggestions::kMaxSuggestionLeadFrames) break;
+        if (!early_pads_[pidx].add(target, pad, revision)) early_out_of_order_.fetch_add(1, std::memory_order_relaxed);
       }
       host::early_input::note_received();
       break;
@@ -1322,6 +1334,17 @@ void NetplayClient::SendEarlyPad(int32_t target, const uint8_t pad[host::early_i
   auto p = std::make_unique<Packet>();
   *p << (uint8_t)NP_MSG_MU_EARLY_PAD << (uint8_t)'M' << (uint8_t)'U' << (uint8_t)'E' << (uint8_t)1 << player_idx_ << target;
   for (int i = 0; i < host::early_input::kPadBytes; ++i) *p << pad[i];
+  // MELEE_TEST_EARLY_NO_ORDER=1 (tests): as a build before the order went along.
+  static const bool no_order = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_NO_ORDER"); return v && *v == '1'; }();
+  if (!no_order) *p << (early_revision_.fetch_add(1, std::memory_order_relaxed) + 1);   // its place in this side's order; older builds stop reading before it
+  // MELEE_TEST_EARLY_SWAP=1 (tests): every two early pads change places on the way, as a network may do to them.
+  static const bool swap = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_SWAP"); return v && *v == '1'; }();
+  if (swap) {
+    static std::unique_ptr<Packet> held;   // the sampler thread's alone
+    if (!held) { held = std::move(p); return; }
+    SendAsync(std::move(p));
+    p = std::move(held);
+  }
   SendAsync(std::move(p));
 }
 
@@ -2704,7 +2727,7 @@ void Matchmaking::handleConnecting() {
   while (!handed_over) {
     auto st = client->GetSlippiConnectStatus();
     if (st == NetplayClient::ConnectStatus::INITIATED) {
-      std::this_thread::sleep_for(std::chrono::milliseconds(500));
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));   // 500 ms held every match up to half a second past its connect
       if (state_ != OPPONENT_CONNECTING) return;
       continue;
     }

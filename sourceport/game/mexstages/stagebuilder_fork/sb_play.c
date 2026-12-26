@@ -1,12 +1,14 @@
-/* Custom stage on stage select (this fork only). A "Custom stage" tile in the top-left corner of VS stage select
+/* Custom stage on stage select. A "Custom stage" tile in the top-left corner of VS stage select
  * opens a list of the .sbstage files in Mods/StageBuilder/exports (then imports, then downloads); D-Pad Up/Down picks one, A plays
- * it, B closes the list. The match then runs on the stage's host (Battlefield or Final Destination) with the VS
+ * it, B closes the list. The match then runs on the stage's host (Battlefield, Final Destination, Dream Land, Yoshi's
+ * Story or Fountain of Dreams) with the VS
  * rules the players chose: the editor's base stage is served for the host's file (sb_base.c, sb_dvd_override) and
  * the module draws the stage's shapes with its live pool, with the editor shut (mu_gr_stagebuilder.c, sb_play_*).
  *
  * Online (Slippi Direct) the tile works the same, but the pick goes to sb_online.c: the match is played on it only
  * if the opponent has the very same file, else on the plain host stage (sb_online.c). */
 #include <mu_native.h>
+#include <mu_test_env.h>
 #include <sysdolphin/baselib/sislib.h>
 #include <sysdolphin/baselib/jobj.h>
 #include <sysdolphin/baselib/dobj.h>
@@ -49,7 +51,7 @@ int snprintf(char* buffer, __SIZE_TYPE__ size, const char* format, ...); /* the 
 #define SB_SSS_ROW_H (2.0f)
 #define SB_SSS_LABEL 16 /* characters of a stage name that fit beside the middle rows at the list's size */
 #define SB_SSS_ROWS 8 /* list rows shown at once */
-#define SB_SSS_MAX (3 * SB_IMPORT_MAX)
+#define SB_SSS_MAX (4 * SB_IMPORT_MAX)
 
 #define SB_PAD_DUP 0x0008u
 #define SB_PAD_DDOWN 0x0004u
@@ -63,6 +65,8 @@ static int s_open;
 static int s_row;
 static int s_top;
 static int s_hover;
+static int s_no_base; /* the last pick needs a base stage this player does not have */
+int sb_base_installed(int stage); /* sb_base.c */
 static HSD_Text* s_text; /* line 0 the tile's name, 1 its hint, 2.. the list, then "more" */
 /* Stage select has no text canvas of its own (HSD_SisLib_803A5ACC faults on an empty camera list), so the list
  * gets one on stage select's camera, made the first time it draws: offline only, as the tile. */
@@ -76,6 +80,18 @@ void sb_online_notice_clear(void);
 int sb_online_offered(void);
 void mnStageSel_SbTileArt(HSD_JObj* jobj, int frame); /* mnstagesel.c: an icon's picture */
 static char s_shown[SB_SSS_ROWS + 3][64];
+
+/* The stage select table's row (mnStageSel_803F06D0) for a host's external stage id. */
+static int sb_sss_row(int stage)
+{
+    switch (stage) {
+    case 32: return 25; /* Final Destination */
+    case 28: return 26; /* Dream Land */
+    case 8: return 6;   /* Yoshi's Story */
+    case 2: return 8;   /* Fountain of Dreams */
+    default: return 24; /* Battlefield */
+    }
+}
 /* A picked file is read once into a scratch editor first, for its host and to refuse a broken one. On the heap: the
  * game's image must stay inside the console's address window. */
 void* sb_p_malloc(__SIZE_TYPE__ n) __asm__("malloc");
@@ -83,10 +99,18 @@ void sb_p_free(void* p) __asm__("free");
 
 static void sb_sss_list(void)
 {
-    /* exports, imports, then stages downloaded from online opponents (sb_online.c) */
-    static const char* const dirs[3] = { SB_EXPORT_DIR, SB_IMPORT_DIR, "Mods/StageBuilder/downloads" };
+    /* exports, imports, the launcher's downloads, then stages downloaded from online opponents (sb_online.c) */
+    static const char* const dirs[4] = { SB_EXPORT_DIR, SB_IMPORT_DIR, SB_LIBRARY_DIR, "Mods/StageBuilder/downloads" };
     s_count = 0;
-    for (int d = 0; d < 3 && s_count < SB_SSS_MAX; d++) {
+    /* The launcher's Stages page takes a stage's picture by playing it hidden: that file is the whole list. */
+    const char* only = mu_test_getenv("MELEE_SB_ONLY");
+    if (only != NULL && only[0] != '\0' && strlen(only) < sizeof(s_paths[0])) {
+        snprintf(s_names[0], sizeof(s_names[0]), "stage.sbstage");
+        snprintf(s_paths[0], sizeof(s_paths[0]), "%s", only);
+        s_count = 1;
+        return;
+    }
+    for (int d = 0; d < 4 && s_count < SB_SSS_MAX; d++) {
         uint32_t room = (uint32_t) (SB_SSS_MAX - s_count);
         uint32_t k = sb_list_sbstage(dirs[d], &s_names[s_count], room < SB_IMPORT_MAX ? room : SB_IMPORT_MAX);
         for (uint32_t i = 0; i < k; i++) {
@@ -113,10 +137,12 @@ static void sb_sss_label(char* out, size_t cap, const char* name)
     out[n] = '\0';
 }
 
-static void sb_sss_line(int line, const char* str, int lit)
+/* Colours from stage select's own frame (owner 12-20: plain white text there looked bad): its pale blue for the
+ * name and the list, a dimmer blue for hints, the gold of a highlighted pick for the row the D-Pad is on. */
+enum { SB_INK_NAME, SB_INK_HINT, SB_INK_PICK };
+static void sb_sss_line(int line, const char* str, int ink)
 {
-    static GXColor white = { 255, 255, 255, 255 };
-    static GXColor yellow = { 255, 220, 64, 255 };
+    static GXColor colours[3] = { { 196, 218, 255, 255 }, { 160, 184, 238, 255 }, { 255, 214, 72, 255 } };
     if (s_text == NULL || line > SB_SSS_ROWS + 2) {
         return;
     }
@@ -124,7 +150,7 @@ static void sb_sss_line(int line, const char* str, int lit)
         snprintf(s_shown[line], sizeof(s_shown[0]), "%s", str);
         HSD_SisLib_803A70A0(s_text, line, "%s", str[0] ? str : " ");
     }
-    HSD_SisLib_803A74F0(s_text, line, lit ? &yellow : &white);
+    HSD_SisLib_803A74F0(s_text, line, &colours[ink]);
 }
 
 static void sb_sss_draw(void)
@@ -150,9 +176,9 @@ static void sb_sss_draw(void)
         for (int i = 0; i < SB_SSS_ROWS + 3; i++) {
             float y, size;
             if (i == 0) {
-                y = SB_SSS_NAME_Y, size = 0.38f;
+                y = SB_SSS_NAME_Y, size = 0.32f;
             } else if (i == 1) {
-                y = SB_SSS_HINT_Y, size = 0.3f;
+                y = SB_SSS_HINT_Y, size = 0.26f;
             } else {
                 y = SB_SSS_LIST_Y - SB_SSS_ROW_H * (float) (i - 2), size = 0.3f;
             }
@@ -161,10 +187,10 @@ static void sb_sss_draw(void)
             s_shown[i][0] = '\0';
         }
     }
-    sb_sss_line(0, "Custom stage", s_hover || s_open);
+    /* As the retail stages: the tile's picture alone until the cursor is on it, then its name and what A does. */
     const char* notice = mu_slippi_on_online_sss() ? sb_online_notice() : "";
-    sb_sss_line(1, s_open ? "B  close" : (s_hover ? "A  pick a stage" : (notice[0] ? notice : "your exports")),
-                notice[0] && !s_open && !s_hover);
+    sb_sss_line(0, s_hover || s_open ? "Custom stage" : "", s_open ? SB_INK_PICK : SB_INK_NAME);
+    sb_sss_line(1, s_open ? (s_no_base ? "Base stage missing" : "B  close") : (s_hover ? "A  open" : notice), notice[0] && !s_open && !s_hover ? SB_INK_PICK : SB_INK_HINT);
     for (int i = 0; i < SB_SSS_ROWS; i++) {
         const int at = s_top + i;
         if (!s_open) {
@@ -177,10 +203,10 @@ static void sb_sss_draw(void)
         } else {
             buf[0] = '\0';
         }
-        sb_sss_line(2 + i, buf, s_open && at == s_row && at < s_count);
+        sb_sss_line(2 + i, buf, s_open && at == s_row && at < s_count ? SB_INK_PICK : SB_INK_NAME);
     }
     /* more below */
-    sb_sss_line(SB_SSS_ROWS + 2, s_open && s_top + SB_SSS_ROWS < s_count ? "  more" : "", 0);
+    sb_sss_line(SB_SSS_ROWS + 2, s_open && s_top + SB_SSS_ROWS < s_count ? "  more" : "", SB_INK_HINT);
 }
 
 /* The icon's textures, in walk order. */
@@ -317,8 +343,9 @@ void sb_sss_enter(void* camera_gobj)
     s_top = 0;
     /* The editor's base stages, made now (a few milliseconds, once a run) so a pick, online too, never waits on it
      * and an online opponent who downloads our stage can answer at once (sb_online.c). */
-    sb_base_prepare(31);
-    sb_base_prepare(32);
+    for (unsigned h = 0; h < SB_HOST_COUNT; h++) {
+        sb_base_prepare(sb_editor_host_stage(h));
+    }
 }
 
 /* The cursor think, with the cursor's position: whether it is on the tile. */
@@ -350,8 +377,10 @@ int sb_sss_input(unsigned int pressed)
         if (pressed & SB_PAD_B) {
             s_open = 0;
         } else if ((pressed & SB_PAD_DDOWN) && s_row + 1 < s_count) {
+            s_no_base = 0;
             s_row++;
         } else if ((pressed & SB_PAD_DUP) && s_row > 0) {
+            s_no_base = 0;
             s_row--;
         } else if ((pressed & SB_PAD_A) && s_row < s_count) {
             char err[48] = "out of memory";
@@ -360,20 +389,24 @@ int sb_sss_input(unsigned int pressed)
             if (probe != NULL) {
                 sb_editor_init(probe, "Custom stage");
                 if (sb_editor_import_sbstage(probe, s_paths[s_row], err, sizeof(err)) == 0) {
-                    host_stage = probe->doc.host % 2u ? 32 : 31; /* Final Destination, Battlefield */
+                    host_stage = sb_editor_host_stage(probe->doc.host); /* 31, 32, 28, 8 or 2 */
                 }
                 sb_p_free(probe);
             }
-            if (host_stage != 0) {
+            const int online = mu_slippi_on_online_sss();
+            s_no_base = host_stage != 0 && !sb_base_installed(host_stage);
+            if (s_no_base) {
+                OSReport("sb_play: %s needs the base stage for %d, which is not installed\n", s_paths[s_row], host_stage);
+            } else if (host_stage != 0) {
                 sb_base_prepare(host_stage);
-                if (mu_slippi_on_online_sss()) {
+                if (online) {
                     sb_online_pick(s_paths[s_row], host_stage); /* played only if the opponent has it too */
                 } else {
                     sb_play_begin(s_paths[s_row]);
                 }
                 s_open = 0;
                 OSReport("sb_play: %s on stage %d\n", s_paths[s_row], host_stage);
-                result = host_stage == 32 ? 25 : 24; /* their rows in the stage select table */
+                result = sb_sss_row(host_stage);
             } else {
                 OSReport("sb_play: %s refused: %s\n", s_paths[s_row], err);
             }

@@ -85,6 +85,25 @@ static void settings_forget_last_item() {
   g.LastItemData.ItemFlags = ImGuiItemFlags_None;
 }
 
+// Beside the last control when there is room there, else under it. The rows of most looks take the whole width: what
+// followed them on the same line stood outside the page, wrapped a letter a line (an empty gap in the page).
+static void settings_same_line(const char* button = nullptr) {
+  const ImGuiWindow* w = ImGui::GetCurrentWindow();
+  const ImGuiStyle& s = ImGui::GetStyle();
+  const float need = !button ? 110.0f : s.ItemSpacing.x + 2 * s.FramePadding.x + ImGui::CalcTextSize(settings_lang::text(button), nullptr, true).x;
+  if (w->WorkRect.Max.x - ImGui::GetItemRectMax().x >= need) ImGui::SameLine();
+}
+// A label as shown: what follows "##" is only its id.
+static const char* settings_shown_label(const char* label) {
+  const char* shown = settings_lang::text(label);
+  const char* end = std::strstr(shown, "##");
+  if (!end || end == shown) return shown;
+  static std::string cut[4];
+  static int at = 0;
+  std::string& s = cut[at++ & 3];
+  s.assign(shown, end);
+  return s.c_str();
+}
 // A setting row is about to draw. Returns whether it shows: always outside a search and a closed
 // section; in a search only when it matches, and then it is drawn in the shown list, with its page's
 // name to the right to go there. Pair a true answer with settings_row_end().
@@ -149,11 +168,22 @@ static void settings_row_end(const SettingsRow& r) {
 }
 
 // The pages' own ImGui controls, searchable the same way (a search shows the matching ones).
+static int g_settings_form_style = 0;
+static void settings_field_label(const char* label);
 static std::vector<SettingsRow> g_open_combos;
 static bool settings_begin_combo(const char* label, const char* preview, ImGuiComboFlags flags = 0) {
   SettingsRow row = settings_row_begin(label);
   if (!row.shown) return false;
-  if (!settings_widgets::BeginCombo(label, settings_lang::text(preview), flags)) { settings_row_end(row); return false; }
+  // The name over the list, as every other list has it: beside it, it ran out of a narrow page.
+  bool open;
+  if (g_settings_form_style != 6 && g_settings_form_style != 7 && label[0] != '#') {
+    settings_field_label(label);
+    open = settings_widgets::BeginCombo((std::string("##") + label).c_str(), settings_lang::text(preview), flags);
+    if (!open) settings_page::label_item(label);
+  } else {
+    open = settings_widgets::BeginCombo(label, settings_lang::text(preview), flags);
+  }
+  if (!open) { settings_row_end(row); return false; }
   g_open_combos.push_back(std::move(row));
   return true;
 }
@@ -191,7 +221,6 @@ static bool settings_page_shown(int active_tab, int page) {
   return true;
 }
 
-static int g_settings_form_style = 0;
 static ImFont* g_settings_rui_heading_font = nullptr;
 static ImFont* g_settings_rui_body_font = nullptr;
 static ImFont* g_settings_rui_mono_font = nullptr;
@@ -636,7 +665,7 @@ static bool settings_gd_combo(const char* label, int* value, const char* const i
   // The value sits between the two arrows: 158 units wide, with "<" at 340 and ">" at 522. A longer
   // value keeps its right edge and moves "<" toward the label, as far as the label leaves room,
   // so it is cut only when the whole row is too short for it.
-  const float label_end=112+std::min(216.0f,gd_kit_text_width("row",settings_lang::text(label)))+14;
+  const float label_end=112+std::min(216.0f,gd_kit_text_width("row",settings_shown_label(label)))+14;
   const auto left_arrow=[&](const char* text) {
     const float need=gd_kit_text_width("row",text);
     return need<=158.0f ? 340.0f : std::max(std::min(340.0f,label_end),498.0f-need);
@@ -719,13 +748,14 @@ static ImU32 settings_mix_color(ImU32 a, ImU32 b, float amount);
 static void settings_quit_button(SettingsState& state, ImVec2 at, ImVec2 size) {
   ImGui::SetCursorScreenPos(at);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 3.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 2.0f));   // the page's tall padding pushed the label down
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.42f, 0.10f, 0.12f, 0.92f));
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.66f, 0.16f, 0.18f, 1.0f));
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.82f, 0.22f, 0.22f, 1.0f));
   if (ImGui::Button(settings_lang::widget_label("Quit game##footer_quit"), size)) state.confirm = SettingsState::Confirm::Quit;
   if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", settings_lang::text("Close Melee Unlocked (asks first)"));
   ImGui::PopStyleColor(3);
-  ImGui::PopStyleVar();
+  ImGui::PopStyleVar(2);
 }
 // The same Quit game button on each style's first page (the category list), where its pages' footer has
 // it: Esc then one click quits, no category page first (player request 11-20).
@@ -743,6 +773,103 @@ static void settings_home_quit(SettingsState& state, int appearance) {
   }
   ImGui::SetCursorPos(saved);
 }
+// Send logs where the panel opens, beside the selections (owner 12-21: "clear button ... as soon as you open settings"; it
+// was only under Game > Help). Every style: under the list where there is room, else in the header. Not in the launcher's
+// settings window, which has no game to report and a Send logs of its own.
+static void settings_logs_entry(SettingsState& state, int appearance) {
+  if (state.fill_window) return;
+  const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize(), saved = ImGui::GetCursorPos();
+  const char* full = settings_lang::text("Send logs so we can fix bugs");
+  const char* brief = settings_lang::text("Send logs");
+  // The heading face, drawn over the button: the body text was too small to stand out beside the categories.
+  ImFont* font = settings_heading_font();
+  const float text_size = appearance == 2 ? 15.0f * s.x / 640.0f * 0.8f : appearance <= 3 ? 19.0f : 16.0f;
+  const auto width = [&](const char* text) { return font->CalcTextSizeA(text_size, FLT_MAX, 0.0f, text).x; };
+  const float full_w = width(full) + 28.0f, brief_w = width(brief) + 24.0f;
+  const float quit_w = ImGui::CalcTextSize(settings_lang::text("Quit game")).x + 20.0f;
+  ImVec2 at, size;
+  bool whole = true;
+  if (appearance == 0) {
+    const float row_h = std::min(61.0f, (s.y - 210.0f) / 8.0f), below = 161.0f + 8.0f * (row_h - 1.0f) + 26.0f;
+    if (s.y - 62.0f - below >= 40.0f && full_w <= s.x - 44.0f) { at = ImVec2(p.x + 22.0f, p.y + below); size = ImVec2(s.x - 44.0f, 40.0f); }
+    else { whole = false; size = ImVec2(brief_w, 28.0f); at = ImVec2(p.x + s.x - 47.0f - quit_w - 8.0f - brief_w, p.y + 16.0f); }
+  } else if (appearance == 1) {
+    whole = full_w <= s.x - 40.0f;
+    size = ImVec2(whole ? full_w + 20.0f : brief_w, 38.0f); at = ImVec2(p.x + (s.x - size.x) * 0.5f, p.y + s.y - 88.0f);
+  } else if (appearance == 2) {
+    const float k = s.x / 640.0f;
+    whole = full_w <= 390.0f * k;
+    size = ImVec2(whole ? 390.0f * k : brief_w, 30.0f * k); at = ImVec2(p.x + 72.0f * k, p.y + 354.0f * k);
+  } else if (appearance == 3) {
+    const float radius = std::min(224.0f, std::min(s.x, s.y) * 0.315f), wheel = s.y * 0.51f + radius;
+    whole = full_w <= s.x - 2.0f * (quit_w + 60.0f);
+    size = ImVec2(whole ? full_w + 20.0f : brief_w, 38.0f);
+    at = ImVec2(p.x + (s.x - size.x) * 0.5f, p.y + std::min(wheel + 28.0f, s.y - 46.0f));
+  } else {
+    const float edge = appearance == 8 ? 54.0f : 20.0f, title = ImGui::GetFontSize() * 9.0f + 30.0f;
+    whole = full_w <= s.x - title - edge;
+    size = ImVec2(whole ? full_w : brief_w, 30.0f); at = ImVec2(p.x + s.x - edge - size.x, p.y + (appearance == 8 ? 17.0f : 12.0f));
+  }
+  ImGui::SetCursorScreenPos(at);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.5f);
+  // In the style's own accent (owner 12-24: not a green banner over every look).
+  const ImVec4 tone = ImGui::ColorConvertU32ToFloat4(settings_accent(appearance));
+  const auto shade = [&](float k, float a) { return ImVec4(tone.x * k, tone.y * k, tone.z * k, a); };
+  ImGui::PushStyleColor(ImGuiCol_Button, shade(0.22f, 0.95f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, shade(0.62f, 1.0f));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, shade(0.80f, 1.0f));
+  ImGui::PushStyleColor(ImGuiCol_Border, shade(1.0f, 0.75f));
+  if (ImGui::Button("##home_logs", size)) host::send_logs::request();
+  const char* label = whole ? full : brief;
+  ImGui::GetWindowDrawList()->AddText(font, text_size, ImVec2(at.x + (size.x - width(label)) * 0.5f, at.y + (size.y - text_size) * 0.5f),
+                                      IM_COL32_WHITE, label);
+  if (ImGui::IsItemHovered())
+    ImGui::SetTooltip("%s", settings_lang::text("Opens a box for a short note. Nothing is sent until you press Send."));
+  ImGui::PopStyleColor(4);
+  ImGui::PopStyleVar(2);
+  ImGui::SetCursorPos(saved);
+}
+// Clean side: Send logs and Quit game as two cards in the menu's own slant, right under its categories (owner 12-24: the
+// green banner did not belong; a player: "I'm always trying to find the quit button"). False when the window is too short
+// for them; the two buttons in the header then stay.
+static bool settings_clean_tools(SettingsState& state) {
+  const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize(), saved = ImGui::GetCursorPos();
+  const float row_h = std::min(61.0f, (s.y - 210.0f) / 8.0f), y = p.y + 161.0f + 8.0f * (row_h - 1.0f) + 26.0f;
+  constexpr float h = 44.0f;
+  if (y + h > p.y + s.y - 52.0f) return false;
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  static float glow[2] = {};
+  const float gap = 10.0f, total = s.x - 39.0f, w = (total - gap) * 0.5f;
+  for (int i = 0; i < 2; ++i) {
+    const float x = p.x + 19.0f + i * (w + gap), rise = (x - p.x - 19.0f) * 0.10f, tilt = w * 0.10f;   // on the categories' own line
+    ImGui::SetCursorScreenPos(ImVec2(x, y - rise - tilt * 0.5f));
+    const bool clicked = settings_shaped_hit_button(i ? "##home_quit" : "##home_logs", ImVec2(w, h));
+    const bool nav_frame = settings_nav_frame_on_item(), hot = ImGui::IsItemHovered() || ImGui::IsItemFocused();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("%s", settings_lang::text(i ? "Close Melee Unlocked (asks first)" : "Opens a box for a short note. Nothing is sent until you press Send."));
+    glow[i] += ((hot ? 1.0f : 0.0f) - glow[i]) * std::min(1.0f, ImGui::GetIO().DeltaTime * 16.0f);
+    const float lift = glow[i] * 3.0f, top = y - rise - lift;
+    const ImVec2 card[] = {ImVec2(x + 13, top), ImVec2(x + w, top - tilt), ImVec2(x + w - 13, top + h - tilt), ImVec2(x, top + h)};
+    ImVec2 shade[4];
+    for (int k = 0; k < 4; ++k) shade[k] = ImVec2(card[k].x + 2, card[k].y + 6);
+    draw->AddConvexPolyFilled(shade, 4, IM_COL32(0, 0, 0, 105));
+    const ImU32 rest = i ? IM_COL32(58, 14, 24, 242) : IM_COL32(12, 15, 28, 238);
+    const ImU32 lit = i ? IM_COL32(206, 38, 54, 252) : settings_palette_tint(0, IM_COL32(247, 31, 143, 250));
+    draw->AddConvexPolyFilled(card, 4, settings_mix_color(rest, lit, glow[i]));
+    draw->AddLine(card[0], card[1], i ? IM_COL32(255, 122, 132, 200) : settings_palette_tint(0, IM_COL32(220, 72, 142, 190)), 1.6f);
+    if (nav_frame) settings_nav_frame(draw, card);
+    const char* label = settings_lang::text(i ? "QUIT GAME" : "SEND LOGS");
+    ImFont* font = settings_heading_font();
+    float size = 18.0f;
+    while (size > 11.0f && font->CalcTextSizeA(size, FLT_MAX, 0.0f, label).x > w - 40.0f) size -= 0.5f;
+    settings_slanted_text(draw, font, size, ImVec2(x + (w - font->CalcTextSizeA(size, FLT_MAX, 0.0f, label).x) * 0.5f, top + (h - size) * 0.5f - tilt * 0.25f),
+                          IM_COL32_WHITE, label, 0.10f);
+    if (clicked && state.open) { if (i) state.confirm = SettingsState::Confirm::Quit; else host::send_logs::request(); }
+  }
+  ImGui::SetCursorPos(saved);
+  return true;
+}
 static void settings_page_footer(SettingsState& state, int appearance) {
   const ImVec2 p = ImGui::GetWindowPos(), s = ImGui::GetWindowSize();
   ImDrawList* draw = ImGui::GetWindowDrawList();
@@ -754,6 +881,8 @@ static void settings_page_footer(SettingsState& state, int appearance) {
     if (ImGui::Button(settings_lang::widget_label("Save settings"),ImVec2(ImGui::CalcTextSize(settings_lang::text("Save settings")).x + 20.0f,27))) state.dirty=true;
     ImGui::SameLine(0.0f,6.0f);
     if (ImGui::Button(settings_lang::widget_label("Close"),ImVec2(70,27))) state.open=false;
+    ImGui::SameLine(0.0f,6.0f);
+    if (ImGui::Button(settings_lang::widget_label("Send logs"),ImVec2(ImGui::CalcTextSize(settings_lang::text("Send logs")).x + 20.0f,27))) host::send_logs::request();
     settings_quit_button(state, ImVec2(p.x+s.x-8-quit_w, top+6), ImVec2(quit_w, 27));
     return;
   }
@@ -909,7 +1038,7 @@ static void settings_page_footer(SettingsState& state, int appearance) {
   }
   const float menu_x = p.x+s.x-(gd?34:40);
   // Clean's two chips fill the width, so there the button sits above them on the right.
-  if (appearance == 0) settings_quit_button(state, ImVec2(p.x+s.x-12.0f-quit_w, top-44.0f), ImVec2(quit_w, 26.0f));
+  if (appearance == 0) settings_quit_button(state, ImVec2(p.x+s.x-14.0f-quit_w, top-50.0f), ImVec2(quit_w, 32.0f));
   else settings_quit_button(state, ImVec2(menu_x-quit_w-8.0f, top), ImVec2(quit_w, gd ? 28.0f * g_settings_gd_scale : 30.0f));
   ImGui::SetCursorScreenPos(ImVec2(menu_x,top));
   if (settings_hit_button("##page_more",ImVec2(32,32))) ImGui::OpenPopup("##settings_actions");
@@ -927,7 +1056,7 @@ static void settings_page_footer(SettingsState& state, int appearance) {
 // Label above value: narrow drawers and large desktop pages use the same readable rhythm.
 // A hidden label remains hidden for controls that already have a heading in their parent.
 static void settings_field_label(const char* label) {
-  label = settings_lang::text(label);   // shown only: the row's id and search use the English
+  label = settings_shown_label(label);   // shown only: the row's id and search use the English
   if (ImGui::GetCurrentWindow()->DC.IsSameLine)
     ImGui::NewLine();
   if (g_settings_form_style == 8 && label[0] != '#') {
@@ -988,7 +1117,7 @@ static bool settings_toggle(const char* label, bool* value) {
 static bool settings_toggle_draw(const char* label, bool* value) {
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_toggle(label,value);
   if (g_settings_form_style == 6 || g_settings_form_style == 7) return settings_widgets::Checkbox(settings_lang::widget_label(label),value);
-  const char* shown = settings_lang::text(label);
+  const char* shown = settings_shown_label(label);
   if (ImGui::GetCurrentWindow()->DC.IsSameLine)
     ImGui::NewLine();
   ImGui::PushID(label);
@@ -1065,7 +1194,7 @@ static bool settings_combo_draw(const char* label, int* value, const char* const
   const char* const* shown_items = settings_lang::items(items, count);   // the choices as shown; the value is the same
   if (g_settings_form_style == 6 || g_settings_form_style == 7) {
     ImGui::PushID(label);
-    const char* shown = settings_lang::text(label);
+    const char* shown = settings_shown_label(label);
     const float available = ImGui::GetContentRegionAvail().x;
     const float width = std::min(330.0f, std::max(120.0f, available - ImGui::CalcTextSize(settings_lang::text(shown)).x - 12.0f));
     const bool stacked = *value >= 0 && *value < count &&
@@ -1100,7 +1229,7 @@ static bool settings_slider_draw(const char* label, int* value, int low, int hig
   if (g_settings_form_style == 2 && label[0] != '#') return settings_gd_slider(label,value,low,high,format);
   if (g_settings_form_style == 6 || g_settings_form_style == 7) {
     ImGui::PushID(label);
-    const char* shown = settings_lang::text(label);
+    const char* shown = settings_shown_label(label);
     ImGui::SetNextItemWidth(std::min(330.0f, std::max(120.0f, ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize(settings_lang::text(shown)).x - 12.0f)));
     const bool result=ImGui::SliderInt("##value",value,low,high,format,flags);
     settings_page::label_item(label);

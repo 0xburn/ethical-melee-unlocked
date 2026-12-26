@@ -59,6 +59,7 @@ struct Slot {
   bool haybox = false;                 // HayBox DInput (haybox_dinput_shape): triggers on Z and Rz
   bool sim_triggers = false;           // its triggers are Simulation Controls fields (describe)
   int8_t triggers_on_rxry = -1;        // -1 not decided; 1: Rx/Ry rest at their minimum (triggers) and Z/Rz centred (the C-stick)
+  bool gc_adapter = false;             // a GameCube adapter in PC mode (gc_adapter_pc_mode)
   bool frame1 = false;                 // Frame1 firmware in DInput mode (frame1_dinput_name in hid_pad.h)
   // Every Slider field by its data index, in report order: a Frame1 has two (L, R), which one usage
   // lookup cannot tell apart.
@@ -67,6 +68,15 @@ struct Slot {
   int8_t f1_enc[8] = {-1, -1, -1, -1, -1, -1, -1, -1};   // per axis, from the first report
   int8_t stick_enc[8] = {-1, -1, -1, -1, -1, -1, -1, -1};   // other pads' stick axes (hid_stick_encoding)
   int8_t f1_trig_enc[2] = {-1, -1};
+#ifdef _WIN32
+  int8_t f1_slider_order = 1;          // frame1_slider_order: Windows lists the second slider first
+#else
+  int8_t f1_slider_order = 0;
+#endif
+  uint8_t f1_trig[2] = {0, 0};         // both sliders as sent, in data index order
+  uint8_t f1_origin[2] = {kTriggerOriginUnknown, kTriggerOriginUnknown};
+  int log_sticks = 40;                 // settled stick values, for a report about a coordinate
+  int8_t logged_x = 0, logged_y = 0;
   std::string name;
   bool ready = false;
   // Latest decoded state.
@@ -83,6 +93,8 @@ struct Slot {
   int32_t raw[8]{};
   int32_t val[8]{};        // the same, as the signed number a signed field carries
   int8_t dec[8]{};         // every axis as a stick value, for choosing one by moving it
+  bool dec_ready = false;  // dec holds a real report (the C-stick watch reads where the axes rested)
+  HidCstickWatch cwatch;   // the C-stick on the other axis pair (hid_cstick_watch)
   int32_t base_val[8]{};   // both, where hidpad_axis_capture_begin found them
   int8_t base_dec[8]{};
   bool fresh = false;
@@ -403,6 +415,9 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
     s.device = device;
     s.name = friendly_name(path, info.hid);
     s.ready = true;
+    s.gc_adapter = gc_adapter_pc_mode(info.hid.dwVendorId, info.hid.dwProductId) && s.axes[2].present && s.axes[3].present &&
+                   s.axes[4].present && s.axes[5].present;
+    if (s.gc_adapter) { s.triggers_on_rxry = 1; s.rest[3] = s.rest[4] = kTriggerRestMin; }
     s.frame1 = !s.haybox && frame1_dinput_name(s.name) && s.axes[0].present && s.axes[1].present;
     // Everything needed to tell, from a log alone, why a pad does not bind: how the device
     // described itself and what the first report actually contained. A box controller reports its
@@ -413,6 +428,7 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
     host::log("hid pad %d: %s (%d axes, buttons %u..%u, %u collections, report %u bytes)%s", index + 1, s.name.c_str(),
               s.axis_count, (unsigned)s.button_min, (unsigned)s.button_max, collections, caps.InputReportByteLength,
               s.haybox ? ", a HayBox box in DInput mode (triggers on Z and Rz)"
+              : s.gc_adapter ? ", a GameCube adapter in PC mode (C-stick on Rz and Z, triggers on Rx and Ry)"
               : s.frame1 ? ", a Frame1 in DInput mode (C-stick on Z and Rx, triggers on the sliders)" : "");
     for (int i = 0; i < 8; ++i)
       if (s.axes[i].present)
@@ -481,7 +497,7 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
             const unsigned long raw = data[d].RawValue;
             const int bits = s.axes[6].bits ? s.axes[6].bits : 16;
             if (s.f1_trig_enc[t] < 0) s.f1_trig_enc[t] = frame1_trigger_encoding(raw, bits);
-            (t == 0 ? pad.trig_l : pad.trig_r) = frame1_trigger(raw, bits, s.f1_trig_enc[t]);
+            s.f1_trig[t] = frame1_trigger(raw, bits, s.f1_trig_enc[t]);
           }
       }
     }
@@ -513,10 +529,19 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
     }
   }
   if (s.triggers_on_rxry == 1) rxry = false;
+  // The C-stick on the other pair when the picked one never moves and that one does (hid_cstick_watch, a B0XX 12-18).
+  if (!s.haybox && s.dec_ready && s.triggers_on_rxry != 1 && roles[HID_ROLE_CSTICK_X] >= 7 && roles[HID_ROLE_CSTICK_Y] >= 7) {
+    const bool was = s.cwatch.other;
+    const bool other = hid_cstick_watch(s.cwatch, s.dec, present, rxry);
+    if (other != was)
+      host::log("hid pad %d: the C-stick is on %s (the other pair %s)", index + 1, (rxry != other) ? "Rx/Ry" : "Z/Rz",
+                other ? "moved while the first never did" : "stayed still");
+    if (other) rxry = !rxry;
+  }
   // Each one is the player's own choice when they made one (Controls, by moving it).
   const int used[4] = {hid_role_axis(roles, HID_ROLE_STICK_X, 0, present), hid_role_axis(roles, HID_ROLE_STICK_Y, 1, present),
-                       hid_role_axis(roles, HID_ROLE_CSTICK_X, rxry ? 3 : 2, present),
-                       hid_role_axis(roles, HID_ROLE_CSTICK_Y, rxry ? 4 : 5, present)};
+                       hid_role_axis(roles, HID_ROLE_CSTICK_X, s.gc_adapter ? 5 : rxry ? 3 : 2, present),
+                       hid_role_axis(roles, HID_ROLE_CSTICK_Y, s.gc_adapter ? 2 : rxry ? 4 : 5, present)};
   // Their encoding, decided once from the first report (hid_stick_encoding), for all of them together: another
   // reading only when every stick axis the pad has is off-centre as declared and centred in that same reading,
   // as a box whose descriptor and data disagree reads at rest. One stick held at plug-in keeps the declared reading.
@@ -569,6 +594,16 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
   // Triggers, when the device has spare analog axes for them. A box reports these as buttons
   // instead, which the binding table picks up.
   auto trigger = [&](int i, LONG raw) {
+    // An adapter's socket before its controller's own data sends 0 or the exact middle: neither is where the trigger
+    // rests. A controller whose triggers do rest at 0 comes back to it after a pull, and a value too high to be a
+    // rest is a pull: read whole.
+    if (s.gc_adapter) {
+      const bool unknown = s.origin[i] == kTriggerOriginUnknown;
+      if (raw <= s.axes[i].logical_min) { if (!unknown) s.origin[i] = 0; return (uint8_t)0; }
+      if (unknown && raw == (s.axes[i].logical_min + s.axes[i].logical_max + 1) / 2) return (uint8_t)0;
+      const uint8_t v = hid_trigger_value(s.axes[i].logical_min, s.axes[i].logical_max, raw, s.rest[i]);
+      if (unknown && v > kTriggerOriginMax) return v;
+    }
     if (s.rest[i] < 0) {
       s.rest[i] = hid_trigger_rest(s.axes[i].logical_min, s.axes[i].logical_max, raw);
       if (s.rest[i] != kTriggerRestMin)
@@ -595,6 +630,7 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
     if (read_axis(i, value))
       s.dec[i] = hid_stick_value(s.axes[i].logical_min, s.axes[i].logical_max, s.axes[i].bits, (unsigned long)value,
                                  s.stick_enc[i] < 0 ? kStickDeclared : s.stick_enc[i], false);
+  s.dec_ready = true;
 
   uint32_t mask = 0;
   {
@@ -625,6 +661,27 @@ bool hidpad_raw_input(void* device_handle, const uint8_t* report, uint32_t size,
       if (v >= 3 && v <= 5) mask |= host::HID_HAT_DOWN;
       if (v >= 5) mask |= host::HID_HAT_LEFT;
     }
+  }
+
+  if (s.frame1 && s.slider_count == 2) {
+    const int order = frame1_slider_order(mask, s.f1_trig[0], s.f1_trig[1]);
+    if (order >= 0 && order != s.f1_slider_order) {
+      s.f1_slider_order = (int8_t)order;
+      host::log("hid pad %d: Frame1 sliders: the first is %s", index + 1, order ? "R" : "L");
+    }
+    const uint8_t a = frame1_trigger_game(s.f1_trig[0], &s.f1_origin[0]), b = frame1_trigger_game(s.f1_trig[1], &s.f1_origin[1]);
+    pad.trig_l = s.f1_slider_order ? b : a;
+    pad.trig_r = s.f1_slider_order ? a : b;
+  } else if (s.frame1 && s.slider_count == 1) {
+    pad.trig_l = frame1_trigger_game(s.f1_trig[0], &s.f1_origin[0]);
+  }
+  // Box coordinates, as sent and as read: a shield drop or wavedash report needs the exact numbers.
+  if (s.frame1 && !s.log_reports && s.log_sticks && (pad.stick_x || pad.stick_y) &&
+      (pad.stick_x != s.logged_x || pad.stick_y != s.logged_y)) {
+    --s.log_sticks;
+    s.logged_x = pad.stick_x; s.logged_y = pad.stick_y;
+    host::log("hid pad %d: stick %d,%d from X %04lX Y %04lX (buttons %08X, triggers %u/%u)", index + 1, pad.stick_x, pad.stick_y,
+              (unsigned long)s.raw[0], (unsigned long)s.raw[1], mask, pad.trig_l, pad.trig_r);
   }
 
   if (s.log_reports) {
@@ -667,6 +724,12 @@ bool hidpad_b0xx_firmware4(int slot) {
   return g_slots[slot].ready && b0xx_firmware4_shape(g_slots[slot]);
 }
 
+bool hidpad_gc_adapter(int slot) {
+  if (slot < 0 || slot >= kHidPadSlots) return false;
+  std::lock_guard<std::mutex> lock(g_mutex);
+  return g_slots[slot].ready && g_slots[slot].gc_adapter;
+}
+
 bool hidpad_haybox_dinput(int slot) {
   if (slot < 0 || slot >= kHidPadSlots) return false;
   std::lock_guard<std::mutex> lock(g_mutex);
@@ -703,7 +766,7 @@ int hidpad_axis_capture_poll(int slot) {
   return hid_moved_axis(s.base_dec, s.dec, present);
 }
 
-void hidpad_assign_axis(int slot, int role, int axis) {
+void hidpad_assign_axis(int slot, int role, int axis, bool negative) {
   if (slot < 0 || slot >= kHidPadSlots || slot >= 4 || role < 0 || role >= HID_ROLE_COUNT || axis < 0 || axis >= 7) return;
   std::lock_guard<std::mutex> lock(g_mutex);
   Slot& s = g_slots[slot];
@@ -717,15 +780,15 @@ void hidpad_assign_axis(int slot, int role, int axis) {
     host::log("hid pad %d: %s trigger set to axis %s", slot + 1, role == HID_ROLE_TRIGGER_L ? "L" : "R", axis_name(ax.usage));
     return;
   }
-  // The push that chose it was right or up. Read it as the reader will, and turn it round if that comes out
-  // left or down.
+  // The push that chose it was right or up (left or down when `negative`). Read it as the reader will, and turn
+  // it round if that comes out the other way.
   const int8_t enc = s.stick_enc[axis] < 0 ? kStickDeclared : s.stick_enc[axis];
   bool flip = role == HID_ROLE_STICK_Y || role == HID_ROLE_CSTICK_Y;
   if (enc == kStickTwos && ax.logical_min >= 0) flip = false;
   const int8_t read = hid_stick_value(ax.logical_min, ax.logical_max, ax.bits, (unsigned long)s.val[axis], enc, flip);
   const uint8_t bit = (uint8_t)(1u << role);   // HID_INVERT_* are in the roles' order
-  g_hid_stick_invert[slot] = (uint8_t)((g_hid_stick_invert[slot] & ~bit) | (read < 0 ? bit : 0));
-  host::log("hid pad %d: role %d set to axis %s%s", slot + 1, role, axis_name(ax.usage), read < 0 ? ", inverted" : "");
+  g_hid_stick_invert[slot] = (uint8_t)((g_hid_stick_invert[slot] & ~bit) | ((read < 0) != negative ? bit : 0));
+  host::log("hid pad %d: role %d set to axis %s%s", slot + 1, role, axis_name(ax.usage), (read < 0) != negative ? ", inverted" : "");
 }
 
 const char* hidpad_axis_name(int slot, int axis) {

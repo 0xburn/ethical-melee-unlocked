@@ -542,7 +542,13 @@ unsigned long offset_x(int g) { return (unsigned long)(g * 257); }              
 unsigned long offset_y(int g) { return (unsigned long)((255 - g) * 257); }
 unsigned long byte_x(int g) { return (unsigned long)g; }                                             // 8-bit build
 unsigned long byte_y(int g) { return (unsigned long)g; }   // the GameCube byte as it is: up high
+unsigned long twos257_x(int g) { return (unsigned long)(((g - 128) * 257) & 0xFFFF); }   // rests at exactly 0 (12-12, 12-19)
+unsigned long twos257_y(int g) { return (unsigned long)((-(g - 128) * 257) & 0xFFFF); }
+unsigned long twos256_x(int g) { return (unsigned long)(((g - 128) * 256) & 0xFFFF); }
+unsigned long twos256_y(int g) { return (unsigned long)((-(g - 128) * 256) & 0xFFFF); }
 const Firmware kFirmwares[] = {{"16-bit two's complement", 16, twos_x, twos_y},
+                               {"16-bit two's complement x257", 16, twos257_x, twos257_y},
+                               {"16-bit two's complement x256", 16, twos256_x, twos256_y},
                                {"16-bit offset", 16, offset_x, offset_y},
                                {"8-bit", 8, byte_x, byte_y}};
 int8_t flip(int8_t v) { return (int8_t)std::clamp(-(int)v, -128, 127); }
@@ -706,6 +712,17 @@ void check_frame1_own_dinput() {
     for (int l = 0; l <= 255; ++l) CHECK(host::frame1_trigger(word(((long)(l - 128) << 8) + 128), 16, te) == l);
     const int8_t pe = host::frame1_trigger_encoding((unsigned long)rest_l << 8, 16);
     for (int l = 0; l <= 255; ++l) CHECK(host::frame1_trigger((unsigned long)l << 8, 16, pe) == l);
+  }
+  // Sliders against shoulder buttons, as the 12-12 log has them (button 15 moved the second, 14 the first).
+  CHECK(host::frame1_slider_order(0x4000, 31, 255) == 1 && host::frame1_slider_order(0x2000, 255, 31) == 1);
+  CHECK(host::frame1_slider_order(0x4000, 255, 31) == 0 && host::frame1_slider_order(0x2000, 31, 255) == 0);
+  CHECK(host::frame1_slider_order(0x6000, 255, 255) == -1 && host::frame1_slider_order(0, 80, 31) == -1);
+  CHECK(host::frame1_slider_order(0x4000, 31, 31) == -1);
+  { // The rest comes off: light 49, mid 94, a full press stays full.
+    uint8_t origin = host::kTriggerOriginUnknown;
+    CHECK(host::frame1_trigger_game(31, &origin) == 0 && host::frame1_trigger_game(80, &origin) == 49);
+    CHECK(host::frame1_trigger_game(125, &origin) == 94 && host::frame1_trigger_game(255, &origin) == 255);
+    CHECK(host::frame1_trigger(7967, 16, host::frame1_trigger_encoding(7967, 16)) == 31);
   }
   const host::HidBindings b = host::frame1_dinput_bindings();
   CHECK(b.mask[(size_t)host::BindAction::A] == 1u << 0 && b.mask[(size_t)host::BindAction::Z] == 1u << 12);
@@ -955,7 +972,40 @@ static void check_replay_takeover_routes() {
   CHECK(host::replay_takeover_source(-1, 0b1111, 0) == -1);
 }
 
+// A box or vJoy feeder whose C-stick is on Z/Rz while the pad also declares Rx/Ry (a B0XX 12-18).
+static void check_cstick_watch() {
+  using namespace host;
+  const unsigned all = 0x7f;
+  {   // C-stick on Z/Rz: Rx/Ry never move, Z is pushed: the other pair is taken
+    HidCstickWatch w; int8_t d[8] = {};
+    CHECK(!hid_cstick_watch(w, d, all, true));   // the rest report
+    d[2] = 80; CHECK(hid_cstick_watch(w, d, all, true));
+    d[2] = 0; CHECK(hid_cstick_watch(w, d, all, true));   // stays once taken
+    d[3] = 80; CHECK(!hid_cstick_watch(w, d, all, true));   // the picked pair moved: back for good
+    d[3] = 0; d[2] = 80; CHECK(!hid_cstick_watch(w, d, all, true));
+  }
+  {   // a pad whose C-stick is on Rx/Ry and its right trigger on Z (rests at its end): never moved over
+    HidCstickWatch w; int8_t d[8] = {}; d[2] = -128;
+    CHECK(!hid_cstick_watch(w, d, all, true));
+    d[2] = 127; CHECK(!hid_cstick_watch(w, d, all, true));
+  }
+  {   // the real C-stick moved first: a later push on the other pair changes nothing
+    HidCstickWatch w; int8_t d[8] = {};
+    CHECK(!hid_cstick_watch(w, d, all, true));
+    d[4] = -70; CHECK(!hid_cstick_watch(w, d, all, true));
+    d[4] = 0; d[5] = 80; CHECK(!hid_cstick_watch(w, d, all, true));
+  }
+  {   // a small wobble is no push; a pad without both pairs is left alone
+    HidCstickWatch w; int8_t d[8] = {};
+    CHECK(!hid_cstick_watch(w, d, all, true));
+    d[2] = 40; CHECK(!hid_cstick_watch(w, d, all, true));
+    HidCstickWatch v; int8_t e[8] = {};
+    CHECK(!hid_cstick_watch(v, e, 0x1f, true)); e[2] = 80; CHECK(!hid_cstick_watch(v, e, 0x1f, true));
+  }
+}
+
 int main() {
+  check_cstick_watch();
   check_replay_takeover_routes();
   check_signed_field_byte();
   check_axis_roles();

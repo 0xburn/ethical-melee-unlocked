@@ -279,6 +279,9 @@ typedef struct MuOnlineState {
     /* Predictions compared with the pad that then arrived, how many were wrong, and the same for
      * the ones that came from an early pad (early_used counts frames predicted from one). */
     unsigned int predictions, mispredictions, early_used, early_right, early_wrong;
+    /* The early pads against the plain guess (the pad before, once more), on the same frame: right where that was wrong,
+     * and wrong where that was right. Counted for the log only; no rule reads them. */
+    unsigned int early_gained, early_lost;
     unsigned int early_rollbacks;   /* rollbacks started by an early pad, before the confirmed one */
     /* Frames whose seed took players' RNG bits, and rollbacks a prediction marked for them forced. */
     unsigned int rng_bit_frames, rng_rollbacks;
@@ -291,10 +294,6 @@ typedef struct MuOnlineState {
     double corr_sum;
     float corr_max;
     unsigned int corr_n, corr_over1, corr_over4;
-    /* Per remote: early guesses scored, how many were wrong, and whether its early pads are ignored
-     * for the rest of the match (more than 60% wrong after 64; honest play stays under 26%). */
-    unsigned int early_scored[REMOTES_MAX], early_missed[REMOTES_MAX];
-    u8 early_distrusted[REMOTES_MAX];
     /* How long rollbacks take, trigger to done, in microseconds: the longest, the total, and how
      * many ran past 8 ms and past a whole frame (16.7 ms, a frame the player could see drop). */
     unsigned long long rollback_start_ticks;
@@ -900,7 +899,7 @@ static const u8* early_pad(int count, int frame, int latest)
     const u8* rxb = mu_online.rxb;
     unsigned int p = RXB_EARLY;
     int r;
-    if (count < 0 || count >= REMOTES || mu_online.early_distrusted[count] || online_ports() != 4) {
+    if (count < 0 || count >= REMOTES || online_ports() != 4) {
         return NULL;   /* a Triples match has no early pads */
     }
     if (mu_online.rxb_size < RXB_EARLY + REMOTES) {
@@ -933,14 +932,30 @@ static const u8* early_pad(int count, int frame, int latest)
 
 #include "mu_online_prediction.inc"
 
+/* A stick as the game will read it, so a change the game ignores never costs the other side a rollback (12-21,
+ * Devenjuice at 100 ms: half of one opponent's frames differed from the one before). First the game's own clamp
+ * (HSD_PadClampCheck3 with gmMain's settings: radius 80, no shift), the same float steps: a stick wobbling at the
+ * rim comes out the same, and the game's clamp leaves the result as it is (inside the circle it changes
+ * nothing). Then each axis at or under 22 is zero: fighters zero an axis at or under 0.2875 of 80 (fighter.c,
+ * ftCommonData's stick deadzones), and the pause camera and menu, the only other readers, are not online. Both
+ * machines play the cleaned pad: the sender cleans it before using and sending it (early_input_rules.h
+ * clean_stick does the same steps). */
+static void clean_stick(s8* x, s8* y)
+{
+    const f32 r = sqrtf(((f32) *x * (f32) *x) + ((f32) *y * (f32) *y));
+    if (r > 80.0F) {
+        const f32 nx = ((f32) *x * 80.0F) / r, ny = ((f32) *y * 80.0F) / r;
+        *x = (s8) nx;
+        *y = (s8) ny;
+    }
+    if (*x >= -22 && *x <= 22) *x = 0;
+    if (*y >= -22 && *y <= 22) *y = 0;
+}
+
 static void clamp_stick_at_rest(PADStatus* pad)
 {
-    if (pad->stickX >= -2 && pad->stickX <= 2 && pad->stickY >= -2 && pad->stickY <= 2) {
-        pad->stickX = pad->stickY = 0;
-    }
-    if (pad->substickX >= -2 && pad->substickX <= 2 && pad->substickY >= -2 && pad->substickY <= 2) {
-        pad->substickX = pad->substickY = 0;
-    }
+    clean_stick(&pad->stickX, &pad->stickY);
+    clean_stick(&pad->substickX, &pad->substickY);
 }
 
 int mu_online_pad_renew(PADStatus* stat)
@@ -1196,6 +1211,17 @@ int mu_online_engine_gate(int* count)
         }
         return *count != 0;
     }
+#ifdef MU_MAC_HOST
+    /* The first body precedes network frame 1. A local menu sample left
+     * here would put different sticks/buttons in the two -123 replay events.
+     * No network sample can have been queued before loop_entered. Use the
+     * same neutral renewal as a direct boot, once per match. */
+    if (!mu_online.loop_entered && *count > 0) {
+        HSD_PadFlushQueue(HSD_PAD_FLUSH_QUEUE_THROWAWAY);
+        *count = 0;
+        mu_online.force_pad_renew = 1;
+    }
+#endif
     mu_online.loop_entered = 1;
     if (*count <= 0 && !mu_online.rollback_active) {
         if (mu_online.force_pad_renew) {
@@ -1294,6 +1320,13 @@ static int singles_winner(int end_method)
 /* The tournament uses the exact existing singles winner, without changing online reports. */
 int mu_online_singles_winner(int end_method) { return singles_winner(end_method); }
 
+#ifndef MU_NO_SLIPPI
+/* This game belongs to a Ranked set. */
+static int set_game(void)
+{
+    return mu_online.mode == ONLINE_MODE_RANKED;
+}
+#endif
 /* InitOnlinePlay's FN_HandleGameCompleted, called once the game can no longer be rolled back: the
  * game report (CMD_REPORT_GAME). Slippi runs CreateMatchEndData first only for the winner callback,
  * which reads nothing from it but the end method, so that is read from the scene state directly
@@ -1311,7 +1344,7 @@ static void report_game(void)
     put32(b + RGB_GAME_INDEX, online_game_index);
 #ifndef MU_NO_SLIPPI
     /* asm Online/Core/InitOnlinePlay.asm:320-400. */
-    put32(b + RGB_TIEBREAKER_INDEX, mu_online.mode == ONLINE_MODE_RANKED ? mu_ranked_set()->tiebreak_num : 0);
+    put32(b + RGB_TIEBREAKER_INDEX, set_game() ? mu_ranked_set()->tiebreak_num : 0);
 #else
     put32(b + RGB_TIEBREAKER_INDEX, 0);
 #endif
@@ -1320,7 +1353,7 @@ static void report_game(void)
     /* VSSceneDecide calls SinglesDetermineWinner independently of the report's
      * special -2/-3 winner codes (asm main.asm:628-655). Desync exits replay;
      * only a disconnect aborts the set. Preserve that result before encoding. */
-    if (mu_online.mode == ONLINE_MODE_RANKED)
+    if (set_game())
         mu_ranked_setup_game_result(winner, end_method, mu_online.disconnect_displayed);
 #endif
     if (mu_online.disconnect_displayed) {
@@ -1833,7 +1866,7 @@ int mu_online_harness(void)
 }
 #endif
 
-void mu_online_start_melee(StartMeleeData* data)
+static void online_start_melee(StartMeleeData* data)
 {
     unsigned int size = 0;
     HSD_GObj* gobj;
@@ -1846,7 +1879,7 @@ void mu_online_start_melee(StartMeleeData* data)
     mu_online_rules_clear();
     /* asm InitOnlinePlay.asm:38-50: Ranked indices belong to the set. */
 #ifndef MU_NO_SLIPPI
-    if (mu_online.mode == ONLINE_MODE_RANKED) online_game_index = mu_ranked_set()->cur_game;
+    if (set_game()) online_game_index = mu_ranked_set()->cur_game;
     else
 #endif
         online_game_index++;
@@ -1873,7 +1906,7 @@ void mu_online_start_melee(StartMeleeData* data)
 #ifndef MU_NO_SLIPPI
     /* asm InitOnlinePlay.asm:148-189: ties are one stock / three minutes.
      * Exit/desync replay retains the host's recovery values. */
-    if (mu_online.mode == ONLINE_MODE_RANKED && mu_ranked_set()->tiebreak_num &&
+    if (set_game() && mu_ranked_set()->tiebreak_num &&
         mu_ranked_set()->last_end_mode != END_LRAS) {
         u8* info = mu_online.match_state + MSRB_GAME_INFO_BLOCK;
         put32(info + 0x10, 180);
@@ -1954,6 +1987,13 @@ void mu_online_start_melee(StartMeleeData* data)
     }
 }
 
+void mu_online_start_melee(StartMeleeData* data)
+{
+    extern void mu_match_drop_unknown_fighters(StartMeleeData* data);
+    online_start_melee(data);
+    mu_match_drop_unknown_fighters(data);
+}
+
 /* FN_TX_FIND_MATCH (HandleInputsOnCSS): a new search starts the game index over. */
 void mu_online_reset_game_index(void)
 {
@@ -1997,6 +2037,8 @@ void mu_online_match_exit(void)
           (int) mu_online.rollback_over_8ms, (int) mu_online.rollback_over_frame);
     logf_("online: early pad predictions right %d, wrong %d; %d rollbacks started by early pads",
           (int) mu_online.early_right, (int) mu_online.early_wrong, (int) mu_online.early_rollbacks);
+    logf_("online: early pads against repeating the last pad: %d guesses saved, %d spoiled",
+          (int) mu_online.early_gained, (int) mu_online.early_lost, 0);
     logf_("online: correction size: %d corrections, mean %.2f units, largest %.2f, %d over 1 unit, %d over 4",
           (int) mu_online.corr_n, mu_online.corr_n ? mu_online.corr_sum / mu_online.corr_n : 0.0,
           (double) mu_online.corr_max, (int) mu_online.corr_over1, (int) mu_online.corr_over4);
@@ -2048,4 +2090,10 @@ void mu_online_arm(int mode, int input_port)
     mu_online.input_source = (u8) (input_port & 3);
     mu_online.selftest_ref_frame = -1;
     mu_online.pending = 1;
+    {
+        /* Which controller plays, for the host's early inputs (E6 values 32 to 35): it had to wait for the first press. */
+        const u8 port = (u8) (32 + (input_port & 3));
+        unsigned int got = 0;
+        mu_online_abi_command(0xE6, &port, 1, NULL, 0, &got);
+    }
 }

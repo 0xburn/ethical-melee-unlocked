@@ -1322,12 +1322,13 @@ static void remember_iso(const std::string& iso) {
 static bool cpu_has_avx2() {
 #ifdef __APPLE__
   return mac_host::cpu_ok();
-#endif
+#else
   int r[4];
   __cpuid(r, 0); if (r[0] < 7) return false;
   __cpuid(r, 1); const bool osxsave = (r[2] >> 27) & 1, avx = (r[2] >> 28) & 1;
   if (!osxsave || !avx || (_xgetbv(0) & 6) != 6) return false;
   __cpuidex(r, 7, 0); return (r[1] >> 5) & 1;
+#endif
 }
 
 // ...and the check in melee_main is too late to catch it. The runtime and guest libraries are built
@@ -1345,11 +1346,98 @@ static bool cpu_has_avx2() {
 // check that is correct everywhere else, which is why the message below prints what the processor
 // actually reported rather than only the conclusion.
 #ifdef _WIN32
+#ifdef MELEE_NEEDS_AVX2
+// A small whole file read with kernel32 only (this runs before the C runtime is done): false when missing.
+static bool read_beside_exe(const wchar_t* dir, const wchar_t* name, char* out, DWORD cap, DWORD* got) {
+  wchar_t path[MAX_PATH * 2];
+  lstrcpynW(path, dir, MAX_PATH);
+  lstrcatW(path, name);
+  const HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return false;
+  *got = 0;
+  const BOOL ok = ReadFile(f, out, cap, got, nullptr);
+  CloseHandle(f);
+  return ok != FALSE;
+}
+
+// Started straight from another launcher (RecompLauncher, Steam, a shortcut) on a processor without AVX2: run this
+// program's compatibility build (<name>_compat.exe, an SSE2 baseline) with the same arguments when it is in place
+// for this version, else open Melee Unlocked's launcher, which downloads it. Only returns when neither could start.
+static void hand_off_to_compat_build() {
+  wchar_t self[MAX_PATH];
+  const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+  if (n == 0 || n >= MAX_PATH - 16) return;
+  wchar_t dir[MAX_PATH];
+  lstrcpynW(dir, self, MAX_PATH);
+  wchar_t* slash = nullptr;
+  for (wchar_t* c = dir; *c; ++c) if (*c == L'\\' || *c == L'/') slash = c;
+  if (!slash) return;
+  slash[1] = L'\0';
+  wchar_t* dot = nullptr;
+  for (wchar_t* c = self + lstrlenW(dir); *c; ++c) if (*c == L'.') dot = c;
+  if (!dot || lstrcmpiW(dot, L".exe") != 0) return;
+  wchar_t compat[MAX_PATH + 16];
+  lstrcpynW(compat, self, (int)(dot - self) + 1);
+  lstrcatW(compat, L"_compat.exe");
+  // compat.installed holds the sha256 of compat.sha256's zip once that zip is unpacked (updater.cpp); an update
+  // unpacked over the folder leaves the older build beside it, which this version's game library does not fit.
+  char want[160], have[160];
+  DWORD want_n = 0, have_n = 0;
+  const bool recorded = read_beside_exe(dir, L"compat.sha256", want, sizeof want, &want_n) && want_n >= 64;
+  const bool current = GetFileAttributesW(compat) != INVALID_FILE_ATTRIBUTES &&
+                       (!recorded || (read_beside_exe(dir, L"compat.installed", have, sizeof have, &have_n) &&
+                                      have_n >= 64 && CompareStringA(LOCALE_INVARIANT, 0, want, 64, have, 64) == CSTR_EQUAL));
+  // The arguments as given: everything after the program's own name.
+  const wchar_t* rest = GetCommandLineW();
+  if (*rest == L'"') { ++rest; while (*rest && *rest != L'"') ++rest; if (*rest) ++rest; }
+  else while (*rest && *rest != L' ' && *rest != L'\t') ++rest;
+  static wchar_t cmd[32768];
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  if (current) {
+    lstrcpyW(cmd, L"\"");
+    lstrcatW(cmd, compat);
+    lstrcatW(cmd, L"\"");
+    if (lstrlenW(rest) < 32000) lstrcatW(cmd, rest);
+    if (CreateProcessW(compat, cmd, nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+      // Waited for, so whatever started this program (RecompLauncher's Close Game, its play time) still sees the game.
+      CloseHandle(pi.hThread);
+      WaitForSingleObject(pi.hProcess, INFINITE);
+      DWORD code = 0;
+      GetExitCodeProcess(pi.hProcess, &code);
+      ExitProcess(code);
+    }
+    return;
+  }
+  if (!recorded) return;   // a package with no separate build to fetch: the message below says why
+  wchar_t launcher[MAX_PATH + 32];
+  lstrcpyW(launcher, dir);
+  lstrcatW(launcher, L"MeleeUnlockedLauncher.exe");
+  if (GetFileAttributesW(launcher) == INVALID_FILE_ATTRIBUTES) return;
+  MessageBoxW(nullptr,
+              L"This processor has no AVX2, so Melee Unlocked uses its build for older processors (about 80 MB, "
+              L"downloaded once).\n\nThe Melee Unlocked launcher opens now: press PLAY there and it downloads that build "
+              L"and starts the game. After that, starting the game from here uses it on its own.",
+              L"Melee Unlocked", MB_ICONINFORMATION | MB_OK);
+  lstrcpyW(cmd, L"\"");
+  lstrcatW(cmd, launcher);
+  lstrcatW(cmd, L"\"");
+  if (CreateProcessW(launcher, cmd, nullptr, nullptr, FALSE, 0, nullptr, dir, &si, &pi)) {
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    CloseHandle(pi.hProcess);
+    ExitProcess(0);
+  }
+}
+#endif
 static int __cdecl check_avx2_before_anything_else() {
 #ifndef MELEE_NEEDS_AVX2
   return 0;   // built for an older baseline: nothing here to require
 #else
-  if (cpu_has_avx2()) return 0;
+  // MELEE_TEST_NO_AVX2 (tests): this processor counts as one without it.
+  if (cpu_has_avx2() && !GetEnvironmentVariableW(L"MELEE_TEST_NO_AVX2", nullptr, 0)) return 0;
+  hand_off_to_compat_build();
   // Say which processor and which of the four conditions failed. A player who is told "your CPU is
   // too old" and believes otherwise has no way to settle it, and neither do we: this makes the
   // screenshot itself the answer, instead of a round of guessing about what machine it is.
@@ -1625,6 +1713,19 @@ static int guarded_main(int argc, char** argv) {
 #include "standalone_launch_win.h"
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
   attach_parent_console();
+  // Started by another launcher or a shortcut from some other folder: the default places (Sys, User/GC/CardA,
+  // port-settings.ini) are relative, so they are found beside the program, as Melee Unlocked's launcher starts it.
+  {
+    std::error_code ec;
+    wchar_t self[MAX_PATH];
+    const DWORD n = GetModuleFileNameW(nullptr, self, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+      const std::filesystem::path dir = std::filesystem::path(self).parent_path();
+      if (!std::filesystem::is_directory(std::filesystem::current_path(ec) / L"Sys", ec) &&
+          std::filesystem::is_directory(dir / L"Sys", ec))
+        SetCurrentDirectoryW(dir.c_str());
+    }
+  }
 #ifdef MELEE_SOURCE_PORT
   // A plain double-click (no arguments at all): find the player's disc and start like MeleeUnlocked.bat.
   if (__argc == 1) return standalone_launch::run();
@@ -1634,19 +1735,57 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 #endif
 #ifdef __APPLE__
 #include "../mac/full_launch.h"
+#include "phillip_ai.h"
+#include "../mac/thread_qos.h"
+#include "main_thread_executor.h"
+#include <pthread.h>
 int main(int argc, char** argv) {
+  // Export video's join step is exactly four arguments: untouched by the Mac launch wrapper below.
+  if (argc == 4 && std::strcmp(argv[1], "--mux-video") == 0) return guarded_main(argc, argv);
+  struct StopInference { ~StopInference() { phillip_ai::shutdown_inference(); } } stop_inference;
+  static std::vector<std::string> args;
+  static std::vector<char*> pointers;
   try {
-    auto args = mac_host::full_launch_arguments(argc, argv);
+    args = mac_host::full_launch_arguments(argc, argv);
     if (args.empty()) return 0; // Cancelled the disc picker.
-    std::vector<char*> pointers;
-    for (auto& arg : args) pointers.push_back(arg.data());
-    pointers.push_back(nullptr);
-    return guarded_main((int)args.size(), pointers.data());
   } catch (const std::exception& error) {
     std::fprintf(stderr, "%s\n", error.what());
     if (argc == 1) mac_host::show_launch_error(error.what());
     return 2;
   }
+  for (auto& arg : args) pointers.push_back(arg.data());
+  pointers.push_back(nullptr);
+  static const bool finder_launch = argc == 1;
+  static const auto run = [] {
+    try { return guarded_main((int)args.size(), pointers.data()); }
+    catch (const std::exception& error) {
+      std::fprintf(stderr, "%s\n", error.what());
+      if (finder_launch) mac_host::show_launch_error(error.what());
+      return 2;
+    }
+  };
+  // The threaded renderer (unlocked frame rates, sub-frame rendering) must own the window, and macOS
+  // gives windows to the main thread only: the game runs on a thread of its own and this one serves
+  // the renderer (main_thread_executor.h).
+  bool threaded = false;
+  for (const auto& arg : args) threaded = threaded || arg == "--threaded-renderer";
+  if (!threaded) return run();
+  host::main_thread::begin();
+  static int result = 0;
+  pthread_attr_t attributes;
+  pthread_attr_init(&attributes);
+  pthread_attr_setstacksize(&attributes, size_t(512) << 20);   // the main thread's own is 8 MB; new ones get 512 KB
+  pthread_t game;
+  const int started = pthread_create(&game, &attributes, [](void*) -> void* {
+    result = run();
+    host::main_thread::finish();
+    return nullptr;
+  }, nullptr);
+  pthread_attr_destroy(&attributes);
+  if (started != 0) return run();
+  host::main_thread::serve();
+  pthread_join(game, nullptr);
+  return result;
 }
 #else
 int main(int argc, char** argv) { return guarded_main(argc, argv); }
@@ -1897,6 +2036,12 @@ static int melee_main(int argc, char** argv) {
   } else host::log("timing: sandbox appcontainer unknown (%lu)", (unsigned long)GetLastError());
 #endif
 
+#ifdef _WIN32
+  // The monitor's own pixels, whatever its scale in Windows: without this Windows told the game a smaller screen and
+  // stretched its picture (5120x1440 on a 7680x2160 monitor at 150 percent). The settings window says so itself.
+  if (!settings_window_only && !SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+    host::log("window: the display scale is Windows' to apply (%lu)", (unsigned long)GetLastError());
+#endif
   gfx.pc_settings = !automated;
   g_crash_dialog = !automated;
   o.no_gc_adapter = automated;   // a hidden test run must not take the adapter from a game the player is running
@@ -1908,10 +2053,25 @@ static int melee_main(int argc, char** argv) {
   linux_install_crash_handlers();
 #endif
   host::set_die_hook(die_report);
+#ifdef __APPLE__
+  // Request the same scheduling class on the game thread and the decoder it
+  // waits for. Logging uses the game's path, parsed above.
+  if (!settings_window_only && !host::test_env::getenv("MELEE_QOS_OFF"))
+    mac_host::interactive_thread_qos_once("simulation");
+  ULONG64 initial_cycles = 0;
+  QueryThreadCycleTime(GetCurrentThread(), &initial_cycles);  // calibrate outside the first frame
+  // Leave presentation unlocked at startup, including hidden performance runs.
+  // Saved preferences and command-line choices below still win. The simulation
+  // clock and the one-picture-per-retrace export path are independent.
+  gfx.fps_cap = 0;
+  gfx.vsync = false;
+  if (automated && !explicit_frame_mode) gfx.subframe = gx::SubFrameMode::Off;
+#else
   // Automated runs: 60 Hz with sub-frame animation off (the defaults in gx/render_options.h are the
   // monitor's rate with Predict ahead, for every launch a person makes). An explicit --fps or
   // --frame-mode below still wins over either.
   if (automated) { gfx.fps_cap = 60; if (!explicit_frame_mode) gfx.subframe = gx::SubFrameMode::Off; }
+#endif
   if (!automated) {
     // A person launching the game wants to hear it. The zero default is there for automated runs,
     // which never reach this branch, and it used to be hidden by the launcher passing --volume 70 on
@@ -1942,7 +2102,7 @@ static int melee_main(int argc, char** argv) {
     auto next = [&]() -> const char* { if (i + 1 >= argc) { usage(); std::exit(2); } return argv[++i]; };
     if (a == "--open-mode") {
       host::options.open_mode = next();
-      static const char* const known[] = {"ranked", "unranked"};
+      static const char* const known[] = {"ranked", "unranked", "tmce"};
       bool ok = false;
       for (const char* k : known) ok |= host::options.open_mode == k;
       if (!ok) host::options.open_mode.clear();
@@ -2362,6 +2522,19 @@ static int melee_main(int argc, char** argv) {
   host::cosmetics::configure(gfx.settings_path);
 
   host::cosmetics::set_tool_recovery(true);
+  // Tests: MELEE_INSTALL_LOOK=<which>:<mods folder> installs a look as Settings' Install does (0 Diet Melee, 1 Animelee
+  // CE, 2 Animelee x DBZ) from --iso, with no window, and exits (0 installed, 1 not).
+  if (const char* install = std::getenv("MELEE_INSTALL_LOOK"); install && *install) {
+    const std::string spec = install;
+    const size_t colon = spec.find(':');
+    const int which = std::atoi(spec.c_str());
+    const std::string mods = colon == std::string::npos ? std::string() : spec.substr(colon + 1);
+    host::cosmetics::install_official_look(which, o.iso, std::string(), mods);
+    host::cosmetics::OfficialLookState state;
+    do { std::this_thread::sleep_for(std::chrono::milliseconds(250)); state = host::cosmetics::official_look_state(which, mods); } while (state.busy);
+    std::printf("looks: %s\n", state.message.c_str());
+    return state.installed ? 0 : 1;
+  }
   // Tests: MELEE_BUILD_LOOKS=<patch folder> builds the exact looks' packs from --iso and exits (0 ready, 1 not).
   if (const char* looks = std::getenv("MELEE_BUILD_LOOKS"); looks && *looks) {
     std::string message;
@@ -2510,6 +2683,9 @@ static int melee_main(int argc, char** argv) {
     gfx.capture_path = (std::filesystem::u8path(render_dump_dir) / "fd").u8string();
     gfx.capture_every = 1;
     gfx.fps_cap = 60;
+    // MicrowavedFurby 12-18 ("the rendered picture (framedump0.avi) is missing"): with HDR10 output on, the back buffer is
+    // 10-bit and frame capture skips every frame. The video is an 8-bit file anyway: this run draws in SDR.
+    gfx.hdr_output = false;
     o.audio_dump = (std::filesystem::u8path(render_dump_dir) / "dspdump.wav").u8string();
     render_dump::start(render_dump_dir);
     std::atexit([] { render_dump::finish(); });
@@ -2548,6 +2724,13 @@ static int melee_main(int argc, char** argv) {
     // Tests only (MELEE_TEST_WINDOW_PLACE=1): a hidden run's window does it too, so a hidden test can check it.
     if (!headless && !dump_hidden && (!hidden || host::test_env::getenv("MELEE_TEST_WINDOW_PLACE")))
       host::window_remember_place(gfx.settings_path);
+#ifdef _WIN32
+    // No size picked: the window opens as large on the screen as it did when Windows scaled it (a picked size is in pixels).
+    if (const UINT dpi = GetDpiForSystem(); !hidden && !headless && !gfx.window_pinned && dpi > 96) {
+      gfx.window_w = MulDiv(gfx.window_w, (int)dpi, 96); gfx.window_h = MulDiv(gfx.window_h, (int)dpi, 96);
+      host::log("window: display scale %u percent; the window opens at %dx%d", dpi * 100 / 96, gfx.window_w, gfx.window_h);
+    }
+#endif
     if (!headless && threaded) {
       backend = gx::create_threaded_backend(gfx, !hidden);
     } else if (!headless) {
@@ -2697,8 +2880,7 @@ static int melee_main(int argc, char** argv) {
   if (!hidden) SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
 
 #ifdef __APPLE__
-  // Accept --threaded-renderer from the desktop launch spec. AppKit requires the main thread.
-  threaded = false;
+  // The threaded renderer draws on the main thread while the game runs on its own (see main above).
   if (automated || scripted) {
     gfx.slippi_spectator = false;
     gx::RenderOptions::live_slippi_spectator() = false;
@@ -2804,6 +2986,11 @@ static int melee_main(int argc, char** argv) {
     host::report_sim_work();
     g_profiler.report();   // no-op without --profile
     backend_at_exit->reset();
+#ifdef __APPLE__
+    // A frame limit or an early quit can end playback before its last event.
+    // end_process skips atexit. Finish the AVI after the last GL file closes.
+    render_dump::finish();
+#endif
     { uint64_t silent_ms = 0, underruns = host::audio_underruns(&silent_ms);
       double rate_low = 1.0, rate_high = 1.0; host::audio_rate_range(&rate_low, &rate_high);
       host::log("audio: %llu frames played, %llu blocks dropped, %llu gaps (%llu ms held), clock tracking %+.3f%% to %+.3f%%",
@@ -2899,6 +3086,7 @@ static int melee_main(int argc, char** argv) {
   install_css_background_hook();
   host::install_audio_pacing();
   host::install_preload_room();
+  host::install_player_guard();
   host::install_console_clock();
   host::install_language_override();
   host::install_low_poly_fighters();

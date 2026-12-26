@@ -530,6 +530,20 @@ int mu_slippi_menu_clear_check(int menus_differ)
     return 0;
 }
 
+/* The player's controller when nothing was pressed to get here (a search the launcher opened): the one last used, else
+ * the first port with a real controller in it, as the host reads them (the keyboard makes port 1 look connected, so
+ * the pads alone cannot say), else port 1. */
+static u8 unpressed_port(void)
+{
+    extern int mu_pad_last_used(void);   /* mu_pad.c */
+    u8 query = 18, first = 0xFF;
+    unsigned int got = 0;
+    const int last = mu_pad_last_used();
+    if (last >= 0 && last < 4) return (u8) last;
+    if (mu_slippi_cmd(0xE6, &query, 1, &first, 1, &got) == 0 && got == 1 && first < 4) return first;
+    return 0;
+}
+
 static u8 confirm_port(void)
 {
     int i;
@@ -538,7 +552,7 @@ static u8 confirm_port(void)
             return (u8) i;
         }
     }
-    return 0;
+    return unpressed_port();
 }
 
 /* OnMenuPrep FN_OnlineSubmenuThink (ported from the regular-match think). The logout dialog is
@@ -820,6 +834,7 @@ static void vs_decide(GameModeState* state)
     MatchEnd* me = &gmVsMelee_VsExitInfo.match_end;
     int next = MU_SLP_STATE_CSS;
     int local;
+    int show_results = 0;
     ssize_t i;
 
     /* gmvsmode.c onExitVs */
@@ -866,6 +881,16 @@ static void vs_decide(GameModeState* state)
             mu_slippi_cleanup_connections();
         }
     }
+    /* ryuzumeyer 12-17 ("Is there any way to get victory screens in Direct and Unranked?"): with "Victory screen
+     * online" on, Direct, Unranked and Teams go through Melee's results screen to the character select, as Party
+     * does. Only this player's screen; the opponent's game goes on as before, and the connection stays. */
+    {
+        extern int mu_online_results(void);
+        show_results = (slp.mode == MU_SLP_MODE_UNRANKED || slp.mode == MU_SLP_MODE_DIRECT ||
+                        slp.mode == MU_SLP_MODE_TEAMS) && next == MU_SLP_STATE_CSS && mu_online_results() &&
+                       !mu_online_is_leaving();
+        if (show_results) next = MU_SLP_STATE_RESULTS;
+    }
     gm_SetNextGameModeStateId((u8) next);
 
     slp.is_winner = (s8) won_last_game(local);
@@ -884,7 +909,7 @@ static void vs_decide(GameModeState* state)
 
     /* The gold winner text: fake who LRA-started (byte 0) and player 1's loser flag. Not for
      * Party (its results screen breaks); forced off in Teams and Ranked. */
-    if (slp.mode != MU_SLP_MODE_PARTY) {
+    if (slp.mode != MU_SLP_MODE_PARTY && !show_results) {   /* the results screen shows the true standings */
         u32 who = won_last_game(local) ? 1 : 0;
         me->x0 = (me->x0 & 0x00FFFFFFu) | (who << 24);
         me->player_standings[0].is_big_loser = who ? 0 : 1;

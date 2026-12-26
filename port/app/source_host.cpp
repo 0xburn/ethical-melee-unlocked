@@ -11,6 +11,7 @@
 #include "controls.h"   // tap jump off and tilt stick (MuHostApi.control_flags)
 #include "../runtime/host/mu_plugin.h"
 #include "test_env.h"
+#include "guest_high.h"   // where the console addresses live (1<<40 on Apple silicon)
 #include "layer_fingerprint.h"
 #include "source_host.h"
 #include <windows.h>
@@ -23,6 +24,7 @@
 #include "../mac/elf_loader.h"
 #include "../mac/platform_paths.h"
 #include "../mac/context_registers.h"
+#include <crt_externs.h>   // _NSGetArgv: an arena viewer's options
 #include <csetjmp>
 #else
 #include <link.h>
@@ -85,7 +87,7 @@
 #include "lab_view.h"
 #include "walter_egg.h"
 #include "gecko_session.h"
-#include "../runtime/abi/mu_look_snapshot.h"
+#include "../runtime/gx/blast_map.h"
 // Both builds: the neutral netplay state. In the build without the Slippi layer it also answers the
 // Slippi names; in the normal build a peer-to-peer session (--p2p-*) is found through it.
 #include "source_p2p.h"
@@ -134,17 +136,18 @@ namespace gecko { extern int option_screen_shake_percent; extern bool option_no_
 
 namespace source_port {
 namespace {
-constexpr uintptr_t MEM1_BASE = 0x80000000u;
+// host::kGuestHigh is 0 except on Apple silicon, where the console's addresses sit at 1<<40 (guest_high.h).
+constexpr uintptr_t MEM1_BASE = host::kGuestHigh | 0x80000000u;
 constexpr uint32_t MEM1_SIZE = 40u << 20;   // the console's 24 MB, grown for 8-byte pointers; the game image follows
-constexpr uintptr_t LOCKED_CACHE_BASE = 0xE0000000u;
+constexpr uintptr_t LOCKED_CACHE_BASE = host::kGuestHigh | 0xE0000000u;
 constexpr uint32_t LOCKED_CACHE_SIZE = 16u << 10;
 // Right after MEM1, so the game's own statics (the font atlas, static textures) have a physical
 // address the GX texture and display-list registers can hold: 26 bits, the first 64 MB.
-constexpr uintptr_t GAME_IMAGE_BASE = 0x82800000u;
+constexpr uintptr_t GAME_IMAGE_BASE = host::kGuestHigh | 0x82800000u;
 // The end of what GX can address: the game image must fit below it. The range itself is held from
 // startup by g_game_image_reservation (below); with bottom-up address randomization, the
 // process's early allocations (the GPU driver's among them) otherwise land anywhere in the low 4 GB.
-constexpr uintptr_t GAME_IMAGE_HOLD_END = 0x84000000u;
+constexpr uintptr_t GAME_IMAGE_HOLD_END = host::kGuestHigh | 0x84000000u;
 
 // The game library must load at GAME_IMAGE_BASE. Everything the host does before loading it (mod
 // scans, cosmetics, the music pack index) allocates, and a heap block placed there moved the library
@@ -171,7 +174,7 @@ std::filesystem::path g_loaded_game_path;
 mac_elf::Image g_mac_image;
 std::jmp_buf g_mac_run_boundary;
 bool g_mac_running = false;
-std::string g_dll = (mac_host::resources() / "melee_game.so").string();
+std::string g_dll = mac_host::game_library().string();
 #else
 #ifdef _WIN32
 // The compatibility build (melee_source_compat.exe) loads its own SSE2 game library, as on Linux.
@@ -495,6 +498,22 @@ void apply_detected_mods() {
   mods::status().detected = true;
   mods::status().te_owned = found.te;
   g_mod_layers.insert(g_mod_layers.end(), found.layers.begin(), found.layers.end());
+  // Started by RecompLauncher there is no launcher of ours to hand over a whole mod disc (ACE, Akaneia, an m-ex build):
+  // the disc switched on in Mods starts here, by the same rule as our launcher's PLAY (exactly one on) and with the same
+  // save folder of its own (Filipopoi 12-25: ACE was On and "Restart to apply" kept starting the retail game).
+  const char* recomp_launcher = std::getenv("RECOMPLAUNCHER");
+  if (!recomp_launcher || std::string(recomp_launcher) != "1") return;
+  const auto view = mods::panel_view();
+  const mods::Detected* disc = nullptr;
+  int discs = 0;
+  for (const auto& d : view.result.items)
+    if (d.enabled && d.can_enable && d.kind == mods::Kind::Mex && !d.copy && mods::runs_on(d, true)) { disc = &d; ++discs; }
+  if (discs > 1) host::log("mods: %d mod discs are on; switch on only the one to play", discs);
+  if (discs != 1) return;
+  g_mod_layers.push_back({mods::LayerKind::Iso, disc->path});
+  g_explicit_mod_layers.push_back(g_mod_layers.back());
+  host::options.card_dir = (std::filesystem::u8path(host::options.card_dir).parent_path() / "Mods" / std::filesystem::u8path(disc->key)).u8string();
+  host::log("mods: %s is on and starts from RecompLauncher; its saves are in %s", disc->name.c_str(), host::options.card_dir.c_str());
 }
 
 // Validate local cosmetics against the original disc before keeping them in the retail view.
@@ -550,6 +569,11 @@ void compute_pack_skin_verdicts(const std::unordered_map<std::string, int32_t>& 
                      : stage ? host::cosmetics::stage_safety::matches(clean, pack, &detail)
                      : textures ? host::cosmetics::file_textures_only(clean, pack, &detail)
                              : skins::music_is_valid(pack, &detail);
+      // Sheik exports can match all 58 rest transforms yet differ in how
+      // joints inherit animation scale. As with individual skins, animate the
+      // retail skeleton and let the visual-only path below draw the costume.
+      if (costume && verdict.served && verdict.path.compare(0, 4, "PlSk") == 0)
+        verdict.served = false;
       verdict.reason = host::cosmetics::online_reason_short(detail);
       // A fighter's file whose changes include its move sounds (Bee 11-27: Falcon's knee with another hit
       // sound): online the disc's own file with only the pack's sounds taken (cosmetic_mods.h
@@ -1461,6 +1485,7 @@ void h_poll() {
   });
 }
 
+static int (*g_blast_map)(MuBlastMap*) = nullptr;
 static void (*g_look_snapshot)(MuLookSnapshot*) = nullptr;
 static void (*g_look_items)(MuLookItems*) = nullptr;
 static void (*g_look_extras)(MuLookExtras*) = nullptr;
@@ -1469,6 +1494,10 @@ void native_retrace() {
   native_audio_tick();
   g_game.fire_alarms(host::cpu->tb);
   g_game.retrace();
+  if (blast_map::enabled.load(std::memory_order_relaxed)) {
+    std::lock_guard<std::mutex> guard(blast_map::lock);
+    blast_map::visible = g_blast_map && g_blast_map(&blast_map::frame);
+  }
   if (g_look_snapshot && lab::active()) {
     MuLookSnapshot snapshot{};
     g_look_snapshot(&snapshot);
@@ -1582,15 +1611,18 @@ uint32_t h_game_options2() {
 
    // Ranked-style play, no offline CPU/TE modifiers
   if (host::gameplay::vanilla_only()) return 0;
-  if (g_replaying) return g_replay_feature_options2;
+  const uint32_t background = gx::RenderOptions::live_alt_battlefield() ? MU_GAME_OPTION2_ALT_BATTLEFIELD : 0u;
+  if (g_replaying) return (g_replay_feature_options2 & ~MU_GAME_OPTION2_ALT_BATTLEFIELD) | background;
   return (gx::RenderOptions::live_te_options2() & te_words_mask2() &
-          ~(MU_GAME_OPTION2_STADIUM_FROZEN | MU_GAME_OPTION2_ARCADE_PACK | MU_GAME_OPTION2_SQUAD_STAGE_EXP)) |
+          ~(MU_GAME_OPTION2_STADIUM_FROZEN | MU_GAME_OPTION2_ARCADE_PACK | MU_GAME_OPTION2_SQUAD_STAGE_EXP |
+            MU_GAME_OPTION2_ALT_BATTLEFIELD | MU_GAME_OPTION2_ONLINE_RESULTS)) | background |
          cpu_20xx_bit() |
 #if MU_SQUAD
          (squad_stage_rules::effective() ? MU_GAME_OPTION2_SQUAD_STAGE_EXP : 0u) |
 #endif
          (gx::RenderOptions::live_stadium_frozen() ? MU_GAME_OPTION2_STADIUM_FROZEN : 0u) |   // a plain option, like 20XX CPUs
-         (mods::status().arcade ? MU_GAME_OPTION2_ARCADE_PACK : 0u);   // the recognised 2D-style build's codes
+         (mods::status().arcade ? MU_GAME_OPTION2_ARCADE_PACK : 0u) |   // the recognised 2D-style build's codes
+         (gx::RenderOptions::live_results_screen_online() ? MU_GAME_OPTION2_ONLINE_RESULTS : 0u);   // display only
 }
 // The 20XX Hack Pack training options for CPUs (Game tab), word 3: plain options, the game gates
 // them itself (mu_options3_offline: offline only, never in a TM-CE event).
@@ -1734,7 +1766,9 @@ void begin_native_savestates(int slots = slippi::ROLLBACK_MAX_FRAMES) {   // a r
       if (!end || *end != '-') break;
       const unsigned long long hi = std::strtoull(end + 1, &end, 16);
       if (hi > lo) {
-        exclusions.push_back(MuStateRegion{(void*)(uintptr_t)lo, (uint32_t)(hi - lo)});
+        // Console addresses (below 4 GB) name the same memory on every build.
+        const uintptr_t high = lo >> 32 ? 0 : host::kGuestHigh;
+        exclusions.push_back(MuStateRegion{(void*)(uintptr_t)(high | lo), (uint32_t)(hi - lo)});
         host::log("online: snapshot test exclusion %08llX-%08llX", lo, hi);
       }
       p = end;
@@ -3640,10 +3674,12 @@ void* launch_arena_viewer(const std::string& path) {
   cmd += L" --replay-dir " + quote((live.parent_path() / L"viewer").wstring());
   if (hidden) cmd += L" --log-file " + quote((live.parent_path() / (live.stem().wstring() + L".log")).wstring());
   // Test: MELEE_TEST_VIEWER_SHOTS=1 gives the viewer its overlay (the view selector) and pictures.
-  if (host::test_env::getenv("MELEE_TEST_VIEWER_SHOTS")) {
+  // A number above 1: that many frames between them (a picture holds a frame for about 50 ms, so timings want them rare).
+  if (const char* shots = host::test_env::getenv("MELEE_TEST_VIEWER_SHOTS")) {
     std::error_code ec;
     std::filesystem::create_directories(live.parent_path() / L"viewer", ec);
-    cmd += L" --pc-settings --window 1280x720 --capture-every 60 --capture " +
+    const int every = std::atoi(shots) > 1 ? std::atoi(shots) : 60;
+    cmd += L" --pc-settings --window 1280x720 --capture-every " + std::to_wstring(every) + L" --capture " +
            quote((live.parent_path() / L"viewer" / (live.stem().wstring() + L"-shot.ppm")).wstring());
   }
   STARTUPINFOW si{};
@@ -3659,20 +3695,27 @@ void* launch_arena_viewer(const std::string& path) {
   host::log("arena: viewer pid %lu", pi.dwProcessId);
   return pi.hProcess;
 }
-#elif !defined(MELEE_NO_SLIPPI) && defined(__linux__)
-// The same viewer on Linux (it was a stub: "viewer did not open", Linux report 11-24): this program again,
-// its path from /proc/self/exe and its arguments from /proc/self/cmdline, started through the compat
+#elif !defined(MELEE_NO_SLIPPI) && (defined(__linux__) || defined(__APPLE__))
+// The same viewer on Linux and Mac (it was a stub: "viewer did not open", Linux report 11-24, Mac report 12-23):
+// this program again, its path and arguments as the system gives them, started through the compat
 // CreateProcessA (posix_spawn), whose handle the room's viewer_running / close_viewer already read.
 void* launch_arena_viewer(const std::string& path) {
   std::error_code ec;
+  std::vector<std::string> argv;
+#ifdef __APPLE__
+  char self[4096]{};
+  const std::string exe = GetModuleFileNameA(nullptr, self, sizeof self) ? self : "";
+  if (exe.empty()) { host::log("arena: viewer did not start (no path to this program)"); return nullptr; }
+  argv.assign(*_NSGetArgv(), *_NSGetArgv() + *_NSGetArgc());
+#else
   const std::string exe = std::filesystem::read_symlink("/proc/self/exe", ec).string();
   if (ec || exe.empty()) { host::log("arena: viewer did not start (no /proc/self/exe)"); return nullptr; }
-  std::vector<std::string> argv;
   {
     std::ifstream f("/proc/self/cmdline", std::ios::binary);
     std::string a;
     while (std::getline(f, a, '\0')) argv.push_back(a);
   }
+#endif
   auto quote = [](const std::string& a) {
     std::string q = "\"";
     for (char c : a) { if (c == '"') q += '\\'; q += c; }
@@ -3695,7 +3738,10 @@ void* launch_arena_viewer(const std::string& path) {
   cmd += " --replay " + quote(live.u8string());
   cmd += " --spectate-view " + std::to_string(std::clamp(gx::RenderOptions::live_spectate_view(), 0, 2));
   cmd += " --replay-dir " + quote((live.parent_path() / "viewer").u8string());
-  if (hidden) cmd += " --log-file " + quote((live.parent_path() / (live.stem().u8string() + ".log")).u8string());
+#ifndef __APPLE__   // the Mac's own default log would be this game's (full_launch.h): the viewer always writes beside the recording
+  if (hidden)
+#endif
+    cmd += " --log-file " + quote((live.parent_path() / (live.stem().u8string() + ".log")).u8string());
   STARTUPINFOA si{};
   si.cb = sizeof si;
   PROCESS_INFORMATION pi{};
@@ -4408,7 +4454,12 @@ void h_replay_finished() {
     h_replay_event(0x39, g_replay_game_end.data(), (uint32_t)g_replay_game_end.size());
   write_replay_recording();
   host::set_replay_viewing(false);   // played to its end: the launcher may start the next queued replay
+#ifndef __APPLE__
   render_dump::finish();   // slp2mp4: framedump0.avi complete (its index and counts) before the game exits
+#else
+  // On Mac the render thread can still have queued frames. Shutdown closes
+  // the AVI after the backend has written its last frame (main.cpp).
+#endif
   host::request_exit(0);
 }
 #endif
@@ -4456,6 +4507,18 @@ MuHostApi make_host() {
   h.native_draw_identity = h_native_draw_identity;
   h.mod_flags = h_mod_flags;
   h.slippi_command = h_slippi_command;
+#if defined(__APPLE__) && defined(__aarch64__)
+  // The arm64 game is built for Linux, whose callers leave the upper bits of a uint8_t argument
+  // undefined; Apple's callees assume the caller cleared them. These two take a uint8_t from the game,
+  // so the table points at twins that read the whole register and narrow it themselves.
+  h.replay_event = reinterpret_cast<decltype(h.replay_event)>(+[](uint32_t command, const uint8_t* payload, uint32_t size) {
+    h_replay_event((uint8_t)command, payload, size);
+  });
+  h.slippi_command = reinterpret_cast<decltype(h.slippi_command)>(+[](uint32_t command, const uint8_t* payload, uint32_t payload_size,
+                                                                        uint8_t* response, uint32_t response_capacity, uint32_t* response_size) {
+    return h_slippi_command((uint8_t)command, payload, payload_size, response, response_capacity, response_size);
+  });
+#endif
   h.resim_phase = h_resim_phase;
   h.online_test_match = h_online_test_match;
   h.game_options2 = h_game_options2;
@@ -4521,6 +4584,24 @@ struct sigaction g_previous_crash_action[32];
 void on_game_signal(int sig, siginfo_t* si, void* uc_void) {
   const ucontext_t* uc = static_cast<const ucontext_t*>(uc_void);
   const uint64_t base = GAME_IMAGE_BASE, end = base + host::game_image_size;
+#if defined(__APPLE__) && defined(__aarch64__)
+  // A console address that lost its 1<<40 on the way (arm64_address_repair.h): put it back, go on,
+  // and name the site once so it gets fixed in the source.
+  static const bool repair_on = [] { const char* v = std::getenv("MELEE_ARM64_ADDRESS_REPAIR"); return !v || std::strcmp(v, "0") != 0; }();
+  if (repair_on && (sig == SIGSEGV || sig == SIGBUS) && si) {
+    bool first = false;
+    const int r = mac_arm64::repair_truncated_address(static_cast<ucontext_t*>(uc_void), base, end, (uint64_t)si->si_addr, &first);
+    if (r >= 0) {
+      if (first) {
+        const uint64_t pc = mac_or_linux_rip(uc), lr = (uint64_t)__darwin_arm_thread_state64_get_lr(uc->uc_mcontext->__ss);
+        if (pc >= base && pc < end) host::log("arm64 address repair: melee_game.so+0x%llX x%d %p", (unsigned long long)(pc - base), r, si->si_addr);
+        else host::log("arm64 address repair: host pc %p lr %p%s+0x%llX x%d %p", (void*)pc, (void*)lr,
+                       lr >= base && lr < end ? " melee_game.so" : "", (unsigned long long)(lr >= base && lr < end ? lr - base : 0), r, si->si_addr);
+      }
+      return;
+    }
+  }
+#endif
 #ifdef __APPLE__
   const uint64_t rip = uc ? mac_or_linux_rip(uc) : 0;
 #else
@@ -4537,6 +4618,11 @@ void on_game_signal(int sig, siginfo_t* si, void* uc_void) {
     // The game's frames on its stack (GCC keeps frame pointers out, so this is the return addresses
     // that point into the game, as the Windows leaf fallback reads them).
     const uint64_t* sp = (const uint64_t*)uc->uc_mcontext.gregs[REG_RSP];
+#elif defined(__aarch64__)
+    // A leaf's caller is in the link register, not yet on the stack.
+    const uint64_t lr = (uint64_t)__darwin_arm_thread_state64_get_lr(uc->uc_mcontext->__ss);
+    if (lr > base && lr < end) host::log("  lr: melee_game.so+0x%llX", (unsigned long long)(lr - 1 - base));
+    const uint64_t* sp = (const uint64_t*)__darwin_arm_thread_state64_get_sp(uc->uc_mcontext->__ss);
 #else
     const uint64_t* sp = (const uint64_t*)uc->uc_mcontext->__ss.__rsp;
 #endif
@@ -4695,6 +4781,13 @@ void set_mod_directory(const char* path) {
 }
 
 void set_mod_iso(const char* path) {
+  // A mod disc deleted since it was chosen (an in-game restart keeps the choice) is left out: the whole game stopped with
+  // "file_size: The system cannot find the file specified" (12-22).
+  std::error_code ec;
+  if (!std::filesystem::is_regular_file(std::filesystem::u8path(path), ec)) {
+    host::log("mods: %s is not there any more; starting without it", std::filesystem::u8path(path).filename().u8string().c_str());
+    return;
+  }
   g_mod_layers.push_back({mods::LayerKind::Iso, std::filesystem::u8path(path)});
   g_explicit_mod_layers.push_back(g_mod_layers.back());
 }
@@ -5374,6 +5467,7 @@ int run(void (*shutdown)(int)) {
     if (!g_resim && !host::tick_redo_active())
       frame.reach = gx::reach_overlay::capture(reach_snapshot, frame.sequence, frame.discontinuous || frame.hard_cut);
   };
+  g_blast_map = (int (*)(MuBlastMap*))game_proc("mu_blast_map_v1");
   g_look_snapshot = (void (*)(MuLookSnapshot*))game_proc("mu_look_snapshot_v1");
   g_look_items = (void (*)(MuLookItems*))game_proc("mu_look_items_v1");
   g_look_extras = (void (*)(MuLookExtras*))game_proc("mu_look_extras_v1");

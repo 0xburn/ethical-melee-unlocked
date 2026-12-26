@@ -11,6 +11,7 @@
 #include "tick_timing.h"
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -37,6 +38,7 @@ std::mutex g_mutex;                        // g_known, g_stats
 uint8_t g_known[kPadBytes] = {};            // the newest pad the other side has, sent or early
 std::atomic<int32_t> g_last_sent_frame{0};
 std::atomic<int> g_local_port{-1};
+std::atomic<bool> g_port_checked{false};    // g_local_port was seen to be the pad that goes out
 std::atomic<bool> g_skipped{false};         // the host answered a poll without sending a pad
 // A poll has read the controller but its pad has not been sent (or skipped) yet: a change seen now
 // is not in that pad, so it belongs to the frame after it.
@@ -44,6 +46,14 @@ std::atomic<bool> g_poll_pending{false};
 int32_t g_crossed_target = 0;               // the target of the newest judged change (under g_mutex)
 double g_last_follow_up = 0;                // when the newest follow-up went (under g_mutex)
 constexpr double kFollowUpSeconds = 0.002;
+// A step too small for the game to act on still makes the other side's guess wrong (it compares every stick byte), so it
+// goes out too, seldom: one every 4 ms and three a frame. On 190 minutes of recorded play at 100 ms this and the trust
+// rule together took wrong guesses from 36% to 27% for about 34 more small packets a second (12-23).
+constexpr double kSmallSeconds = 0.004;
+constexpr int kMaxSmall = 3;
+int32_t g_small_target = 0;                 // under g_mutex
+int g_small_count = 0;
+std::atomic<int> g_known_port{-1};          // the controller port the game armed the match with
 Stats g_stats;
 
 // MELEE_EARLY_RULES=all|presses: which changes count (early_input_rules.h). Default all.
@@ -102,9 +112,17 @@ double test_lead_seconds() {
   return value;
 }
 
-// The pad frame a change seen now first appears in.
+// The pad frame a change seen now first appears in: the next poll's, or the one after it while a poll has read the
+// controller and its pad has not gone out; one more while the game runs an extra frame on the last poll (as Slippi's
+// next_poll_frame).
 int32_t target_frame() {
-  return g_last_sent_frame.load(std::memory_order_acquire) + (g_poll_pending.load(std::memory_order_acquire) ? 2 : 1);
+  return g_last_sent_frame.load(std::memory_order_acquire) + (g_poll_pending.load(std::memory_order_acquire) ? 2 : 1) +
+         (g_advancing.load(std::memory_order_acquire) ? 1 : 0);
+}
+// MELEE_TEST_EARLY_NO_SMALL=1 (tests): only the changes the game acts on, as before 12-23.
+bool small_off() {
+  static const bool off = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_NO_SMALL"); return v && *v == '1'; }();
+  return off;
 }
 
 // Slippi's rule, g_mutex held: `pad` goes out as a suggestion for `target` if it says something the
@@ -157,11 +175,14 @@ void emit(const uint8_t now[kPadBytes], bool force) {
   {
     std::lock_guard<std::mutex> lock(g_mutex);
     const int32_t next = target_frame();
+    if (g_small_target != next) { g_small_target = next; g_small_count = 0; }
     const bool differs = std::memcmp(now, g_known, kPadBytes) != 0;
     const bool judged = !force && matters(now, g_known, rules());
     const bool follow_up = !force && !judged && differs && g_crossed_target == next &&
                            now_seconds() - g_last_follow_up >= kFollowUpSeconds;
-    if ((force && differs) || judged || follow_up) {
+    const bool step = !force && !judged && differs && g_crossed_target != next && rules() == Rules::kAllEdges &&
+                       !small_off() && g_small_count < kMaxSmall && now_seconds() - g_last_follow_up >= kSmallSeconds;
+    if ((force && differs) || judged || follow_up || step) {
       // Too close to the next poll: leave it to that poll (g_known is not moved, so nothing is lost).
       const TickTiming tick = tick_timing();
       if (guard_seconds() > 0.0 && tick.pad > 0.0 && now_seconds() > tick.pad + kFrameSeconds - guard_seconds()) {
@@ -174,6 +195,7 @@ void emit(const uint8_t now[kPadBytes], bool force) {
         if (force) ++g_stats.resent_after_skip;
         if (judged) g_crossed_target = target;
         if (follow_up) { ++g_stats.follow_ups; g_last_follow_up = now_seconds(); }
+        if (step) { ++g_stats.small_steps; ++g_small_count; g_last_follow_up = now_seconds(); }
         send = true;
       }
     }
@@ -194,14 +216,44 @@ void emit(const uint8_t now[kPadBytes], bool force) {
     if (SendFn fn = g_send) fn(target, fake);
     return;
   }
+  // MELEE_TEST_EARLY_TWICE=1 (tests): two pads for one frame, a wrong one and then the real one, as a fast stick's changes
+  // are; with MELEE_TEST_EARLY_SWAP they arrive the other way round and the real one has to win.
+  static const bool twice = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_TWICE"); return v && *v == '1'; }();
+  if (twice) {
+    uint8_t first[kPadBytes];
+    std::memcpy(first, now, kPadBytes);
+    first[0] ^= 0x1F;
+    if (SendFn fn = g_send) fn(target, first);
+  }
   if (SendFn fn = g_send) fn(target, now);
+}
+
+// The sampler's sleep: ended by a controller report (note_report), else by the millisecond.
+std::mutex g_wake_mutex;
+std::condition_variable g_wake_cv;
+std::atomic<bool> g_fresh{false};
+std::atomic<double> g_fresh_at{0};
+void report_arrived() {
+  if (!g_fresh.exchange(true, std::memory_order_acq_rel)) g_fresh_at.store(now_seconds(), std::memory_order_release);
+  g_wake_cv.notify_one();
+}
+// MELEE_TEST_EARLY_POLL=1 (tests): only the millisecond, as before 12-23, to measure against.
+bool wait_for_report() {
+  static const bool poll_only = [] { const char* v = host::test_env::getenv("MELEE_TEST_EARLY_POLL"); return v && *v == '1'; }();
+  if (poll_only) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  else {
+    std::unique_lock<std::mutex> lock(g_wake_mutex);
+    g_wake_cv.wait_for(lock, std::chrono::milliseconds(1), [] { return g_fresh.load(std::memory_order_acquire); });
+  }
+  return g_fresh.exchange(false, std::memory_order_acq_rel);
 }
 
 void loop() {
   const double lead = test_lead_seconds();
   uint32_t handled_retrace = 0;
   while (g_running.load(std::memory_order_acquire)) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    const bool fresh = wait_for_report();
+    const double fresh_at = fresh ? g_fresh_at.load(std::memory_order_acquire) : 0;
     if (g_last_sent_frame.load(std::memory_order_acquire) <= 0) continue;   // no pad has gone out yet
     PadState pads[4];
     int port = g_local_port.load(std::memory_order_acquire);
@@ -217,12 +269,14 @@ void loop() {
       if (port < 0) continue;   // the local player's controller is not known yet
       input_read_devices(pads);
     }
-    { std::lock_guard<std::mutex> lock(g_mutex); ++g_stats.samples; }
+    uint64_t sent_before = 0;
+    { std::lock_guard<std::mutex> lock(g_mutex); ++g_stats.samples; g_stats.woken += fresh; sent_before = g_stats.changes; }
     if (pads[port].err != 0) continue;
     uint8_t now[kPadBytes];
     pad_to_wire(pads[port], now);
     clamp_rest(now);
     emit(now, g_skipped.exchange(false, std::memory_order_acq_rel));
+    if (fresh) { std::lock_guard<std::mutex> lock(g_mutex); if (g_stats.changes != sent_before) { ++g_stats.report_sends; g_stats.report_seconds += now_seconds() - fresh_at; } }
     emit_suggestion(now);
   }
 }
@@ -248,24 +302,29 @@ void start(SendFn send, SuggestFn suggest) {
     g_last_follow_up = 0;
   }
   g_last_sent_frame.store(0, std::memory_order_release);
-  g_local_port.store(-1, std::memory_order_release);
+  g_local_port.store(g_known_port.load(std::memory_order_acquire), std::memory_order_release);
   g_skipped.store(false, std::memory_order_release);
   g_poll_pending.store(false, std::memory_order_release);
   g_advancing.store(false, std::memory_order_release);
+  g_port_checked.store(false, std::memory_order_release);
   g_send = send;
   g_running.store(true, std::memory_order_release);
+  g_fresh.store(false, std::memory_order_release);
+  g_report_hook.store(report_arrived, std::memory_order_release);
   g_thread = std::thread(loop);
   log("early inputs: watching the controller, rules %s, guard %.1f ms%s", rules() == Rules::kPresses ? "presses" : "all",
       guard_seconds() * 1000.0, test_lead_seconds() > 0.0 ? " (test: the script's next pad, ahead of its poll)" : "");
 }
 
 void stop() {
+  g_report_hook.store(nullptr, std::memory_order_release);
   g_running.store(false, std::memory_order_release);
   if (g_thread.joinable()) g_thread.join();
   g_send = nullptr;
   { std::lock_guard<std::mutex> lock(g_mutex); g_suggest = nullptr; }
 }
 
+void set_known_port(int port) { g_known_port.store(port, std::memory_order_release); }
 bool running() { return g_running.load(std::memory_order_acquire); }
 
 void note_sent_pad(int32_t frame, const uint8_t pad[kPadBytes]) {
@@ -283,10 +342,10 @@ void note_sent_pad(int32_t frame, const uint8_t pad[kPadBytes]) {
   g_poll_pending.store(false, std::memory_order_release);
   if (trace_line()) log("early sent pad: frame %d %02x%02x %d,%d %d,%d %d %d", frame, sent[0], sent[1], (int8_t)sent[2],
                         (int8_t)sent[3], (int8_t)sent[4], (int8_t)sent[5], sent[6], sent[7]);
-  if (g_local_port.load(std::memory_order_acquire) >= 0 || neutral(sent)) return;
-  // The controller the local player holds: the one whose last read is this non-neutral pad. Online,
-  // the in-game port and the controller port can differ (the match assigns the slot), so it is
-  // found from the pads rather than assumed.
+  if (g_port_checked.load(std::memory_order_acquire) || neutral(sent)) return;
+  // The controller the local player holds. The game says which port it armed the match with (set_known_port); the first
+  // pad that is not neutral checks it: the port whose last read is this pad. Online the in-game port and the
+  // controller port can differ (the match assigns the slot).
   PadState last[4];
   input_last_pads(last);
   int found = -1, matches = 0;
@@ -297,10 +356,18 @@ void note_sent_pad(int32_t frame, const uint8_t pad[kPadBytes]) {
     clamp_rest(wire);
     if (std::memcmp(wire, sent, kPadBytes) == 0) { found = p; ++matches; }
   }
+  const int said = g_local_port.load(std::memory_order_acquire);
+  if (said >= 0 && last[said].err == 0) {
+    uint8_t wire[kPadBytes];
+    pad_to_wire(last[said], wire);
+    clamp_rest(wire);
+    if (std::memcmp(wire, sent, kPadBytes) == 0) { found = said; matches = 1; }
+  }
   if (matches == 1) {
+    g_port_checked.store(true, std::memory_order_release);
     g_local_port.store(found, std::memory_order_release);
     { std::lock_guard<std::mutex> lock(g_mutex); g_stats.local_port = found; }
-    log("early inputs: the local player is on controller port %d", found + 1);
+    log("early inputs: the local player is on controller port %d%s", found + 1, said < 0 ? "" : found == said ? " (as the game said)" : " (not the one the game said)");
   }
 }
 

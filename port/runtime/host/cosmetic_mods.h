@@ -263,6 +263,9 @@ bool refresh_catalog(std::string* error = nullptr);
 bool rename_asset(const std::string& asset_id, const std::string& display_name,
                   std::string* error = nullptr);
 bool profile_enabled();
+// Changes whenever packs() or assets() would list something else (a pick, an import, a scan). Those two look at every
+// skin and its picture file: a page that draws them each frame keeps them until this changes.
+uint64_t list_revision();
 bool set_profile_enabled(bool enabled, std::string* error = nullptr);
 // Selects the first exact-ISO-validated project effect for every effect target in one profile
 // transaction. Character and stage selections are preserved.

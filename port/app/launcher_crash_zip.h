@@ -276,6 +276,9 @@ inline std::vector<uint8_t> capped_zip(std::vector<File>& files, size_t max = kM
   for (const auto& f : files)
     if (f.first == "melee_port_crash.txt" || f.first == "melee_port.log" || f.first == "melee_port.prev.log" ||
         f.first == "melee_port.prev.2.log" || f.first == "melee_port.prev.3.log" || f.first == "melee_port.prev.4.log" ||
+#ifdef __APPLE__
+        f.first == "melee_port.stderr.log" ||
+#endif
         f.first == "lobby.log" || f.first == "session.trace" || f.first == "launcher.log" || f.first == "update.log")
       safe.emplace_back(f.first, private_report_text(f.first, f.second));
   files = std::move(safe);

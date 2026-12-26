@@ -354,10 +354,10 @@ void fetch_later(const Entry& e, bool retry = false) {
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(dest).parent_path(), ec);
   if (ec) { g_fetch_pending.erase(e.file); return; }
-  g_fetch_queue.push_back({e.source, e.sha256, e.file, dest});
 #else
-  g_fetch_queue.push_back({e.source, e.sha256, e.file, pro_dir() + e.file});
+  const auto dest = pro_dir() + e.file;
 #endif
+  g_fetch_queue.push_back({e.source, e.sha256, e.file, dest});
   if (g_fetching) return;
   if (g_fetch_thread.joinable()) g_fetch_thread.join();
   g_fetching = true;

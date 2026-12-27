@@ -4,6 +4,8 @@
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "pc_settings_lang.h"
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <unordered_map>
@@ -66,6 +68,7 @@ struct Navigation {
 // Only the content being submitted in this ImGui frame is observed. Helpers used elsewhere
 // (practice, category homes, popups outside settings) cannot produce settings-focus messages.
 inline thread_local Navigation* observer = nullptr;
+inline bool open_all = false;   // tests (ui_audit.h)
 inline void label_item(const char* label) {
   if (observer) observer->label(ImGui::GetItemID(), label);
 }
@@ -94,6 +97,16 @@ namespace gx::settings_widgets {
     settings_page::label_focused_parts(label); \
     return result; \
   }
+// A folding header: tests open them all (settings_page::open_all), so what they hide is read too.
+#define SETTINGS_OBSERVED_HEADER(name) \
+  template<class... Args> bool name(const char* english, Args&&... args) { \
+    if (settings_page::open_all) ImGui::SetNextItemOpen(true); \
+    const char* label = settings_lang::widget_label(english); \
+    if (settings_page::observer) settings_page::observer->label(ImGui::GetID(label), label); \
+    const bool result = ImGui::name(label, std::forward<Args>(args)...); \
+    settings_page::label_focused_parts(label); \
+    return result; \
+  }
 // Widgets whose label is an id only, never shown.
 #define SETTINGS_OBSERVED_ID_WIDGET(name) \
   template<class... Args> bool name(const char* label, Args&&... args) { \
@@ -102,8 +115,29 @@ namespace gx::settings_widgets {
     settings_page::label_focused_parts(label); \
     return result; \
   }
-SETTINGS_OBSERVED_WIDGET(Button)
-SETTINGS_OBSERVED_WIDGET(SmallButton)
+// A button lower than its text and padding (a set height, and the looks' tall padding) pushed its text down and cut it
+// off (owner 12-25): the padding gives way, so the text keeps the middle.
+inline bool Button(const char* english, const ImVec2& size = ImVec2(0, 0)) {
+  const char* label = settings_lang::widget_label(english);
+  if (settings_page::observer) settings_page::observer->label(ImGui::GetID(label), label);
+  const ImVec2 pad = ImGui::GetStyle().FramePadding;
+  const float room = size.y > 0.0f ? std::max(0.0f, std::floor((size.y - ImGui::GetFontSize()) * 0.5f)) : pad.y;
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(pad.x, std::min(pad.y, room)));
+  const bool result = ImGui::Button(label, size);
+  ImGui::PopStyleVar();
+  settings_page::label_focused_parts(label);
+  return result;
+}
+// ImGui's small button has no room over or under its text, so a letter's tail sat on the border: two pixels here.
+inline bool SmallButton(const char* english) {
+  const char* label = settings_lang::widget_label(english);
+  if (settings_page::observer) settings_page::observer->label(ImGui::GetID(label), label);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(ImGui::GetStyle().FramePadding.x, 2.0f));
+  const bool result = ImGui::ButtonEx(label, ImVec2(0, 0), ImGuiButtonFlags_AlignTextBaseLine);
+  ImGui::PopStyleVar();
+  settings_page::label_focused_parts(label);
+  return result;
+}
 SETTINGS_OBSERVED_WIDGET(Checkbox)
 SETTINGS_OBSERVED_WIDGET(Combo)
 SETTINGS_OBSERVED_WIDGET(BeginCombo)
@@ -121,7 +155,7 @@ SETTINGS_OBSERVED_WIDGET(ColorPicker3)
 SETTINGS_OBSERVED_ID_WIDGET(ColorButton)
 SETTINGS_OBSERVED_WIDGET(RadioButton)
 SETTINGS_OBSERVED_WIDGET(Selectable)
-SETTINGS_OBSERVED_WIDGET(CollapsingHeader)
+SETTINGS_OBSERVED_HEADER(CollapsingHeader)
 SETTINGS_OBSERVED_WIDGET(TreeNode)
 SETTINGS_OBSERVED_WIDGET(TreeNodeEx)
 SETTINGS_OBSERVED_WIDGET(BeginTabItem)

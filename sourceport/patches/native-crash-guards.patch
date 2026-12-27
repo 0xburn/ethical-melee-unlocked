@@ -1,0 +1,95 @@
+diff --git a/src/melee/if/iftime.c b/src/melee/if/iftime.c
+--- a/src/melee/if/iftime.c
++++ b/src/melee/if/iftime.c
+@@ -323,10 +323,36 @@
+     }
+ }
+ 
++#ifdef MU_NATIVE
++/* A match that ends without its HUD being freed leaves its timers here until the next match resets them: a check in
++ * between (the first frame of another mode) read freed memory. A timer that is no longer among the game's objects is gone. */
++static HSD_GObj* ifTime_LiveTimer(HSD_GObj* timer)
++{
++    int p;
++    if (timer != NULL) {
++        for (p = 0; p < HSD_GObjLibInitData.p_link_max; p++) {
++            HSD_GObj* gobj = HSD_GObjPLinkHead[p];
++            for (; gobj != NULL; gobj = gobj->next) {
++                if (gobj == timer) {
++                    return timer;
++                }
++            }
++        }
++    }
++    return NULL;
++}
++#endif
++
+ bool ifTime_IsTimerHidden(void)
+ {
+     struct ifTime_data* x = &ifTime_data;
+     PAD_STACK(0x18);
++#ifdef MU_NATIVE
++    HSD_GObj* match_timer = ifTime_LiveTimer(x->match_timer);
++    HSD_GObj* countdown_timer = ifTime_LiveTimer(x->countdown_timer);
++    return (match_timer != NULL && (HSD_JObjGetFlags(match_timer->hsd_obj) & JOBJ_HIDDEN) != 0) ||
++           (countdown_timer != NULL && (HSD_JObjGetFlags(countdown_timer->hsd_obj) & JOBJ_HIDDEN) != 0);
++#else
+     if (x->match_timer != NULL &&
+         (HSD_JObjGetFlags(x->match_timer->hsd_obj) & JOBJ_HIDDEN) != 0)
+     {
+@@ -338,4 +364,5 @@
+         return true;
+     }
+     return false;
+-}
++#endif
++}
+diff --git a/src/melee/it/kinds/itsamusgrapple.c b/src/melee/it/kinds/itsamusgrapple.c
+--- a/src/melee/it/kinds/itsamusgrapple.c
++++ b/src/melee/it/kinds/itsamusgrapple.c
+@@ -1705,6 +1705,13 @@
+     Fighter* fp = GET_FIGHTER(gobj);
+     if (fp->u.ss.x223C != NULL) {
+         Item* ip = GET_ITEM(fp->u.ss.x223C);
++#ifdef MU_NATIVE
++        /* The beam can be gone while Samus still points at it (a Training Mode CE event reset): the console read low
++         * memory here and carried on. */
++        if (ip == NULL) {
++            return;
++        }
++#endif
+         if (ip->xDD4_itemVar.samusgrapple.unk_10) {
+             ip->xDD4_itemVar.samusgrapple.unk_10(fp->u.ss.x223C);
+         }
+diff --git a/src/melee/if/ifnametag.c b/src/melee/if/ifnametag.c
+--- a/src/melee/if/ifnametag.c
++++ b/src/melee/if/ifnametag.c
+@@ -495,6 +495,9 @@
+                 HSD_SisLib_803A7548(un_804D6D78, un_804A1EF8[slot],
+                                     MVS_TEXT_SCALE_X(slot), MVS_TEXT_SCALE_Y(slot));
+             }
++#ifdef MU_NATIVE
++            else un_804A1EF8[slot] = -1;   /* no entry of its own (un_802FD28C) */
++#endif
+             HSD_JObjReqAnimAll(jobj, f);
+         }
+         HSD_JObjAnimAll(jobj);
+@@ -605,7 +608,17 @@
+ #ifdef MU_NATIVE
+         if (mu_pro_tag_port_plate(slot)) f = (float) ((slot % 4) + 20);
+ #endif
++#ifdef MU_NATIVE
++        /* The slot's own entry takes the tag again. The console empties it and adds a new one each time, so the text
++         * buffer grew with every reset: Training stopped with "Memory Empty" after some hundred (report 12-25). */
++        if (un_804A1EF8[slot] >= 0) HSD_SisLib_803A75E0(un_804D6D78, un_804A1EF8[slot]);
++        if (un_804A1EF8[slot] >= 0 &&
++            HSD_SisLib_803A70A0(un_804D6D78, un_804A1EF8[slot], MVS_TAG_TEXT(slot)) != 0) {
++            HSD_SisLib_803A746C(un_804D6D78, un_804A1EF8[slot], -5000.0f, 0.0f);
++        } else
++#else
+         HSD_SisLib_803A75E0(un_804D6D78, un_804A1EF8[slot]);
++#endif
+         un_804A1EF8[slot] =
+             HSD_SisLib_803A6B98(un_804D6D78, -5000.0f, 0.0f, MVS_TAG_TEXT(slot));
+         HSD_SisLib_803A7548(un_804D6D78, un_804A1EF8[slot],

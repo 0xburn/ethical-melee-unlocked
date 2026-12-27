@@ -40,7 +40,8 @@ int main() {
         source = (ROOT / 'port/runtime/host/window.cpp').read_text()
         self.assertIn('read_devices(out, debug, true, &ui.keyboard_navigation, false, g_extra_pads);', source)   # 1.0.34: pads 5 and 6 (Triples)
         self.assertIn('ui.keyboard_ports[i] = debug.feeding[i].kind == DeviceKind::Keyboard;', source)
-        self.assertIn('g_ui_navigation_pads[i] = keyboard_ports[i] ? keyboard_navigation : pads[i];', source)
+        # A controller's own pad as it is; the keyboard's filtered copy, and nothing of it while a text box types.
+        self.assertIn('g_ui_navigation_pads[i] = !keyboard_ports[i] ? pads[i] : g_text_input.load(std::memory_order_relaxed) ? PadState{} : keyboard_navigation;', source)
         self.assertIn('g_ui_navigation_pads[i].button &= pads[i].button;', source)
         self.assertIn('!imgui_keyboard_navigation_key(vk, shift_only) && key(vk)', source)
         self.assertIn('g_box_keyboard_navigation, g_stick_modifier_percent', source)

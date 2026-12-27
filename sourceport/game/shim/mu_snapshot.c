@@ -19,6 +19,7 @@
 #include <melee/mp/types.h>
 #include "../../../port/runtime/abi/mu_look_snapshot.h"
 #include "../../../port/runtime/abi/mu_reach_snapshot.h"
+#include "../../../port/runtime/abi/mu_motion_snapshot.h"
 
 /* Optional read-only host probe. An older module without it is never assumed safe. */
 MU_EXPORT int mu_update_ranked_busy_v1(void)
@@ -151,6 +152,62 @@ MU_EXPORT int mu_reach_snapshot_v2(MuReachFrame* out)
     return mu_read_reach(&out->match, out->partners, out->knockback);
 }
 
+/* The camera and the fighters as the game has them now. Reads only: the camera's cached matrix, never its setup. */
+void mu_read_motion(MuMotionFrame* out, int frame)
+{
+    const HSD_GObj* camera;
+    const HSD_CObj* c;
+    int scene, slot, partner;
+    __builtin_memset(out, 0, sizeof *out);
+    scene = gm_804D6720 ? (int) gm_804D6720->scene_kind : -1;
+    if (scene != GS_VS && scene != GS_SUDDEN_DEATH) return;
+    camera = Camera_80030A50();
+    if (!camera || !mu_is_game_memory(camera, sizeof *camera)) return;
+    c = camera->hsd_obj;
+    if (!c || !mu_is_game_memory(c, sizeof *c)) return;
+    __builtin_memcpy(out->view, c->view_mtx, sizeof out->view);
+    for (slot = 0; slot < MU_MOTION_PORTS; ++slot) {
+        if (Player_GetPlayerState(slot) != 2) continue;
+        for (partner = 0; partner < 2; ++partner) {
+            HSD_GObj* gobj = Player_GetEntityAtIndex(slot, partner);
+            MuMotionFighter* dst = &out->fighters[slot][partner];
+            const Fighter* fp;
+            if (!gobj || !mu_is_game_memory(gobj, sizeof *gobj)) continue;
+            if (partner && gobj == Player_GetEntity(slot)) continue;
+            fp = gobj->user_data;
+            if (!fp || !mu_is_game_memory(fp, sizeof *fp) || fp->gobj != gobj || fp->player_idx != slot || fp->is_sleeping) continue;
+            dst->present = 1;
+            dst->motion = fp->motion_id;
+            dst->x = fp->cur_pos.x; dst->y = fp->cur_pos.y; dst->z = fp->cur_pos.z;
+            dst->facing = fp->facing_dir;
+            dst->anim = fp->cur_anim_frame;
+        }
+    }
+    out->frame = frame;
+    out->valid = 1;
+}
+
+/* For the frame being handed to the renderer: `now`, that frame, and `before`, the frame before it as the last
+ * rollback re-simulated it (mu_online.c keeps it). Returns 1 when `before` is this frame's own neighbour. */
+MU_EXPORT int mu_motion_v1(MuMotionFrame* now, MuMotionFrame* before)
+{
+#ifdef MU_NO_SLIPPI
+    __builtin_memset(now, 0, sizeof *now);
+    __builtin_memset(before, 0, sizeof *before);
+    return 0;
+#else
+    const MuMotionFrame* mu_online_motion_before(int* frame);
+    int frame = 0;
+    const MuMotionFrame* kept = mu_online_motion_before(&frame);
+    __builtin_memset(now, 0, sizeof *now);
+    __builtin_memset(before, 0, sizeof *before);
+    if (!kept) return 0;
+    mu_read_motion(now, frame);
+    *before = *kept;
+    return now->valid && before->valid && before->frame + 1 == now->frame;
+#endif
+}
+
 /* Optional read-only item snapshot. Lab styles replace the 3D scene, so their projectiles
  * must come from live items rather than relying on recording events being enabled. */
 MU_EXPORT void mu_look_items_v1(MuLookItems* out)
@@ -180,6 +237,71 @@ MU_EXPORT void mu_look_items_v1(MuLookItems* out)
     }
 }
 
+#include <melee/if/ifmagnify.h>
+#include <melee/gr/stage.h>
+#include <melee/gm/types.h>
+extern struct GameSceneInfo* gm_804D6720;
+
+static void snapshot_lines(MuLookStageLine* dest, int* count)
+{
+    {
+        MapCollData* map = mpLib_8004D164();
+        CollVtx* verts = mpGetGroundCollVtx();
+        CollLine* lines = mpGetGroundCollLine();
+        if (map && mu_is_game_memory(map, sizeof *map) && map->vert_count > 0 && map->vert_count <= 2048 &&
+            map->line_count > 0 && map->line_count <= MU_LOOK_STAGE_LINES &&
+            mu_is_game_memory(verts, sizeof *verts * map->vert_count) &&
+            mu_is_game_memory(lines, sizeof *lines * map->line_count)) {
+            int i;
+            for (i = 0; i < map->line_count; ++i) {
+                CollLine* line = &lines[i];
+                unsigned flags = line->flags;
+                MapLine* def = line->x0;
+                unsigned a, b;
+                MuLookStageLine* dst;
+                if (!(flags & LINE_FLAG_ENABLED) || (flags & (LINE_FLAG_HIDDEN | LINE_FLAG_EMPTY)) || !(flags & LINE_FLAG_KIND) ||
+                    !def || !mu_is_game_memory(def, sizeof *def)) continue;
+                a = def->v0_idx; b = def->v1_idx;
+                if (a >= (unsigned)map->vert_count || b >= (unsigned)map->vert_count) continue;
+                dst = &dest[(*count)++];
+                dst->x0 = verts[a].pos.x; dst->y0 = verts[a].pos.y;
+                dst->x1 = verts[b].pos.x; dst->y1 = verts[b].pos.y;
+                dst->floor = (flags & CollLine_Floor) != 0; dst->platform = (flags & LINE_FLAG_PLATFORM) != 0;
+            }
+        }
+    }
+}
+
+MU_EXPORT int mu_blast_map_v1(MuBlastMap* out)
+{
+    int scene = gm_804D6720 ? gm_804D6720->scene_kind : -1;
+    int show = 0;
+    if (scene != GS_VS && scene != GS_SUDDEN_DEATH &&
+        scene != GS_TRAINING && scene != GS_CAMERA_VS) return 0;
+    for (int i = 0; i < 4; ++i) {
+        out->players[i].active = 0;
+        if (Player_GetPlayerState(i) != 2) continue;
+        HSD_GObj* g = Player_GetEntity(i);
+        if (!g || !mu_is_game_memory(g, sizeof *g)) continue;
+        Fighter* fp = g->user_data;
+        if (!fp || !mu_is_game_memory(fp, sizeof *fp) || fp->gobj != g ||
+            fp->motion_id < 14 || fp->invisible) continue;
+        out->players[i].active = 1;
+        out->players[i].x = fp->cur_pos.x;
+        out->players[i].y = fp->cur_pos.y;
+        out->players[i].outside = ifMagnify_802FC998(i);
+        show |= out->players[i].outside;
+    }
+    if (!show) return 0;
+    out->left = Stage_GetBlastZoneLeftOffset();
+    out->right = Stage_GetBlastZoneRightOffset();
+    out->top = Stage_GetBlastZoneTopOffset();
+    out->bottom = Stage_GetBlastZoneBottomOffset();
+    out->stage_line_count = 0;
+    snapshot_lines(out->stage_lines, &out->stage_line_count);
+    return out->right > out->left && out->top > out->bottom;
+}
+
 /* Host calls at a retrace boundary only while a low-detail view is active. This copies live
  * geometry; it never changes fighter state, collision, inputs, or the recorded match. */
 MU_EXPORT void mu_look_snapshot_v1(MuLookSnapshot* out)
@@ -202,32 +324,7 @@ MU_EXPORT void mu_look_snapshot_v1(MuLookSnapshot* out)
             out->stage = Stage_80225194();
         }
     }
-    {
-        MapCollData* map = mpLib_8004D164();
-        CollVtx* verts = mpGetGroundCollVtx();
-        CollLine* lines = mpGetGroundCollLine();
-        if (map && mu_is_game_memory(map, sizeof *map) && map->vert_count > 0 && map->vert_count <= 2048 &&
-            map->line_count > 0 && map->line_count <= MU_LOOK_STAGE_LINES &&
-            mu_is_game_memory(verts, sizeof *verts * map->vert_count) &&
-            mu_is_game_memory(lines, sizeof *lines * map->line_count)) {
-            int i;
-            for (i = 0; i < map->line_count; ++i) {
-                CollLine* line = &lines[i];
-                unsigned flags = line->flags;
-                MapLine* def = line->x0;
-                unsigned a, b;
-                MuLookStageLine* dst;
-                if (!(flags & LINE_FLAG_ENABLED) || (flags & (LINE_FLAG_HIDDEN | LINE_FLAG_EMPTY)) || !(flags & LINE_FLAG_KIND) ||
-                    !def || !mu_is_game_memory(def, sizeof *def)) continue;
-                a = def->v0_idx; b = def->v1_idx;
-                if (a >= (unsigned)map->vert_count || b >= (unsigned)map->vert_count) continue;
-                dst = &out->stage_lines[out->stage_line_count++];
-                dst->x0 = verts[a].pos.x; dst->y0 = verts[a].pos.y;
-                dst->x1 = verts[b].pos.x; dst->y1 = verts[b].pos.y;
-                dst->floor = (flags & CollLine_Floor) != 0; dst->platform = (flags & LINE_FLAG_PLATFORM) != 0;
-            }
-        }
-    }
+    snapshot_lines(out->stage_lines, &out->stage_line_count);
     for (slot = 0; slot < 4; ++slot) {
         if (Player_GetPlayerState(slot) != 2) continue;
         for (follower = 0; follower < 2; ++follower) {

@@ -642,11 +642,13 @@ struct Pip {
   float cx = -1, cy = -1, cw = -1;   // the controller's place it was laid out with (live_warmup_pip_*)
   bool adjusting = false;            // picked with the controller (Practice menu, Move and resize)
   bool on_select = false;            // laid out for the room's select (under its side card)
+  int look = -1;                     // the border the viewer was told
+  uint64_t next_order_ms = 0;        // 3: when the two windows' order was last looked at
 };
 Pip g_pip;
 std::atomic<int> g_pip_adjust_req{0};   // 1 pick the small window with the controller, 2 let it go
 // Watching on the room's character select: the match as the setting says (room_watch: 0 its own
-// window, 1 small, 2 big), or as the player asked for this wait (PICTURE IN PICTURE on it, or the
+// window, 1 small, 2 big with this game small, 3 over this game), or as the player asked for this wait (PICTURE IN PICTURE on it, or the
 // side bar's button). -1: the setting; the setting again for each new wait.
 std::atomic<int> g_watch_layout{-1};
 std::atomic<bool> g_watch_open{false};  // the room's match window is up while this player watches
@@ -716,9 +718,13 @@ void pip_restore(const char* why) {
     if (g_pip.viewer && IsWindow((HWND)g_pip.viewer)) host::window_send_selected(g_pip.viewer, false);
     g_pip.adjusting = false;
   }
+  host::window_watch_cover(false);
   if (!g_pip.applied) { g_pip.viewer = nullptr; return; }
   if (g_pip.applied == 2) host::window_set_pip(0, false);
   if (g_pip.viewer && IsWindow((HWND)g_pip.viewer)) host::window_send_pip(g_pip.viewer, 0, false);
+  // This player's turn: the match window goes behind the game at once, nothing glides over the countdown.
+  if (g_pip.viewer && turn_called() && IsWindow((HWND)g_pip.viewer))
+    SetWindowPos((HWND)g_pip.viewer, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
   event("the two windows are back as they were (%s)", why);
   g_pip_up.store(false);
   g_pip = Pip{};
@@ -740,10 +746,12 @@ void pip_tick() {
     native_practice::submit_warmup_pro();
     action = 0;
   }
-  // On the select: the setting, or this wait's own choice. "Full size" there is what the setting calls
-  // it: the match's own window (0, the default), or big with this game small (2).
-  const int room = std::clamp(gx::RenderOptions::live_room_watch(), 0, 2);
-  const int full = g_warming ? 2 : room == 2 ? 2 : 0;
+  // On the select: the setting, or this wait's own choice. "Full size" there is what the setting calls it: over this
+  // game (3, the default), its own window (0), or big with this game small (2).
+  const int room = std::clamp(gx::RenderOptions::live_room_watch(), 0, 3);
+  const int full = g_warming ? 2 : room == 1 ? 3 : room;
+  // B or Z while the match covers this game; or this game opened its settings, which would lie under the match.
+  if ((host::window_take_watch_cover_press() || host::window_input_captured()) && g_pip.applied == 3) action = 2;
   int on_select_layout = g_watch_layout.load();
   if (on_select_layout < 0) on_select_layout = room;
   if (action == 2 || action == 3 || g_watch_toggle.exchange(0)) {
@@ -753,7 +761,7 @@ void pip_tick() {
     // on the select it is this wait's own.
     if (g_warming) gx::RenderOptions::live_warmup_watch() = to;
     else { g_watch_layout.store(to); on_select_layout = to; }
-    event("the room's match %s (%s)", to == 1 ? "small: picture in picture" : to == 2 ? "full size" : "in its own window",
+    event("the room's match %s (%s)", to == 1 ? "small: picture in picture" : to == 2 ? "full size" : to == 3 ? "full size over this game" : "in its own window",
           g_warming ? "while away" : "on the select");
   }
   // Called for the turn: the windows go back at once, so the countdown shows full size; and the next
@@ -841,6 +849,28 @@ void pip_tick() {
               cw = gx::RenderOptions::live_warmup_pip_cw().load();
   // Where corner 4 puts it moves between the select (under the side card) and away: laid out again then.
   const bool on_select = !g_warming && g_card_bottom.load() > 0.0f && now_ms() - g_card_bottom_ms.load() < 1000;
+  // The window this game has now: moved or sized since, the match goes with it (not while this game is the small one).
+  const bool sits_in_place = g_pip.applied == 1 || g_pip.applied == 3;
+  if (sits_in_place && !g_pip.adjusting) {
+    RECT r{};
+    const HWND own = (HWND)host::window_native();
+    if (own && !IsIconic(own) && GetWindowRect(own, &r) && r.right > r.left &&
+        (r.left != g_pip.area[0] || r.top != g_pip.area[1] || r.right != g_pip.area[2] || r.bottom != g_pip.area[3])) {
+      g_pip.area[2] = 0;
+      g_pip.size = -1;
+    }
+  }
+  const int look = gx::RenderOptions::live_pip_border().load();
+  if (look != g_pip.look) { host::window_send_pip_look(g_pip.viewer, look); g_pip.look = look; }
+  // Over this game: this game brought to the front again (Alt+Tab) must not hide the match.
+  if (g_pip.applied == 3 && now_ms() >= g_pip.next_order_ms) {
+    g_pip.next_order_ms = now_ms() + 250;
+    const HWND own = (HWND)host::window_native();
+    bool above = false;
+    for (HWND next = GetWindow((HWND)g_pip.viewer, GW_HWNDNEXT); next && !above; next = GetWindow(next, GW_HWNDNEXT)) above = next == own;
+    if (!above && own && GetForegroundWindow() == own)
+      SetWindowPos((HWND)g_pip.viewer, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+  }
   if (want == g_pip.applied && size == g_pip.size && corner == g_pip.corner && cx == g_pip.cx && cy == g_pip.cy && cw == g_pip.cw &&
       on_select == g_pip.on_select)
     return;
@@ -873,9 +903,17 @@ void pip_tick() {
   long box[4];
   pip_rect(g_pip.area, g_pip.client, size, corner, box);
   const long* a = g_pip.area;
+  // From full size over this game to the small place and back, the match glides; everything else is laid out at once. This
+  // game's own window is not touched by it, so the glide costs it nothing.
+  const bool glide = (g_pip.applied == 3 && want == 1) || (g_pip.applied == 1 && want == 3);
   if (want == 1) {
     if (g_pip.applied == 2) host::window_set_pip(0, false);
-    SetWindowPos(viewer, HWND_TOPMOST, box[0], box[1], box[2] - box[0], box[3] - box[1], SWP_NOACTIVATE);
+    SetWindowPos(viewer, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    host::window_send_pip_place(viewer, box, glide);
+  } else if (want == 3) {
+    if (g_pip.applied == 2) host::window_set_pip(0, false);
+    SetWindowPos(viewer, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+    host::window_send_pip_place(viewer, g_pip.client, glide);   // the inside: this game's title bar stays in reach
   } else {
     SetWindowPos(viewer, HWND_NOTOPMOST, a[0], a[1], a[2] - a[0], a[3] - a[1], SWP_NOACTIVATE);
     if (g_pip.applied != 2) host::window_set_pip(1, true);
@@ -883,10 +921,11 @@ void pip_tick() {
   }
   if (!g_pip.adjusting || want != g_pip.applied)   // not every step while the controller moves it
     event("the room's match %s: small window %ldx%ld at %ld,%ld in %ldx%ld (inside %ldx%ld at %ld,%ld, picture %.3f, %s)",
-          want == 1 ? "small over this game" : "big, this game small", box[2] - box[0], box[3] - box[1], box[0] - a[0], box[1] - a[1],
+          want == 1 ? (glide ? "small over this game, gliding" : "small over this game") : want == 3 ? (glide ? "over this game, gliding" : "over this game") : "big, this game small", box[2] - box[0], box[3] - box[1], box[0] - a[0], box[1] - a[1],
           a[2] - a[0], a[3] - a[1], g_pip.client[2] - g_pip.client[0], g_pip.client[3] - g_pip.client[1], g_pip.client[0] - a[0],
           g_pip.client[1] - a[1], host::window_picture_aspect(), on_select ? "under the side card" : "level with the panel");
   g_pip.applied = want;
+  host::window_watch_cover(want == 3);
   g_pip_up.store(true);
   g_pip.size = size;
   g_pip.corner = corner;
@@ -1767,6 +1806,7 @@ void publish_view() {
 }
 
 }  // namespace
+
 
 // ---------------------------------------------------------------- public
 bool set_test(const std::string& spec) {

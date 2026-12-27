@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../../user_texture.h"
+#include "../../ui_text.h"
 
 namespace gx::redesigned::theme {
 
@@ -871,6 +872,19 @@ inline Type capsule_caption(const Fonts& f, float u) {
 }
 constexpr float kCapsuleH = 32.0f;   // u
 
+// Where draw_text puts `s` (its baseline's left end) so that its ink, not its advance, is centred on `c`: a badge's
+// letter. Under a prewarm probe nothing may rasterise, so the text's measure stands in.
+inline ImVec2 ink_centred(const Type& t, ImVec2 c, const char* s) {
+  if (!warm_probe()) {
+    ImFont* font = pick_font(t.font);
+    ImFontBaked* b = font->GetFontBaked(t.px);
+    const ui_text::Ink k = ui_text::ink_of(font, t.px, s);
+    if (k.any && b && b->Size > 0.0f)
+      return ImVec2(std::round(c.x - (k.x0 + k.x1) * 0.5f), std::round(c.y - (k.y0 + k.y1) * 0.5f + b->Ascent * t.px / b->Size));
+  }
+  return ImVec2(std::round(c.x - text_width(t.font, t.px, s) * 0.5f), std::round(c.y + cap_height(t.font, t.px) * 0.5f));
+}
+
 // Draws a glyph whose left edge is at `left_mid.x`, vertically centred on `left_mid.y`.
 // Returns its width. `text` names keyboard keys for Glyph::Key. `outline_override` recolours the
 // outlined glyphs (L, R, the capsules); `solid` fills a capsule with that colour instead, its
@@ -885,9 +899,7 @@ inline float draw_glyph(ImDrawList* dl, const Fonts& f, Glyph g, ImVec2 left_mid
     t.px = font_px(t.font, t.em);
     t.tracking = trk_em * t.em;
     TextOpts o;
-    const float w = text_width(t.font, t.px, s, o);
-    const float cap = cap_height(t.font, t.px);
-    draw_text(dl, t, ImVec2(c.x - w * 0.5f, std::round(c.y + cap * 0.5f)), col, s, o);
+    draw_text(dl, t, ink_centred(t, c, s), col, s, o);
   };
   const float cy = left_mid.y;
   switch (g) {

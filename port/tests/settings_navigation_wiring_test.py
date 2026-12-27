@@ -155,7 +155,8 @@ int main() {
     for (bool v : {false,true}) for (bool d : {false,true}) for (bool u : {false,true}) {
       vk_ok=v; d11_ok=d; usable=u;
       Backend* expected=api==RenderApi::Vulkan && v ? &vk :
-        ((api==RenderApi::D3D11 || (api==RenderApi::D3D12 && !u)) && d ? &d11 : &d12);
+        // A Vulkan that did not start checks Direct3D 12 too (12-20 crash reports): unusable, it starts on Direct3D 11.
+        ((api==RenderApi::D3D11 || ((api==RenderApi::D3D12 || api==RenderApi::Vulkan) && !u)) && d ? &d11 : &d12);
       if (create_render_backend(nullptr,640,480,{api})!=expected) std::abort(); ++checks;
       const char* name=expected==&vk?"Vulkan":expected==&d11?"D3D11":"D3D12";
       if (std::string(started_render_backend())!=name) std::abort(); ++checks;
@@ -215,6 +216,8 @@ struct IO { int BackendFlags=0, events=0; bool keys[12]{};
 namespace ImGui { IO& GetIO() { return io; } }
 static bool phob;
 static bool phob_native_open() { return phob; }
+static bool pad_test;   // the controller test page reads the pad itself
+static bool pad_test_listening() { return pad_test; }
 struct State { bool open=false, menu_open=false, fill_window=false, practice_pad_armed=false; int rebind_action=-1; };
 struct Pad { unsigned button; int stick_x,stick_y; unsigned trig_l=0, trig_r=0; };
 static int checks;
@@ -238,6 +241,12 @@ int main() {
       for (int k=ImGuiKey_GamepadStart;k<=ImGuiKey_GamepadDpadRight;++k)
         CHECK(io.keys[k]==(active&&!custom));
     }
+  // The controller test: no button reaches the menu while it listens, nor after it until the pad has been let go.
+  State s; s.open=s.practice_pad_armed=true; phob=false;
+  auto menu_gets=[&](Pad pad) { io={}; feed(s,false,true,pad); return bool(io.BackendFlags & ImGuiBackendFlags_HasGamepad); };
+  const Pad held{0x100,0,0,0,0}, let_go{0,0,0,0,0};
+  pad_test=true; CHECK(!menu_gets(held)); CHECK(!io.keys[ImGuiKey_GamepadFaceDown]); CHECK(!menu_gets(let_go));
+  pad_test=false; CHECK(!menu_gets(held)); CHECK(menu_gets(let_go)); CHECK(menu_gets(held)); CHECK(io.keys[ImGuiKey_GamepadFaceDown]);
   std::printf("settings routed pad: %d checks across 40 closed/settings/menu/practice/full-window, armed, disconnected and Phob cases\n",checks);
 }
 ''')
@@ -252,7 +261,7 @@ int main() {
         self.assertIn('if (practice_nav && !state.practice_nav_was) state.settings_controller_port = std::clamp(practice.controller_port, 0, 3);', frame)
         self.assertIn('int nav_port = followed;', frame)
         self.assertIn('else if (have_pad && nav_active && state.practice_pad_armed)', frame)
-        self.assertIn('if (have_pad && nav_active && state.practice_pad_armed && (phob_native_open() || state.rebind_action >= 0 || hold_after_rebind))', frame)
+        self.assertIn('if (have_pad && nav_active && state.practice_pad_armed && (phob_native_open() || state.rebind_action >= 0 || hold_after_rebind || pad_test_listening()))', frame)
         self.assertIn('settings_input::gamepad(io, navigation_pads[nav_port]);', frame)
         # Final state applies after even the small menu's resume action.
         final = frame.rindex('settings_input::navigation(')
@@ -278,6 +287,7 @@ static bool g_ui_gamecube, g_ui_has_pad, gamecube;
 static constexpr bool console = false; // offline publisher still suppresses all gameplay ports
 static std::atomic<bool> g_ui_capture;
 static std::atomic<unsigned short> g_ui_withheld{0};
+static std::atomic<bool> g_watch_cover{false}, g_watch_cover_pressed{false};
 // The SHFFL online D-pad rule (window.cpp): off here, so it leaves the pads alone.
 #include <cstdint>
 static std::atomic<int> g_shffl_online_dpad{0};

@@ -515,7 +515,8 @@ bool key_down(int vk, bool shift, bool ctrl, bool alt, bool bound_live) {
   if (!g_kb.open && ctrl && !alt && vk == 'H' && can_fold_locked()) { fold_locked(); return true; }   // Ctrl+H: chat on the select, hide / show
   if (!g_kb.open) {
     if (ctrl || alt || (bound_live && g_in_match) || !available_locked()) return false;
-    if (vk != 'Y' && vk != 'U' && vk != kVkReturn) return false;
+    // Enter picks things in the menus and opened the chat too; only Y (and U for the team) open it.
+    if (vk != 'Y' && vk != 'U') return false;
     g_kb = Typer{};
     g_kb.open = true;
     g_kb.team = vk == 'U';

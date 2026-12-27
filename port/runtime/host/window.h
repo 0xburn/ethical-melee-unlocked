@@ -16,6 +16,10 @@ bool window_input_captured(); // shared by Windows, macOS and Linux; local conso
 // GameCube buttons held back from the game while the overlay uses them (0: none). The overlay still
 // reads them through window_ui_pads.
 void window_withhold_buttons(uint16_t mask);
+// The room's match lies over this game: its buttons and stick reach nothing (nobody sees the select), except L and R.
+// window_take_watch_cover_press: B or Z was pressed since the last call.
+void window_watch_cover(bool on);
+bool window_take_watch_cover_press();
 struct PadState;
 bool window_ui_gamecube_pad(PadState& pad);
 // Last routed state for every in-game port, captured before UI input suppression. This lets an
@@ -46,6 +50,9 @@ void window_set_fullscreen(bool enabled);
 // window is brought to the front. Nothing when it is already in front.
 void window_match_alert();
 bool window_is_fullscreen();
+// A text box of the settings has the keyboard: letters that are also a controller's buttons type, they do not steer the
+// menu (ryvnxx 12-25: with no controller, T F G H Z X Q W left the search box, so it took one letter).
+void window_set_text_input(bool on);
 // Before the game window is made: it opens where it was last closed (Windows; window-place.ini in the
 // settings file's folder). Only a visible game window uses it, never a hidden test window.
 void window_remember_place(const std::string& settings_path);
@@ -57,6 +64,13 @@ void window_remember_place(const std::string& settings_path);
 void* window_native();
 void window_set_pip(int mode, bool mute);
 void window_send_pip(void* window, int mode, bool mute);
+// Mode 3: big over this game, which stays as it is under it. window_send_pip_place: where that window goes, gliding there
+// (host/pip_move.h) or at once. window_gliding: this window is on its way (its overlays wait).
+void window_send_pip_place(void* window, const long box[4], bool glide);
+bool window_gliding();
+// The small window's border, thickness (0 none to 3) | colour << 4, told to the room's match window; -1: never told.
+void window_send_pip_look(void* window, int look);
+int window_pip_look();
 int window_pip_answer();   // the mode the other window answered it took since the last send, -1 none yet
 // The room's match window's view (options.spectate_view: 0 the game, 1 Slippi Lab view, 2 light): set in
 // it from the game that opened it; reported back from its corner selector (window_spectate_choice

@@ -212,6 +212,7 @@ static bool g_poor_performance_logged = false;
 std::mt19937 g_rng((uint32_t)time_ms());
 uint64_t g_rollbacks = 0;
 static diagnostics::Summary g_summary;
+static int32_t g_remote_latest = 0;   // the newest frame this game has everyone's inputs for
 static void finish_summary(const char* result);
 // For the one-line summary at the end of an online game (delay, ping, rollbacks, stalls).
 static uint64_t g_match_rollbacks_start = 0, g_match_stalls = 0, g_match_input_waits = 0, g_match_advances = 0;
@@ -867,6 +868,7 @@ void prepare_opponent_inputs(int32_t frame, bool should_skip, std::vector<uint8_
     }
     return;
   }
+  g_remote_latest = remote_count ? *std::min_element(latest_read, latest_read + remote_count) : 0;
   // Early inputs, Source Port only (its online code is native and reads past Slippi's reply; the
   // Static Recomp's game code reads the fixed reply and must get exactly that): per remote, a count
   // and then entries of target pad frame + 12-byte pad, for frames after that remote's latest
@@ -1007,6 +1009,7 @@ void handle_online_inputs(const uint8_t* payload, uint32_t size, std::vector<uin
     late_read::hold(frame, g_currently_advancing || g_frames_to_advance > 0);
   }
   prepare_opponent_inputs(frame, skip, q);
+  g_summary.quality.tick(frame, host::now_seconds(), g_match_stalls, frame - g_remote_latest, delay);
   host::early_input::note_frame_done(skip, !q.empty() && q[0] == 4, inputs);
   // Session trace: the tick before is complete now; open this one.
   trace_close_tick();
@@ -1858,7 +1861,12 @@ void prepare_online_match_state(std::vector<uint8_t>& q) {
   for (const auto& player : players) if (player.port >= 1 && player.port <= SLIPPI_PLAYER_MAX) identities[player.port - 1] = player;
   for (const auto& player : identities) { std::string c = convert_connect_code_for_game(player.connect_code); q.insert(q.end(), c.begin(), c.end()); }
   for (const auto& player : identities) { std::string uid = player.uid; uid.resize(29); q.insert(q.end(), uid.begin(), uid.end()); }
-  std::string err = convert_string_for_game(!g_forced_error.empty() ? g_forced_error : g_matchmaking->GetErrorMessage(), 120);
+  std::string err_text = !g_forced_error.empty() ? g_forced_error : g_matchmaking->GetErrorMessage();
+  // ibarazaki 12-17 ("This platform cannot meet Squad Strike memory budgets", fixed by turning Training Mode CE off):
+  // that refusal says what to change. A mod that takes the game's memory is the usual cause.
+  if (err_text.find("memory budget") != std::string::npos && err_text.find("Mods") == std::string::npos)
+    err_text = "Not enough game memory for Squad Strike. Turn off Training Mode CE (and other big mods) in Mods, then restart.";
+  std::string err = convert_string_for_game(err_text, 120);
   q.insert(q.end(), err.begin(), err.end());
   q.insert(q.end(), block.begin(), block.end());
   std::string match_id = g_recent_mm_result.id;
@@ -1911,6 +1919,7 @@ static void finish_summary(const char* result) {
   g_summary.active = false;
   host::log("%s", g_summary.line(g_rollbacks - g_match_rollbacks_start, g_match_stalls,
                                g_checksums_mismatched, result).c_str());
+  if (g_summary.quality.windows) host::log("%s", g_summary.quality.line().c_str());
 }
 
 void handle_report_game(const uint8_t* p) {
@@ -1947,6 +1956,13 @@ void handle_report_game(const uint8_t* p) {
               early_inputs_enabled() ? (early_inputs_accept() ? "on" : "sending only") : "off",
               (unsigned long long)e.changes, (unsigned long long)e.packets, (unsigned long long)e.guarded,
               (unsigned long long)e.resent_after_skip, (unsigned long long)e.follow_ups, (unsigned long long)e.received, (unsigned long long)e.samples, e.local_port + 1);
+    host::log("slippi: early inputs: %llu looks woken by a controller report, %llu of its changes sent %.2f ms after it on average; %llu received out of order and left out",
+              (unsigned long long)e.woken, (unsigned long long)e.report_sends, e.report_sends ? e.report_seconds * 1000.0 / (double)e.report_sends : 0.0,
+              (unsigned long long)(g_netplay ? g_netplay->EarlyPadsOutOfOrder() : 0));
+    uint32_t judged = 0, exact = 0, worse = 0; int ignored = 0;
+    if (g_netplay) g_netplay->EarlyPadsJudged(judged, exact, worse, ignored);
+    host::log("slippi: early inputs judged: %u of the other side's against the pad that came, %u exact, %u worse than repeating the last pad, %d players ignored; %llu small steps sent",
+              judged, exact, worse, ignored, (unsigned long long)e.small_steps);
   }
   {
     const suggestions::Stats s = suggestions::stats();
@@ -1988,8 +2004,17 @@ void handle_get_player_settings(std::vector<uint8_t>& q) {
   auto mine = g_user->GetUserChatMessages();
   if (mine.size() == 16) by_player[0] = mine;
   for (auto& p : g_matchmaking->GetPlayerInfo()) if (p.port >= 1 && p.port <= 4) by_player[p.port - 1] = p.chat_messages;
+  const auto defaults = User::GetDefaultChatMessages();
   for (int i = 0; i < 4; ++i) {
-    if (by_player[i].size() != 16) by_player[i] = User::GetDefaultChatMessages();
+    if (by_player[i].size() != 16) by_player[i] = defaults;
+    // Whose quick chat each port shows (a player's own list or the defaults); hidden test runs name the first message.
+    if (i < (int)g_matchmaking->GetPlayerInfo().size()) {
+      const bool own = by_player[i] != defaults;
+      if (std::getenv("MELEE_NO_GC_ADAPTER"))   // tests only: players never set it
+        host::log("quick chat: port %d uses %s (first '%s')", i + 1, own ? "its own messages" : "the defaults", by_player[i][0].c_str());
+      else
+        host::log("quick chat: port %d uses %s", i + 1, own ? "its own messages" : "the defaults");
+    }
     for (int j = 0; j < 16; ++j) {
       std::string s = convert_string_for_game(by_player[i][j], 25);
       s.resize(51);
@@ -2229,6 +2254,10 @@ int session_mode() {
   const bool session = g_in_online_match || g_play_session_active || (g_matchmaking && g_matchmaking->IsSearching());
   if (!session) return host::netplay::session_mode();   // a peer-to-peer session, or -1
   return (int)g_last_search.mode;
+}
+bool searching_only() {
+  return g_matchmaking && g_matchmaking->IsSearching() && g_matchmaking->GetMatchmakeState() != Matchmaking::CONNECTION_SUCCESS &&
+         !g_in_online_match && !g_play_session_active && !g_warmup_parked && !g_search_away;
 }
 int session_mode_or_parked() { return g_warmup_parked || g_search_away ? (int)g_last_search.mode : session_mode(); }
 
@@ -2741,6 +2770,13 @@ bool handle_command(uint8_t cmd, const uint8_t* payload, uint32_t payload_len, s
     // Disable the console's second offline queue so inputs are delayed once.
     case CMD_GET_DELAY: q.clear(); q.push_back(session_mode() >= 0 ? 1 : 0);
       q.push_back(session_mode() >= 0 ? (uint8_t)effective_delay() : 0); return true;
+    case CMD_NATIVE_PAD_PORT:
+      if (payload[0] >= 32 && payload[0] <= 35) host::early_input::set_known_port(payload[0] - 32);
+      else if (payload[0] == 18) {
+        const int first = host::input_first_controller_port();
+        q.assign(1, first < 0 ? 0xFF : (uint8_t)first);
+      } else if (payload[0] != 3) return false;
+      return true;
     case CMD_NATIVE_MENU_FLAGS:
       if (payload_len) return false; // Replay control shares this byte with a five-byte payload.
       q.assign(1, (host::test_env::agent_copy() ? 8 : 0) | (Matchmaking::local_peer.enabled ? 16 : 0));

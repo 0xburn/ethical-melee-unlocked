@@ -14,6 +14,7 @@
 #include "user_texture.h"
 #include "practice_menu.h"
 #include "../hle/ranked_day.h"
+#include "ui_text.h"
 
 #include "host.h"
 #include "practice_cpu.h"
@@ -244,8 +245,7 @@ void text(ImDrawList* dl, float x, float y, float px, uint32_t color, const char
 void center_char(ImDrawList* dl, float cx, float cy, float px, uint32_t color, char c) {
   const char s[2] = {c, 0};
   if (!font_ready() || g_font.glyph[(unsigned char)c].index < 0) {
-    const ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(px * 0.82f, FLT_MAX, 0, s);
-    dl->AddText(nullptr, px * 0.82f, ImVec2(cx - sz.x * 0.5f, cy - sz.y * 0.5f), color, s);
+    gx::ui_text::draw_centred(dl, ImGui::GetFont(), px * 0.82f, ImVec2(cx, cy), color, s);
     return;
   }
   const Glyph& g = g_font.glyph[(unsigned char)c];
@@ -1254,6 +1254,7 @@ void button_glyph(ImDrawList* dl, float x, float cy, float u, char which, float 
   switch (which) {
     case 'A': {
       const float r = 12.0f * u;
+      dl->AddCircleFilled(ImVec2(x + r + 2.0f * u, cy + 3.0f * u), r, with_alpha(IM_COL32(0, 0, 0, 200), a), 20);   // drop shadow, as the words'
       dl->AddCircleFilled(ImVec2(x + r, cy + 1.5f * u), r, with_alpha(IM_COL32(10, 77, 23, 255), a), 20);
       dl->AddCircleFilled(ImVec2(x + r, cy), r, with_alpha(IM_COL32(47, 170, 70, 255), a), 20);
       center_char(dl, x + r, cy, 13.0f * u, white, 'A');
@@ -1261,6 +1262,7 @@ void button_glyph(ImDrawList* dl, float x, float cy, float u, char which, float 
     }
     case 'B': {
       const float r = 9.5f * u;
+      dl->AddCircleFilled(ImVec2(x + r + 2.0f * u, cy + 3.0f * u), r, with_alpha(IM_COL32(0, 0, 0, 200), a), 20);
       dl->AddCircleFilled(ImVec2(x + r, cy + 1.5f * u), r, with_alpha(IM_COL32(92, 13, 8, 255), a), 20);
       dl->AddCircleFilled(ImVec2(x + r, cy), r, with_alpha(IM_COL32(214, 44, 34, 255), a), 20);
       center_char(dl, x + r, cy, 11.0f * u, white, 'B');
@@ -1268,6 +1270,8 @@ void button_glyph(ImDrawList* dl, float x, float cy, float u, char which, float 
     }
     case 'S': {
       const float w = glyph_width('S', u), h = 14.0f * u;
+      dl->AddRectFilled(ImVec2(x + 2.0f * u, cy - h * 0.5f + 2.0f * u), ImVec2(x + w + 2.0f * u, cy + h * 0.5f + 2.0f * u),
+                        with_alpha(IM_COL32(0, 0, 0, 200), a), h * 0.5f);
       dl->AddRectFilled(ImVec2(x, cy - h * 0.5f), ImVec2(x + w, cy + h * 0.5f), with_alpha(IM_COL32(190, 192, 202, 255), a), h * 0.5f);
       text(dl, x + (w - text_width(9.0f * u, "START")) * 0.5f, text_y_centered(cy, 9.0f * u), 9.0f * u, with_alpha(IM_COL32(30, 30, 36, 255), a), "START", 0, false);
       break;
@@ -1277,6 +1281,10 @@ void button_glyph(ImDrawList* dl, float x, float cy, float u, char which, float 
     case 'V': {   // the D-pad; U and V light its Up or Down arm
       const float s = 22.0f * u, t = s / 3.0f;
       const bool lit = which != 'D';
+      const ImU32 drop = with_alpha(IM_COL32(0, 0, 0, 200), a);
+      const float d = 2.0f * u;
+      dl->AddRectFilled(ImVec2(x + t + d, cy - s * 0.5f + d), ImVec2(x + 2 * t + d, cy + s * 0.5f + d), drop, 2.0f * u);
+      dl->AddRectFilled(ImVec2(x + d, cy - t * 0.5f + d), ImVec2(x + s + d, cy + t * 0.5f + d), drop, 2.0f * u);
       const ImU32 c = with_alpha(lit ? IM_COL32(120, 122, 132, 255) : IM_COL32(214, 216, 224, 255), a);
       dl->AddRectFilled(ImVec2(x + t, cy - s * 0.5f), ImVec2(x + 2 * t, cy + s * 0.5f), c, 2.0f * u);
       dl->AddRectFilled(ImVec2(x, cy - t * 0.5f), ImVec2(x + s, cy + t * 0.5f), c, 2.0f * u);
@@ -1440,7 +1448,9 @@ void draw_title(ImDrawList* dl, float x, float y, float u, const char* title, fl
   text(dl, x, y, px, with_alpha(IM_COL32(163, 168, 184, 255), a), title, 0.21f);
   float sx = x + text_width(px, title) + 16.0f * u;
   for (int i = 0; i < 5; ++i, sx += 9.5f * u) {   // the red slashes after the title
-    const float yt = y + 8.0f * u, yb = y + 26.0f * u;
+    const float yt = y + 8.0f * u, yb = y + 26.0f * u, d = 2.0f * u;   // d: the title text's hard drop shadow
+    dl->AddQuadFilled(ImVec2(sx + 7 * u + d, yt + d), ImVec2(sx + 11 * u + d, yt + d), ImVec2(sx + 4 * u + d, yb + d), ImVec2(sx + d, yb + d),
+                      with_alpha(IM_COL32(0, 0, 0, 200), a));
     dl->AddQuadFilled(ImVec2(sx + 7 * u, yt), ImVec2(sx + 11 * u, yt), ImVec2(sx + 4 * u, yb), ImVec2(sx, yb), with_alpha(IM_COL32(255, 74, 58, 255), a));
   }
 }
@@ -1573,17 +1583,8 @@ void draw_bars(ImDrawList* dl, const Frame& f, std::vector<Row>& rows, float a) 
   const float right = f.game_x1 - 46.0f * u;
   const float desc_h = 48.0f * u, bottom = f.game_y1 - 116.0f * u;
   const float block_top = bottom - desc_h - 22.0f * u - (shown - 1) * pitch - h;
-  // A soft shade behind the list, so the Training display under it does not show between the bars.
-  // No panel and no border: it fades out to the left, above and below.
-  {
-    const float x0 = right - w - 150.0f * u, x1 = f.game_x1, fade = 120.0f * u, vf = 46.0f * u;
-    const float y0 = block_top - 96.0f * u, y1 = block_top + (shown - 1) * pitch + h + 22.0f * u + 120.0f * u;
-    const ImU32 clear = IM_COL32(0, 0, 0, 0), dark = with_alpha(IM_COL32(4, 4, 12, 255), 0.55f * a);
-    dl->AddRectFilledMultiColor(ImVec2(x0, y0 + vf), ImVec2(x0 + fade, y1 - vf), clear, dark, dark, clear);
-    dl->AddRectFilled(ImVec2(x0 + fade, y0 + vf), ImVec2(x1, y1 - vf), dark);
-    dl->AddRectFilledMultiColor(ImVec2(x0 + fade, y0), ImVec2(x1, y0 + vf), clear, clear, dark, dark);
-    dl->AddRectFilledMultiColor(ImVec2(x0 + fade, y1 - vf), ImVec2(x1, y1), dark, dark, clear, clear);
-  }
+  // No shade behind the list (MicrowavedFurby 12-20: Main Stage cut it off): the bars and the description box
+  // carry their own drop shadows.
   // The bars step in and out like the Main Menu's.
   static const float kStagger[6] = {0.0f, -16.0f, -34.0f, -22.0f, -34.0f, -16.0f};
   g_bar_anim.resize((size_t)count);
@@ -3060,12 +3061,33 @@ void draw_keep_ask(const KeepAsk& k, float dw, float dh, float x0, float y0, flo
   if (k.look == 1) {
     // Asked as the player starts to leave while searching: the banner's plate over the select.
     if (!k.asking) return;
-    Notice n;
-    n.title = "KEEP SEARCHING WHILE YOU PLAY?";
-    n.detail = "HOLD L AND R ANYWHERE TO GO BACK TO IT";
-    n.keys = "A:Yes, keep my place|B:No, stop searching";
-    n.shown_ms = k.shown_ms;
-    notice_plate(dl, g, n, 0.40f);
+    // A question to answer, in the lobby panel's look (owner 12-24: the small squashed plate over the fighters "looks
+    // bad"): the select dimmed behind it, a card in the middle, its two answers as buttons.
+    const float s = g.h / 1080.0f, a = clamp01(in * 1.4f), mid = (g.x0 + g.x1) * 0.5f;
+    dl->AddRectFilled(ImVec2(g.x0, g.y0), ImVec2(g.x1, g.y1), with_alpha(IM_COL32(5, 4, 14, 150), a));
+    const char* title = "Keep searching while you play?";
+    const char* detail = "Your place in the queue stays. Hold L and R anywhere to come back.";
+    const char* answers[2] = {"A:Yes, keep my place", "B:No, stop searching"};
+    const float tpx = 38 * s, dpx = 23 * s, hu = 1.32f * s, bh = 62 * s, bpad = 24 * s, gap = 20 * s, pad = 38 * s;
+    const float bw = std::max(hints(dl, 0, 0, hu, answers[0], 1, false), hints(dl, 0, 0, hu, answers[1], 1, false)) - 16 * hu + 2 * bpad;
+    const float tw = text_width(tpx, title), dw2 = text_width(dpx, detail);
+    const float w = std::max({tw, dw2, 2 * bw + gap}) + 2 * pad, h = 226 * s;
+    const float cx0 = mid - w * 0.5f, cy0 = g.y0 + (g.h - h) * 0.46f + (1.0f - in) * 18 * s, r = 11 * s;
+    dl->AddRectFilled(ImVec2(cx0 + 3 * s, cy0 + 5 * s), ImVec2(cx0 + w + 3 * s, cy0 + h + 5 * s), with_alpha(IM_COL32(0, 0, 0, 110), a), r);
+    const int v0 = dl->VtxBuffer.Size;
+    dl->AddRectFilled(ImVec2(cx0, cy0), ImVec2(cx0 + w, cy0 + h), with_alpha(IM_COL32(255, 255, 255, 255), a), r);
+    ImGui::ShadeVertsLinearColorGradientKeepAlpha(dl, v0, dl->VtxBuffer.Size, ImVec2(0, cy0), ImVec2(0, cy0 + h), IM_COL32(0x36, 0x29, 0x60, 255), IM_COL32(0x22, 0x1B, 0x3D, 255));
+    dl->AddRect(ImVec2(cx0, cy0), ImVec2(cx0 + w, cy0 + h), with_alpha(IM_COL32(0x77, 0x6A, 0xD4, 255), a), r, 0, std::max(1.5f, 3.4f * s));
+    text(dl, mid - tw * 0.5f, text_y_centered(cy0 + 46 * s, tpx), tpx, with_alpha(IM_COL32(255, 200, 60, 255), a), title, 0.0f, true);
+    text(dl, mid - dw2 * 0.5f, text_y_centered(cy0 + 92 * s, dpx), dpx, with_alpha(IM_COL32(210, 203, 240, 255), a), detail, 0.0f, true);
+    for (int i = 0; i < 2; ++i) {
+      const float bx = i ? mid + gap * 0.5f : mid - gap * 0.5f - bw, by = cy0 + h - pad * 0.75f - bh, br = 9 * s;
+      if (i == 0) dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), with_alpha(IM_COL32(0x6C, 0x5B, 0xD6, 255), a), br);
+      else dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + bw, by + bh), with_alpha(IM_COL32(0x3A, 0x2C, 0x66, 255), a), br);
+      dl->AddRect(ImVec2(bx, by), ImVec2(bx + bw, by + bh), with_alpha(IM_COL32(0x8F, 0x80, 0xFF, 255), a), br, 0, std::max(1.0f, 2.2f * s));
+      const float hw = hints(dl, 0, 0, hu, answers[i], 1, false) - 16 * hu;
+      hints(dl, bx + (bw - hw) * 0.5f, by + bh * 0.5f, hu, answers[i], a);
+    }
     return;
   }
   if (k.look == 2) {

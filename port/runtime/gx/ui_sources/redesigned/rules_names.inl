@@ -497,8 +497,8 @@ inline void draw_name_entry(ImDrawList* dl, const theme::Fonts& f, State& st, co
       }
       if (!blank) {
         const char s[2] = {c, 0};
-        const float w = theme::text_width(kt.font, kt.px, s);
-        theme::draw_text(dl, kt, ImVec2(std::round((ka.x + kb.x) * 0.5f - w * 0.5f), std::round((ka.y + kb.y) * 0.5f + kcap * 0.5f)),
+        // Its ink's middle across the key; down, the row's shared line of capitals.
+        theme::draw_text(dl, kt, ImVec2(theme::ink_centred(kt, ImVec2((ka.x + kb.x) * 0.5f, 0.0f), s).x, std::round((ka.y + kb.y) * 0.5f + kcap * 0.5f)),
                          is_sel ? tok::signal_ink(a) : tok::paper(a), s);
       }
     }

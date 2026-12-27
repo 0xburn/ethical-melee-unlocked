@@ -2350,6 +2350,7 @@ void D3D11Backend::submit_frame(const Frame& frame, const DrawMatrices* override
   video_bg::set_enabled(opts_.video_backgrounds);
   video_bg::begin_frame(frame.scene_major, frame.scene_minor);
   set_css_scene(video_bg::learning::scene_slot(frame.scene_major, frame.scene_minor) == 0);
+  RenderOptions::live_wide_menu().store(!frame_in_match(frame), std::memory_order_relaxed);
   widenable_scene_ = frame_has_widenable_scene(frame);
   integrate_compiled_pipelines();
   if (opts_.anisotropy != anisotropy_applied_) { anisotropy_applied_ = opts_.anisotropy; samplers_.clear(); reset_bound(); }

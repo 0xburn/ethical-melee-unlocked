@@ -99,6 +99,9 @@ static int g_test_dpi = 0;
 static std::string g_test_shot;
 static int g_test_shot_frames = 0;
 constexpr int kTestShotFrame = 8;   // the layout and the fonts have settled by then
+static int g_test_settle = 0;       // more frames first, with several pictures: the menus slide in (ui_audit.h kSettle)
+// MELEE_TEST_SETTINGS_SHOTS=<n> with MELEE_TEST_UI_AUDIT (tests): n pictures, <file>.0.bmp and on, the page scrolled on between them.
+static int g_test_shots = 1;
 
 static int window_dpi(HWND hwnd) {
   if (g_test_dpi) return g_test_dpi;
@@ -166,6 +169,7 @@ int run_settings_window(gx::RenderOptions& options, unsigned long standby_parent
   g_standby_reload = std::move(reload);
   if (const char* dpi = host::test_env::getenv("MELEE_TEST_UI_DPI")) g_test_dpi = std::clamp(std::atoi(dpi), 96, 384);
   if (const char* shot = host::test_env::getenv("MELEE_TEST_SETTINGS_SHOT")) g_test_shot = shot;
+  if (const char* n = host::test_env::getenv("MELEE_TEST_SETTINGS_SHOTS")) { g_test_shots = std::clamp(std::atoi(n), 1, 60); g_test_settle = 96; }
   // This window scales itself, so the process says so before the window exists: nothing else
   // declares this executable DPI aware, and an unaware process is told 96 DPI and has its picture
   // stretched by Windows instead. The call fails harmlessly when the awareness is already set. The
@@ -266,8 +270,12 @@ int run_settings_d3d11(gx::RenderOptions& options, void* hwnd) {
       context->RSSetViewports(1, &vp);
     }
     ui.draw();
-    if (!g_test_shot.empty() && ++g_test_shot_frames == kTestShotFrame)
+    if (!g_test_shot.empty() && ++g_test_shot_frames > g_test_settle && (g_test_shot_frames - g_test_settle) % kTestShotFrame == 0) {
+      const std::string name = g_test_shot;
+      if (g_test_shots > 1) g_test_shot += "." + std::to_string((g_test_shot_frames - g_test_settle) / kTestShotFrame - 1) + ".bmp";
       save_test_shot(device.Get(), context.Get(), swapchain.Get());
+      g_test_shot = name;
+    }
     swapchain->Present(1, 0);   // vsync: this window has nothing to race
     drawing = false;
   };
@@ -277,10 +285,10 @@ int run_settings_d3d11(gx::RenderOptions& options, void* hwnd) {
     host::window_pump();
     poll_pads_for_panel();
     draw_frame();
-    if (g_test_shot_frames >= kTestShotFrame) break;   // MELEE_TEST_SETTINGS_SHOT: one picture, then out
+    if (g_test_shot_frames >= g_test_settle + kTestShotFrame * g_test_shots) break;   // MELEE_TEST_SETTINGS_SHOT: one picture, then out
     // A settings box must not cost what a game costs. Unfocused it redraws a few times a second;
     // focused, vsync above already holds it at the monitor rate for one ImGui window.
-    if (GetForegroundWindow() != GetAncestor((HWND)hwnd, GA_ROOT)) Sleep(120);   // embedded in the launcher (All settings), the launcher is the foreground window: full speed then (owner 12-12: ~8 fps)
+    if (g_test_shot.empty() && GetForegroundWindow() != GetAncestor((HWND)hwnd, GA_ROOT)) Sleep(120);   // embedded in the launcher (All settings), the launcher is the foreground window: full speed then (owner 12-12: ~8 fps)
     // Closing the panel from inside it (Return to game, or the title bar X) ends the process, since
     // there is no game to return to.
     if (gx::settings_close_requested()) { ShowWindow((HWND)hwnd, SW_HIDE); break; }

@@ -68,6 +68,7 @@ extern Options options;
 extern uint8_t* ram;             // guest RAM (MEM1)
 extern uint32_t ram_size;        // its size in bytes: 24 MB, the console's, unless a build gives the game more
 extern uint8_t* aram;            // 16 MB audio RAM (host side)
+constexpr uint32_t ARAM_BYTES = 0x01800000u;   // Static Recomp: what is backed; the game is told the console's 16 MB
 extern ppc::Context* cpu;
 
 // ---- logging ----
@@ -287,6 +288,7 @@ void shift_time(uint64_t ticks);
 bool wait_until_console_time(uint64_t tb);
 void install_audio_pacing();
 void install_clean_mode_music();   // Static Recomp, clean mode: music through the host's player
+void install_player_guard();    // Static Recomp: a fighter of no player on a mod's victory screen does not stop the game
 void install_preload_room();   // Static Recomp: the preloader makes room in a full heap instead of stopping
 void install_mod_disc_guards();   // Static Recomp, mod disc: a file the disc lacks opens as an empty file   // Static Recomp: audio blocks at their 5 ms times during the frame wait
 const char* last_missing_file();   // the last file the game asked for that the disc lacks, or ""
@@ -517,6 +519,8 @@ void input_rumble(int game_port, bool on);
 void input_stop_all_rumble();
 // Rumble for the local netplay player through the first assigned rumble-capable input source.
 void input_rumble_local(bool on);
+// The first port (0-3) a real controller feeds, as the last poll routed them; the keyboard does not count. -1: none.
+int input_first_controller_port();
 // Forget a port's stored neutral so the next report re-establishes it (-1 for every port). The game
 // asks for this through PADRecalibrate.
 void gcadapter_recalibrate(int port);

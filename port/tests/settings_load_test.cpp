@@ -17,6 +17,7 @@
 #ifdef GX_DLSS5
 #include "gx/gx_dlss5.h"
 #endif
+#include <cmath>
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -187,6 +188,18 @@ int main() {
   CHECK(gx::presented_aspect(aspect_options, 1920, 1080) == 16.0f / 9.0f);
   aspect_options.true_widescreen = true;
   CHECK(gx::presented_aspect(aspect_options, 1920, 1080) == 16.0f / 9.0f);
+
+  {   // Fill my screen on a 32:9 monitor: a match fills it, a menu stops at 64:27; nothing narrower changes.
+    gx::RenderOptions wide;
+    wide.true_widescreen = true; wide.true_aspect = gx::TrueAspect::FitWindow;
+    gx::RenderOptions::live_wide_menu() = false;
+    CHECK(std::fabs(gx::presented_aspect(wide, 7680, 2160) - 32.0f / 9.0f) < 1e-4f);
+    CHECK(std::fabs(gx::presented_aspect(wide, 8000, 1000) - 32.0f / 9.0f) < 1e-4f);
+    CHECK(std::fabs(gx::presented_aspect(wide, 3440, 1440) - 64.0f / 27.0f) < 0.02f);
+    gx::RenderOptions::live_wide_menu() = true;
+    CHECK(std::fabs(gx::presented_aspect(wide, 5120, 1440) - 64.0f / 27.0f) < 1e-4f);
+    CHECK(gx::presented_aspect(wide, 1920, 1080) == 1920.0f / 1080.0f);
+  }
 
   const fs::path path = test_dir() / "melee_unlocked_settings_load_test.ini";
   {

@@ -82,9 +82,17 @@ int main() {
   pad(a, 0, 0, 0, 0, 0, 43); pad(b, 0, 0, 0, 0, 0, 255); CHECK(!matters(a, b));
   pad(a, 0, 0, 0, 0, 0, 0, 42); pad(b, 0, 0, 0, 0, 0, 0, 43); CHECK(matters(a, b));
 
-  // Rest clamp: within two of neutral on both axes of a stick is zero; one axis out keeps both.
+  // Stick cleaning: the game's clamp to the radius-80 circle, then an axis inside Melee's deadzone (22 or
+  // less) is zero and the other stays.
   pad(a, 0, 2, -2, 1, 2); clamp_rest(a); CHECK(a[2] == 0 && a[3] == 0 && a[4] == 0 && a[5] == 0);
-  pad(a, 0, 3, -2, 0, 3); clamp_rest(a); CHECK((int8_t)a[2] == 3 && (int8_t)a[3] == -2 && a[4] == 0 && (int8_t)a[5] == 3);
+  pad(a, 0, 3, -2, 0, 3); clamp_rest(a); CHECK(a[2] == 0 && a[3] == 0 && a[4] == 0 && a[5] == 0);
+  pad(a, 0, 64, 22, -23, 15); clamp_rest(a); CHECK((int8_t)a[2] == 64 && a[3] == 0 && (int8_t)a[4] == -23 && a[5] == 0);
+  pad(a, 0, 23, -22, 0, 0); clamp_rest(a); CHECK((int8_t)a[2] == 23 && a[3] == 0);
+  pad(a, 0, 100, 15, 0, 0); clamp_rest(a); CHECK((int8_t)a[2] == 79 && a[3] == 0);   // 79.1, 11.9 after the clamp
+  pad(a, 0, 90, 30, 0, 0); clamp_rest(a); CHECK((int8_t)a[2] == 75 && (int8_t)a[3] == 25);
+  pad(a, 0, 91, 30, 0, 0); clamp_rest(a); CHECK((int8_t)a[2] == 75 && (int8_t)a[3] == 25);   // rim wobble: the same pad
+  pad(a, 0, -127, -127, 0, 0); clamp_rest(a); CHECK((int8_t)a[2] == -56 && (int8_t)a[3] == -56);
+  pad(a, 0, 79, 10, 0, 0); clamp_rest(a); CHECK((int8_t)a[2] == 79 && a[3] == 0);
   pad(a); CHECK(neutral(a));
   pad(a, 0x0100); CHECK(!neutral(a));
   pad(a, 0, 0, 0, 0, 0, 43); CHECK(!neutral(a));
@@ -130,6 +138,53 @@ int main() {
   CHECK((int)buf.entries().size() == kMaxEntries && buf.entries().front().target == 4);
   buf.add(5, p3);                                                      // in the middle: the oldest (4) goes
   CHECK((int)buf.entries().size() == kMaxEntries && buf.entries().front().target == 5 && buf.entries()[1].target == 6);
+
+  // The order they were sent in, not the order they arrived in (12-23: a press and its release for one frame
+  // arriving the other way round predicted the button held).
+  buf.clear();
+  pad(p1, 0x0100); pad(p2, 0); pad(p3, 0x0400);
+  CHECK(buf.add(100, p2, 2)); CHECK(!buf.add(100, p1, 1));
+  CHECK(buf.entries().size() == 1 && std::memcmp(buf.best(100, 99)->pad, p2, kPadBytes) == 0);
+  CHECK(!buf.add(100, p1, 2));                                         // the same one twice
+  CHECK(buf.add(101, p3, 3)); CHECK(buf.add(100, p1, 4));      // said last about 100: what was said before about 101 goes
+  CHECK(buf.entries().size() == 1 && buf.best(101, 99)->target == 100 && std::memcmp(buf.best(101, 99)->pad, p1, kPadBytes) == 0);
+  CHECK(!buf.add(102, p2, 3));                                         // older than what is known from frame 100 on
+  CHECK(buf.add(102, p2, 5)); CHECK(!buf.add(101, p3, 4));             // 4 was the pad for 100
+  buf.drop_through(102); CHECK(buf.entries().empty() && !buf.add(103, p1, 4) && buf.add(103, p1, 6));   // late, after the confirmed pads passed it
+  buf.clear(); CHECK(buf.add(101, p1, 0xFFFFFFFFu)); CHECK(buf.add(101, p2, 1));   // the count going round
+  CHECK(std::memcmp(buf.best(101, 100)->pad, p2, kPadBytes) == 0);
+  buf.clear(); CHECK(buf.add(50, p1, 9)); CHECK(buf.add(51, p2)); CHECK(buf.add(51, p1));   // a peer that does not say: as before, the last to arrive
+  CHECK(std::memcmp(buf.best(51, 49)->pad, p1, kPadBytes) == 0);
+  // Every order three pads of one frame can arrive in ends on the last one sent.
+  { int order[3] = {1, 2, 3}; do { buf.clear(); for (int r : order) { pad(a, (uint16_t)(r << 8)); buf.add(60, a, (uint32_t)r); } CHECK(buf.best(60, 59)->pad[0] == 3); } while (std::next_permutation(order, order + 3)); }
+
+  // Whether they help: judged once each against repeating the pad before (Slippi's rule).
+  auto stick = [&](uint8_t* p, int x, uint16_t b = 0) { pad(p, b); p[2] = (uint8_t)(int8_t)x; };
+  uint8_t r0[8], r1[8], e1[8];
+  stick(r0, 0); stick(r1, 80); stick(e1, 78);
+  CHECK(early_cost(r0, e1, r1) == 0);                    // two steps short of the edge, and the repeat was 80 off: it helps
+  CHECK(early_cost(r1, e1, r1) == 1);                    // the stick had not moved: worse than the repeat
+  stick(e1, 80, 0x0100); CHECK(early_cost(r0, e1, r1) == 3);   // a press that never came
+  stick(e1, 80); CHECK(early_cost(r0, e1, r1) == 0);
+  { // a long game of honest play: always near, seldom exact. Never ignored (the rule before stopped it after 24).
+    buf.clear(); int x = 30; stick(r0, x); buf.confirm(1, r0);
+    for (int f = 2; f < 4000; ++f) { x = 30 + (f * 7) % 45; stick(r1, x); stick(e1, x + 1); CHECK(buf.add(f, e1, (uint32_t)f)); CHECK(!buf.confirm(f, r1)); buf.drop_through(f); }
+    CHECK(!buf.ignored() && buf.judged() == 3998 && buf.exact() == 0);
+  }
+  { // made-up presses: six within a few frames are over 15 points, and nothing they send is used after that
+    buf.clear(); stick(r0, 0); buf.confirm(1, r0); int f = 2; bool out = false;
+    for (; f < 20 && !out; ++f) { stick(e1, 0, 0x0100); buf.add(f, e1, (uint32_t)f); out = buf.confirm(f, r0); buf.drop_through(f); }
+    CHECK(out && f == 8 && buf.ignored() && buf.worse() == 6);
+    CHECK(buf.add(40, e1, 40) && buf.best(40, 39) == nullptr && !buf.confirm(20, r0));
+    buf.clear(); CHECK(!buf.ignored() && buf.add(5, e1, 1) && buf.best(5, 4) != nullptr);   // the next game starts anew
+  }
+  { // one mistake every 700 frames drains away
+    buf.clear(); stick(r0, 0); buf.confirm(1, r0);
+    for (int f = 2; f < 40000; ++f) { if (f % 700 == 0) { stick(e1, 0, 0x0100); buf.add(f, e1, (uint32_t)f); } CHECK(!buf.confirm(f, r0)); buf.drop_through(f); }
+  }
+  { // confirmed pads that jump: nothing to compare the repeat with, so nothing is judged
+    buf.clear(); stick(r0, 0); buf.confirm(1, r0); stick(e1, 0, 0x0100); buf.add(9, e1, 1); CHECK(!buf.confirm(9, r0) && buf.judged() == 0);
+  }
 
   std::puts("early input rules: buttons, stick lines both rule sets, shield drop, triggers, rest clamp, wire form, buffer passed");
   return 0;

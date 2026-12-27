@@ -592,6 +592,145 @@ int main() {
     std::printf("rigid glide: world %g, arm %g\n", o_world, o_arm);
     check(rigid_glided && o_world > 0.01f && near(o_world, o_arm), "every draw of a fighter glides by the same offset");
     check(rigid_glided && on_arrival[2].pos[30 * 4 + 3] == 7.0f, "a glide never moves a texture matrix");
+    // Rollback continuation (12-21): on a rollback's frame a fighter moves on by its own motion over the last real tick
+    // (0.5 a tick: the median of its draws' steps), every draw of it by the same offset, instead of holding the tick.
+    {
+      gx::Frame r1 = fighter_at(1, 0), r2 = fighter_at(2, 0.5f), r3 = fighter_at(3, 1.0f), r4 = fighter_at(4, 3.0f);
+      r4.discontinuous = true;
+      gx::SubFrameSolver rb; rb.max_rotation = 3.0f;
+      rb.set_frames(&r1, &r2); rb.build(.5, false, mats, true); rb.present_shown();
+      rb.set_frames(&r2, &r3); rb.build(.5, false, mats, true); rb.present_shown();
+      const float shown_world = mats.size() == 3 ? mats[1].pos[3] : 0, shown_arm = mats.size() == 3 ? mats[2].pos[3] : 0;
+      rb.set_frames(&r3, &r4); rb.build(.2, false, mats, true);
+      const float first_world = mats.size() == 3 ? mats[1].pos[3] : 0, first_arm = mats.size() == 3 ? mats[2].pos[3] : 0;
+      // The correction (frame 3 shown at 1.25, the corrected frame has it at 3) glides from where it was shown: no pop.
+      std::printf("rollback continuation: shown %g / %g, first present %g / %g\n", shown_world, shown_arm, first_world, first_arm);
+      // At phase 0.2 the corrected, continued fighter is at 3.1 (world) and 9.1 (arm): one offset moves both.
+      // Shown at 3.5, this present is at 4.2: the fighter goes on at its own pace (0.5 a tick) from there, no standing still.
+      // The correction has faded for the 0.7 of a tick since that present, so it is a little further on than its own pace.
+      check(first_world > shown_world + 0.7f * 0.5f && first_world < 3.1f - 0.5f && near(first_arm - 9.1f, first_world - 3.1f),
+            "a rollback's correction goes on from where the fighter was shown, every draw of it by one offset");
+      rb.build(1.0, false, mats, true);
+      const float world = mats.size() == 3 ? mats[1].pos[3] : 0, arm = mats.size() == 3 ? mats[2].pos[3] : 0;
+      std::printf("rollback continuation: end of tick world %g (frame 3), arm %g (frame 9)\n", world, arm);
+      check(near(world - mats[0].pos[3], 0.0f) && near(arm - world, 6.0f) && world > 2.0f && world < 3.5f,   // the scene's camera (at 3.5) is still settling, the fighter with it
+            "by the tick's end a fighter is at its corrected place on the stage");
+      check(mats.size() == 3 && mats[2].pos[30 * 4 + 3] == 7.0f, "rollback continuation never moves a texture matrix");
+      // Rollback settling (12-25): the camera a rollback corrects goes on from the view on screen at its own pace and the
+      // difference fades, as one transform for the scene; the HUD's own camera is never moved by it.
+      {
+        auto pan_at = [&](uint64_t seq, float x) {
+          gx::Frame f = frame_at(seq, x);
+          gx::DrawCall hud = f.draws[1]; hud.identity = 500; hud.xf_regs[0x26] = 1; rot_z(0, 4.0f, hud.posMatrices); f.draws.push_back(hud);
+          return f;
+        };
+        gx::Frame c1 = pan_at(1, 0), c2 = pan_at(2, 1), c3 = pan_at(3, 2), c4 = pan_at(4, 4), c5 = pan_at(5, 5), c6 = pan_at(6, 6);   // the corrected camera is 1 further on
+        c4.discontinuous = true;
+        gx::SubFrameSolver pan; pan.max_rotation = 3.0f;
+        pan.set_frames(&c1, &c2); pan.build(.5, false, mats, true); pan.present_shown();
+        pan.set_frames(&c2, &c3); pan.build(.75, false, mats, true); pan.present_shown();
+        float last = mats[1].pos[3], at = 3.75f, slowest = 1e9f, fastest = -1e9f; bool together = true, hud_still = true;
+        check(near(last, 2.75f), "before the rollback the camera is where Predict has it");
+        const auto go = [&](const gx::Frame& a, const gx::Frame& b) {
+          pan.set_frames(&a, &b);
+          for (const double t : {0.15, 0.4, 0.65, 0.9}) {
+            pan.build(t, false, mats, true); pan.present_shown();
+            const float now = (float)b.sequence + (float)t, speed = (mats[1].pos[3] - last) / (now - at);
+            slowest = std::min(slowest, speed); fastest = std::max(fastest, speed);
+            together = together && near(mats[0].pos[3], mats[1].pos[3]); hud_still = hud_still && mats[2].pos[3] == 4.0f;
+            last = mats[1].pos[3]; at = now;
+          }
+        };
+        go(c3, c4); go(c4, c5); go(c5, c6);
+        std::printf("rollback settling: camera speed %g to %g a tick (its own 1), at 6.9 shown %g\n", slowest, fastest, last);
+        check(slowest > 0.8f && fastest < 2.1f, "a corrected camera never stops, steps back or jumps");
+        check(together, "the whole scene settles by one transform");
+        check(hud_still, "the HUD never moves with the camera's correction");
+        check(std::abs(last - 6.9f) < 0.2f, "under a fifth of the correction is left after three ticks");
+      }
+      // Rollbacks on every second frame (100 ms and more): each corrects the camera a little, and what is left of the
+      // corrections before it keeps fading, so the picture stays by the game instead of drifting away from it.
+      for (const int presents : {1, 2, 4}) {
+        gx::SubFrameSolver dense; dense.max_rotation = 3.0f;
+        std::vector<gx::Frame> ticks;
+        for (uint64_t n = 1; n <= 60; ++n) { ticks.push_back(fighter_at(n, (float)(n / 2) * 1.5f)); ticks.back().discontinuous = n > 3 && n % 2 == 0; }
+        float worst = 0;
+        for (size_t n = 1; n < ticks.size(); ++n) {
+          dense.set_frames(&ticks[n - 1], &ticks[n]);
+          for (int k = 0; k < presents; ++k) {
+            const double t = (k + 0.3) / presents;
+            dense.build(t, false, mats, true); dense.present_shown();
+            if (n > 20) worst = std::max(worst, std::abs(mats[0].pos[3] - ticks[n].draws[0].posMatrices[3]));
+          }
+        }
+        std::printf("dense rollbacks: %d presents a tick, camera at most %g from the game\n", presents, worst);
+        check(worst < 3.0f, "corrections that overlap keep fading");   // two ticks of its travel
+      }
+      // Rollback true motion: rollbacks on 16 ticks in a row (70 ms and more), the other fighter predicted in another
+      // action each time and turning in the middle of the run. The renderer is told the re-simulated frame before each,
+      // so the fighter goes the way the game has it, and the camera stands. Then the same through a screen shake, whose
+      // steps move the whole view: they must not move the fighter on the stage.
+      for (const bool shaken : {false, true}) {
+        static const float projection[7] = {1.5f, 0, 2.0f, 0, -1.0f, -2.0f, 0}, normals[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        const auto place = [](int n) { return 1.5f * (float)(n < 20 ? n : 40 - n); };
+        const auto shake = [&](int n) { return shaken ? (n % 2 ? 4.0f : -4.0f) : 0.0f; };
+        const auto told = [&](int n, float x, int action) {
+          MuMotionFrame m{}; m.valid = 1; m.frame = n;
+          for (int r = 0; r < 3; ++r) m.view[r][r] = 1;
+          m.view[0][3] = shake(n);
+          m.fighters[0][0] = {1, action, x, 0, 0, 1, 1};
+          return m;
+        };
+        const auto tick = [&](int n) {
+          const bool rollback = n > 12 && n <= 28;
+          const float x = place(n) + (rollback ? 0.2f : 0.0f);   // what was predicted for this one is a little off too
+          gx::Frame f; f.sequence = (uint64_t)n + 100; f.vertices.resize(9, gx::Vertex{});
+          auto pose = std::make_shared<gx::AuthoredPose>();
+          pose->has_view = true; pose->view = NativeMelee::Identity(); pose->view[3] = shake(n);
+          pose->quake = shaken; pose->quake_shift = {-shake(n), 0};
+          gx::AuthoredJoint root; root.generation = 1; root.scale = {1, 1, 1}; root.world = NativeMelee::Identity(); pose->joints.push_back(root);
+          gx::DrawCall stage{}; stage.identity = 900; stage.object_generation = 1; stage.vertex_count = 3; stage.primitive = 0x90; stage.owner_player = 0xFF;
+          std::memcpy(&stage.xf_regs[0x20], projection, sizeof projection); std::memcpy(stage.normalMatrices, normals, sizeof normals);
+          stage.authored_pose = pose;
+          for (int r = 0; r < 3; ++r) stage.posMatrices[r * 5] = 1;
+          stage.posMatrices[3] = shake(n);
+          gx::DrawCall body = stage; body.identity = 901; body.object_generation = 0; body.authored_pose = nullptr; body.first_vertex = 3; body.owner_player = 0;
+          body.posMatrices[3] = shake(n) + x;
+          gx::DrawCall arm = body; arm.identity = 902; arm.first_vertex = 6;
+          f.draws = {stage, body, arm};
+          f.discontinuous = rollback;
+          f.motion = told(n, x, n % 2 ? 15 : 20);
+          f.motion_before = told(n - 1, place(n - 1), 18);
+          f.motion_neighbour = rollback;
+          return f;
+        };
+        gx::SubFrameSolver run; run.max_rotation = 3.0f;
+        std::vector<gx::Frame> ticks;
+        for (int n = 0; n < 30; ++n) ticks.push_back(tick(n));
+        float off = 0, stage_off = 0;
+        for (int n = 1; n < 28; ++n) {
+          run.set_frames(&ticks[(size_t)n - 1], &ticks[(size_t)n]);
+          for (const double t : {0.1, 0.4, 0.7, 0.95}) {
+            run.build(t, false, mats, true); run.present_shown();
+            if (n < 14) continue;
+            const float step = ticks[(size_t)n].motion.fighters[0][0].x - place(n - 1);
+            off = std::max(off, std::abs(mats[1].pos[3] - mats[0].pos[3] - ticks[(size_t)n].motion.fighters[0][0].x - (float)t * step));
+            stage_off = std::max(stage_off, std::abs(mats[0].pos[3] - shake(n)));
+            check(near(mats[1].pos[3], mats[2].pos[3]), "a fighter's parts stay together through a run of rollbacks");
+          }
+        }
+        std::printf("a run of rollbacks%s: the fighter at most %g from the game on the stage, the stage %g\n", shaken ? " in a shake" : "", off, stage_off);
+        check(off < 2.6f, "a fighter that turns in a run of rollbacks turns on screen");   // under a tick's turn (3), and only there
+        check(stage_off < 0.01f, "the stage stays by the camera");
+      }
+      // A hard cut (a Training Lab load, a replay seek) still holds.
+      gx::Frame r5 = fighter_at(4, 3.0f); r5.discontinuous = r5.hard_cut = true;
+      gx::SubFrameSolver cut; cut.max_rotation = 3.0f;
+      cut.set_frames(&r1, &r2); cut.build(.5, false, mats, true); cut.present_shown();
+      cut.set_frames(&r2, &r3); cut.build(.5, false, mats, true); cut.present_shown();
+      cut.set_frames(&r3, &r5); cut.build(.5, false, mats, true);
+      check(mats.size() == 3 && near(mats[1].pos[3], 3.0f), "a hard cut is held, never continued");
+    }
   }
   std::puts("sub-frame rigid fractions, cuts, blends, pairing and model-shake isolation passed");
 }

@@ -92,6 +92,15 @@ bool hidpad_haybox_dinput(int slot);
 // A B0XX on its own firmware 4.x (hid_pad.cpp: Arduino Leonardo, signed axes, buttons 1-20).
 bool hidpad_b0xx_firmware4(int slot);
 
+// A GameCube controller adapter whose switch is on PC (Mayflash and its relatives: one HID pad per socket). All of
+// them send the triggers on Rx/Ry, the C-stick on Rz (left/right) and Z (up/down), and the buttons as X A B Y L R,
+// one unused, Z, one unused, Start, two unused, D-pad up right down left. Known by id: an official pad's triggers rest at 30 to 36 of 255
+// (reports 10-10 and 11-24), and a socket's first report can come before its controller's, so neither can be told from it.
+inline bool gc_adapter_pc_mode(unsigned vendor, unsigned product) {
+  return (vendor == 0x0079 && product >= 0x1843 && product <= 0x1847) || (vendor == 0x341A && product == 0x05F7);
+}
+bool hidpad_gc_adapter(int slot);
+
 // A Frame1 on its own firmware in DInput mode (Mod Y held on plug-in) names itself "Frame1 Dinput".
 // It is not HayBox: its maker's public pico-rectangle firmware ("HID with triggers", which it grew
 // from) publishes X and Y for the control stick, Z and Rx for the C-stick, two Sliders for the
@@ -123,6 +132,13 @@ inline int8_t frame1_stick_encoding(unsigned long rest, int bits) {
 // A stick axis as the pad's signed value; flip for Y, which the firmware sends down-positive.
 inline int8_t frame1_stick(unsigned long raw, int bits, int8_t encoding, bool flip = false) {
   int v = frame1_field(raw, bits, encoding);
+  // Rounded, not floored: builds send the byte times 256 plus 127, times 256, or times 257 (a player's triggers
+  // rest at 7967 = 31 * 257, 12-19). Floored, the last read every negative value one step too far.
+  if (encoding == kFrame1Twos && bits > 8) {
+    const int b = bits > 16 ? 16 : bits;
+    const long u = (long)(raw & ((1ul << b) - 1)), s = u >= (1l << (b - 1)) ? u - (1l << b) : u;
+    v = (int)((s + (1l << (b - 9))) >> (b - 8));
+  }
   // Only the 16-bit firmware negates Y. An 8-bit build (0..255, resting at 128) sends the GameCube byte as it is,
   // up high: flipped as well, up and down were swapped on both sticks (11-29 report, a Frame1 over USB).
   // Offset binary sends Y as 255 - y, so turning it round is -v - 1; negating read a full up as 81 (the emulated
@@ -139,6 +155,21 @@ inline uint8_t frame1_trigger(unsigned long raw, int bits, int8_t encoding) {
 }
 inline int8_t frame1_trigger_encoding(unsigned long rest, int bits) {
   return frame1_trigger(rest, bits, kFrame1Twos) <= frame1_trigger(rest, bits, kFrame1Offset) ? kFrame1Twos : kFrame1Offset;
+}
+// Which slider belongs to which shoulder button, from a report where one of L and R (buttons 15 and 14) is fully
+// pressed: 0 the first slider is L, 1 the first is R, -1 this report does not say. Windows numbers two fields of the
+// same usage last first, so a Frame1's L button moved the R trigger and R the L one (player log 12-12).
+inline int frame1_slider_order(uint32_t buttons, uint8_t first, uint8_t second) {
+  const bool l = (buttons & (1u << 14)) != 0, r = (buttons & (1u << 13)) != 0;
+  if (l == r) return -1;
+  const bool first_full = first >= 230 && second < 128, second_full = second >= 230 && first < 128;
+  if (first_full == second_full) return -1;
+  return first_full == l ? 0 : 1;
+}
+// A Frame1 trigger as the game should get it: its rest (about 31) taken off, as a console does, a full press kept full.
+inline uint8_t frame1_trigger_game(uint8_t value, uint8_t* origin) {
+  const uint8_t v = hid_trigger_from_origin(value, origin);
+  return value >= 250 ? 255 : v;
 }
 // Whether the device in a slot is read as a Frame1 in DInput mode.
 bool hidpad_frame1_dinput(int slot);
@@ -175,6 +206,31 @@ inline int hid_role_axis(const uint8_t roles[6], int role, int automatic, unsign
     if (r != role && automatic >= 0 && roles[r] == automatic) return -1;
   return automatic;
 }
+// Which pair carries the C-stick when the reader's own pick never moves (rhoStone 12-18, a B0XX: "it isn't
+// registering the C-stick"). A box or vJoy feeder can put the C-stick on Z/Rz while the pad also declares Rx/Ry,
+// or the other way round. Axes 2 and 5 (Z, Rz) are one pair, 3 and 4 (Rx, Ry) the other. Only a pair whose two axes
+// rested centred in the first report counts (a trigger rests at its end, so it never does). The other pair is taken
+// once it is pushed most of the way while the picked one has never moved; the picked one moving at any time gives
+// it back for good. Returns true while the other pair is the C-stick.
+struct HidCstickWatch { int8_t rest_centred = -1; bool picked_moved = false, other = false; };
+constexpr int kHidCstickRest = 16, kHidCstickPush = 64;
+inline bool hid_cstick_watch(HidCstickWatch& w, const int8_t dec[8], unsigned present, bool rxry) {
+  auto has = [&](int i) { return ((present >> i) & 1u) != 0; };
+  auto mag = [&](int i) { return dec[i] < 0 ? -(int)dec[i] : (int)dec[i]; };
+  if (!has(2) || !has(3) || !has(4) || !has(5)) return false;
+  if (w.rest_centred < 0) {
+    w.rest_centred = 0;
+    if (mag(2) < kHidCstickRest && mag(5) < kHidCstickRest) w.rest_centred |= 1;   // Z/Rz
+    if (mag(3) < kHidCstickRest && mag(4) < kHidCstickRest) w.rest_centred |= 2;   // Rx/Ry
+    return false;
+  }
+  const int pick_a = rxry ? 3 : 2, pick_b = rxry ? 4 : 5, other_a = rxry ? 2 : 3, other_b = rxry ? 5 : 4;
+  const int other_bit = rxry ? 1 : 2;
+  if (w.picked_moved) return false;
+  if (mag(pick_a) >= kHidCstickPush || mag(pick_b) >= kHidCstickPush) { w.picked_moved = true; w.other = false; return false; }
+  if (!w.other && (w.rest_centred & other_bit) && (mag(other_a) >= kHidCstickPush || mag(other_b) >= kHidCstickPush)) w.other = true;
+  return w.other;
+}
 // Remembers where every axis of the pad is now; the poll then answers with the axis moved since
 // (hid_moved_axis), -1 while none has. Not offered for a Frame1, which has a reader of its own.
 void hidpad_axis_capture_begin(int slot);
@@ -182,7 +238,8 @@ int hidpad_axis_capture_poll(int slot);
 // Gives `axis` to `role` (HID_ROLE_*) for this pad, taking it from any role that had it. The pad is
 // expected to be held where the capture found it: right or up for a stick, which sets or clears that
 // direction's invert switch so the push reads the way it was made; a trigger rests where the capture began.
-void hidpad_assign_axis(int slot, int role, int axis);
+// `negative`: the push was left or down instead (a direction's own box in the picture).
+void hidpad_assign_axis(int slot, int role, int axis, bool negative = false);
 const char* hidpad_axis_name(int slot, int axis);
 
 }  // namespace host

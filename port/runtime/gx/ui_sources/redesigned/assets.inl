@@ -2683,9 +2683,7 @@ inline void draw_hero_fighter_floating(ImDrawList* dl, ImFont* font, ImVec2 a, I
   dl->AddCircle(c, rad, theme::rgba(fi.r, fi.g, fi.b, 0.32f * alpha), 48, 2.0f);
   const float fsz = std::clamp(rad * 0.90f, 28.0f, 96.0f);
   ImFont* f = theme::pick_font(font);
-  const ImVec2 ts = f->CalcTextSizeA(fsz, FLT_MAX, 0.0f, fi.abbr);
-  dl->AddText(f, fsz, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f),
-              theme::rgba(246, 249, 253, 0.28f * alpha), fi.abbr);
+  ui_text::draw_centred(dl, f, fsz, c, theme::rgba(246, 249, 253, 0.28f * alpha), fi.abbr, rad * 1.7f);
 }
 
 // Crisp fighter portrait card (real disc texture or procedural vector emblem fallback).
@@ -2738,18 +2736,16 @@ inline void draw_fighter_portrait_card(ImDrawList* dl, ImFont* font, ImVec2 a, I
                 ImVec2(c.x - rad * 0.26f, c.y - h * 0.06f + rad * 1.1f),
                 theme::rgba(255, 255, 255, 0.14f * alpha), 5.0f);
     const float fsz = std::clamp(rad * 0.95f, 28.0f, 96.0f);
-    const ImVec2 ts = f->CalcTextSizeA(fsz, FLT_MAX, 0.0f, fi.abbr);
-    dl->AddText(f, fsz, ImVec2(c.x - ts.x * 0.5f, c.y - h * 0.06f - ts.y * 0.5f),
-                theme::rgba(246, 249, 253, 0.24f * alpha), fi.abbr);
+    ui_text::draw_centred(dl, f, fsz, ImVec2(c.x, c.y - h * 0.06f), theme::rgba(246, 249, 253, 0.24f * alpha), fi.abbr, rad * 1.7f);
   } else {
     dl->AddTriangleFilled(ImVec2(a.x, b.y), ImVec2(b.x, a.y + h * 0.35f), b,
                           theme::rgba(r, g, bl, 0.28f * alpha));
     const float fsz = std::clamp(h * 0.44f, 11.0f, 34.0f);
-    const ImVec2 ts = f->CalcTextSizeA(fsz, FLT_MAX, 0.0f, fi.abbr);
-    dl->AddText(f, fsz, ImVec2(c.x - ts.x * 0.5f + 1.0f, c.y - ts.y * 0.5f + 1.0f),
-                theme::rgba(6, 10, 18, 0.72f * alpha), fi.abbr);
-    dl->AddText(f, fsz, ImVec2(c.x - ts.x * 0.5f, c.y - ts.y * 0.5f),
-                theme::tok::paper(0.95f * alpha), fi.abbr);
+    ui_text::Badge name = ui_text::badge(f, fsz, c, fi.abbr, w - 6.0f);
+    name.at.x += 1.0f; name.at.y += 1.0f;
+    ui_text::draw(dl, name, theme::rgba(6, 10, 18, 0.72f * alpha));
+    name.at.x -= 1.0f; name.at.y -= 1.0f;
+    ui_text::draw(dl, name, theme::tok::paper(0.95f * alpha));
   }
 }
 

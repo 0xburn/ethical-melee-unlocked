@@ -17,6 +17,7 @@
 #include "prewarm.h"
 #include "native_draw_audit.h"
 #include "../abi/mu_native_pose.h"
+#include "../abi/mu_motion_snapshot.h"
 #include "../host/tick_timing.h"
 #include "rtx_semantics.h"
 #include "texture_snapshot.h"
@@ -258,6 +259,10 @@ struct Frame {
   // The jump was not an online rollback (a Training Lab load, a replay seek, skipped frames): the
   // new state can be anywhere, so not even a fighter's pose may be carried across it.
   bool hard_cut = false;
+  // Online: the camera and the fighters in this frame, and in the frame before it as the last rollback re-simulated
+  // it (mu_motion_v1). `motion_neighbour`: `motion_before` is this frame's own neighbour in time.
+  MuMotionFrame motion{}, motion_before{};
+  bool motion_neighbour = false;
   // Display latency test (set_latency_test): -1 the picture as drawn, 0 all black, 1 all white. Decided
   // from the pads the game read for this frame, so a photodiode times the same input-to-photon path.
   int8_t test_fill = -1;
@@ -292,12 +297,13 @@ struct Frame {
   // and the renderer decides when to present by comparing sequences. Leaving a stale one on a
   // buffer that is about to be refilled is only harmless while every producer remembers to assign
   // one before pushing.
-  void clear() { vertices.clear(); segments.clear(); draws.clear(); copies.clear(); commands.clear(); reach.reset(); hud_players = {}; player_names = {}; sequence = 0; source_retrace = source_match_frame = 0; time = 0.0; tick = {}; discontinuous = false; hard_cut = false; test_fill = -1; under_hand_command = -1; rtx.clear(); }
+  void clear() { vertices.clear(); segments.clear(); draws.clear(); copies.clear(); commands.clear(); reach.reset(); hud_players = {}; player_names = {}; sequence = 0; source_retrace = source_match_frame = 0; time = 0.0; tick = {}; discontinuous = false; hard_cut = false; motion.valid = motion_before.valid = 0; motion_neighbour = false; test_fill = -1; under_hand_command = -1; rtx.clear(); }
 };
 
 // Optional Source Port reader. Installed on the simulation thread before the first picture.
 inline void (*prepare_attack_reach)() = nullptr;
 inline void (*capture_attack_reach)(Frame&) = nullptr;
+inline void (*capture_motion)(Frame&) = nullptr;   // Frame::motion, from the game library
 
 // Display latency test for photodiode testers that press X + D-pad Down (LDAT, pico lag testers;
 // the Lossless adapter's test is the separate lag test launch, shim/mu_lagtest.c): while on, X + D-pad Down on any controller turns the picture all black, then switches it

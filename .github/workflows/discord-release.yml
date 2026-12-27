@@ -41,13 +41,15 @@ jobs:
           MELEE_DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           GITHUB_TOKEN: ${{ github.token }}
           REQUESTED_VERSION: ${{ inputs.version }}
+          REQUESTED_ACTION: ${{ inputs.action }}
+          MESSAGE_IDS: ${{ inputs.message_ids }}
         run: |
           if [ -z "$MELEE_DISCORD_WEBHOOK" ]; then
             echo "::error::DISCORD_WEBHOOK repository secret is not configured; refusing to report a successful Discord post"
             exit 1
           fi
-          if [ "${{ inputs.action }}" = "cleanup" ]; then
-            python3 tools/post_discord.py --delete-ids "${{ inputs.message_ids }}"
+          if [ "$REQUESTED_ACTION" = "cleanup" ]; then
+            python3 tools/post_discord.py --delete-ids "$MESSAGE_IDS"
             exit $?
           fi
           if [ "$GITHUB_EVENT_NAME" = "release" ]; then

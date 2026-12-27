@@ -35,7 +35,7 @@ enum class TrueAspect { Wide16_9 = 0, Wide16_10 = 1, Custom = 2, FitWindow = 3 }
 // The widest and narrowest shapes True widescreen widens to. Wider windows get side bars. 21:9
 // (2560x1080) was the widest clean shape in hidden captures of the menus and 11 stages; at 32:9 the
 // character select backdrop and several stage backgrounds end before the screen edge.
-constexpr float kTrueAspectMax = 64.0f / 27.0f;
+constexpr float kTrueAspectMax = 32.0f / 9.0f;   // 5120x1440 and 7680x2160 (players' ask, 12-24; 64:27 before)
 constexpr float kTrueAspectMin = 4.0f / 3.0f;
 
 // Automatic internal resolution's ceiling on Intel integrated graphics (a chosen resolution is kept as chosen).
@@ -321,6 +321,10 @@ struct RenderOptions {
   // gecko::option_offline_results (host.cpp); Source Port: MU_GAME_OPTION3_SKIP_RESULTS.
   bool results_screen = true;
   static bool& live_results_screen() { static bool value = true; return value; }
+  // "Victory screen online" (Game tab, ini key results_screen_online, off unless the file says 1): Direct, Unranked
+  // and Teams show Melee's results screen after each game, on this player's screen only (MU_GAME_OPTION2_ONLINE_RESULTS).
+  static bool& live_alt_battlefield() { static bool value = false; return value; }
+  static bool& live_results_screen_online() { static bool value = false; return value; }
   // "Show Training mode's HUD" (ini key training_hud, on unless the file says 0). Off, Training's own
   // speed, enemy and damage panels are not drawn while its menu is closed (MU_DISPLAY_HIDE_TRAINING_HUD).
   bool training_hud = true;
@@ -331,6 +335,14 @@ struct RenderOptions {
   // Audio > Mute character voices (Source Port): the fighters' voices play silent.
   static bool& live_mute_voices() { static bool value = false; return value; }
   bool offline_delay = false;
+  bool alt_battlefield = false;
+  // The frame on screen is not a match: menus stop at 64:27, their backgrounds are not drawn any further out (set by each
+  // renderer, every frame). Matches go on to 32:9.
+  static std::atomic<bool>& live_wide_menu() { static std::atomic<bool> value{true}; return value; }
+  bool results_screen_online = false;
+  // What Esc does in the game (ini key esc_key; a player's ask, 12-23): 0 opens Settings, 1 asks to quit and a second Esc
+  // quits, 2 quits at once.
+  int esc_key = 0;
   int offline_delay_frames = 2;  // independent of the online delay; enabled separately for old settings
   // Early inputs (Online, ini key early_inputs3, on unless the file says 0): controller changes go
   // to the other player the moment they happen (host/early_input.h). Applied with
@@ -386,10 +398,15 @@ struct RenderOptions {
   int warmup_watch = 1;
   static int& live_warmup_watch() { static int value = 1; return value; }
   // room_watch: the room's match while watching on the room's character select: 0 in its own window,
-  // this game's window left as it is (the default, as before 0.9.218), 1 a small window over this
-  // game (picture in picture), 2 big, with this game in the small window.
-  int room_watch = 0;
-  static int& live_room_watch() { static int value = 0; return value; }
+  // this game's window left as it is (the default from 0.9.218 to 1.1.13), 1 a small window over this
+  // game (picture in picture), 2 big, with this game in the small window, 3 as large as this game and
+  // over it (the default, owner 12-24), picture in picture one press away. Saved as room_watch_2: the old
+  // key held 0 for everyone who never chose, which reads as 3.
+  int room_watch = 3;
+  static int& live_room_watch() { static int value = 3; return value; }
+  // The small window's border: thickness 0 none, 1 thin, 2 medium, 3 thick, and its colour (pip_border_colour()).
+  int pip_border = 0, pip_border_colour = 0;
+  static std::atomic<int>& live_pip_border() { static std::atomic<int> value{0}; return value; }   // thickness | colour << 4
   int warmup_pip_size = 1;
   static int& live_warmup_pip_size() { static int value = 1; return value; }
   int warmup_pip_corner = 4;
@@ -604,7 +621,8 @@ inline float true_widescreen_aspect(const RenderOptions& options, int client_w, 
     case TrueAspect::FitWindow:
       a = client_w > 0 && client_h > 0 ? (float)client_w / (float)client_h : a; break;
   }
-  return a < kTrueAspectMin ? kTrueAspectMin : a > kTrueAspectMax ? kTrueAspectMax : a;
+  const float widest = RenderOptions::live_wide_menu().load(std::memory_order_relaxed) ? 64.0f / 27.0f : kTrueAspectMax;
+  return a < kTrueAspectMin ? kTrueAspectMin : a > widest ? widest : a;
 }
 
 inline float presented_aspect(const RenderOptions& options, int client_w, int client_h,

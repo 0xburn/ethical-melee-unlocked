@@ -1872,6 +1872,19 @@ void tick() {
       return;
     }
   }
+  // The Mods page's Play on Training Mode CE: straight into its own menu, the Event Match scene it takes over, once
+  // the main menu has been up half a second.
+  {
+    static bool tmce_opened = false;
+    static unsigned tmce_menu_ticks = 0;
+    tmce_menu_ticks = current_major() == kMainMenuMajor ? tmce_menu_ticks + 1 : 0;
+    if (!tmce_opened && host::options.open_mode == "tmce" && tmce_menu_ticks >= 30 && !slippi::playback::enabled()) {
+      tmce_opened = true;
+      host::log("open mode: tmce, Training Mode CE's menu");
+      request_major(0x2B);
+      return;
+    }
+  }
   // Launcher matches start only once the title/main-menu scene is initialized. Both players have
   // explicitly agreed already; the first main supplies an initial fighter to Slippi's normal CSS.
   // This coordinator runs only for static recomp; native uses its game-side online scene bridge.

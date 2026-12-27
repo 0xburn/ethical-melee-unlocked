@@ -50,7 +50,7 @@ Open **PC Settings** in-game with **F1** (or **Start + D-pad Down + Z**):
 
 For Ranked, sign in to Slippi Launcher with an account that has Ranked access. Choose **Online > Ranked**, or press **Tab** during Training and choose **Search > Ranked**.
 
-To play on a different Slippi account on Windows, click **Switch account** next to the account line in the launcher. It lists every account the launcher has seen. Slippi Launcher writes an account's sign-in only when it starts Slippi Dolphin, so sign in there and press **Play** once to add an account to the list.
+On Windows, click **Switch account** on the launcher's account line to choose a Slippi account. To add an account, sign in to it in Slippi Launcher and press **Play** there once.
 
 ## Build
 

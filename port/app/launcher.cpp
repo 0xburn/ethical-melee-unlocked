@@ -60,7 +60,7 @@
 #include "replay_slpz.h"
 #include "launcher_crash_text.h"   // with launcher_crash_zip.h; launcher_crash.inl sits inside the namespace below
 #ifndef MELEE_NO_SLIPPI
-#include "slippi_account.h"
+#include "slippi_account_store.h"
 #include "slippi_profile_fetch.h"
 #include <mutex>
 #endif
@@ -448,14 +448,12 @@ void slippi_profile_refresh(const std::string& uid) {
   }).detach();
 }
 std::filesystem::path slippi_user_dir() { return std::filesystem::path(g_dir) / "User" / "Slippi"; }
-bool g_slippi_pinned = false;   // an account was chosen here, over the Slippi Launcher's own
 std::string slippi_account_line() {
-  // Every sign-in seen is kept for the account picker (choose_slippi_account, slippi_account.h).
+  // Every sign-in seen is kept for the account picker (choose_slippi_account, slippi_account_store.h).
   const auto user_dir = slippi_user_dir();
   slippi::account::capture(user_dir);
-  g_slippi_pinned = (bool)slippi::account::pinned(user_dir);
   if (auto profile = slippi::account::resolve(user_dir)) {
-    slippi::account::remember(user_dir, profile);   // one that only the folder search found
+    if (!slippi::account::pinned(user_dir)) slippi::account::remember(user_dir, profile);   // one only the folder search found
     auto name = slippi::account::text(profile.data, "displayName");
     auto code = slippi::account::text(profile.data, "connectCode");
     const auto uid = slippi::account::text(profile.data, "uid");
@@ -1387,7 +1385,6 @@ void settings_standby_start();
 void settings_standby_stop();
 void choose_rail_image();
 void choose_slippi_account();
-void test_action(const char* what);
 
 void select_tab(int idx) {
   const int previous = g_tab;
@@ -1513,64 +1510,44 @@ void settings_standby_start() {
   CloseHandle(pi.hThread);
   g_settings_standby = pi.hProcess; g_settings_standby_exe = exe;
 }
-// The account picker. The Slippi Launcher writes its sign-in file only when it starts Slippi Dolphin,
-// so switching accounts there did not reach the game. Every sign-in the launcher has seen is saved
-// (slippi_account.h); choosing one here makes it the game folder's own sign-in, which the game reads
-// first. A game that is already running keeps its account until its next Log In or start.
+// The account picker: the saved sign-ins (slippi_account_store.h). Choosing one makes it the game
+// folder's own sign-in, which the game reads first; a running game keeps its account until its next Log In.
 void choose_slippi_account() {
 #ifndef MELEE_NO_SLIPPI
-  enum : UINT { kFollow = 1, kAdd = 2, kPick = 100, kForget = 5000 };
+  enum : UINT { kFollow = 1, kAdd = 2, kPick = 100 };
   const auto user_dir = slippi_user_dir();
   refresh_account_line();   // a sign-in made in the Slippi Launcher since the last look
   const auto accounts = slippi::account::saved(user_dir);
   const std::string active = slippi::account::uid_of(slippi::account::resolve(user_dir));
-  const std::string chosen = slippi::account::uid_of(slippi::account::pinned(user_dir));
-  const auto theirs = slippi::account::followed();
-  auto label = [](const slippi::account::Profile& p) {
-    std::string name = slippi::account::text(p.data, "displayName");
-    if (name.empty()) name = "?";
-    std::wstring text = widen(name + " (" + slippi::account::text(p.data, "connectCode") + ")");
-    for (size_t i = 0; (i = text.find(L'&', i)) != std::wstring::npos; i += 2) text.insert(i, 1, L'&');   // a menu's shortcut mark
-    return text;
-  };
-  HMENU menu = CreatePopupMenu(), forget = CreatePopupMenu();
-  int forgettable = 0;
-  for (size_t i = 0; i < accounts.size() && i < 200; ++i) {
-    const std::string uid = slippi::account::uid_of(accounts[i]);
-    AppendMenuW(menu, MF_STRING | (uid == active ? MF_CHECKED : 0), kPick + (UINT)i, label(accounts[i]).c_str());
-    // The chosen account stays, and one the Slippi Launcher still names would only come straight back.
-    if (uid != chosen && uid != slippi::account::uid_of(theirs)) { AppendMenuW(forget, MF_STRING, kForget + (UINT)i, label(accounts[i]).c_str()); ++forgettable; }
-  }
+  const bool chosen = (bool)slippi::account::pinned(user_dir);
+  // Connect codes only: a saved file keeps the name from its last Slippi Launcher login.
+  auto label = [](const slippi::account::Profile& p) { return widen(slippi::account::text(p.data, "connectCode")); };
+  HMENU menu = CreatePopupMenu();
+  for (size_t i = 0; i < accounts.size(); ++i)
+    AppendMenuW(menu, MF_STRING | (slippi::account::uid_of(accounts[i]) == active ? MF_CHECKED : 0), kPick + (UINT)i, label(accounts[i]).c_str());
   if (!accounts.empty()) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  const auto theirs = slippi::account::followed();
   const std::wstring follow = launcher::lang::txw(L"Follow Slippi Launcher") + (theirs ? L": " + label(theirs) : std::wstring());
-  AppendMenuW(menu, MF_STRING | (chosen.empty() ? MF_CHECKED : 0), kFollow, follow.c_str());
+  AppendMenuW(menu, MF_STRING | (chosen ? 0 : MF_CHECKED), kFollow, follow.c_str());
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kAdd, launcher::lang::txw(L"Add another account...").c_str());
-  if (forgettable) AppendMenuW(menu, MF_POPUP, (UINT_PTR)forget, launcher::lang::txw(L"Forget a saved account").c_str());
   POINT at; GetCursorPos(&at);
-  // Test runs (MELEE_LAUNCHER_TEST_ACCOUNT_PICK): the menu's answer is given, since nobody is there to click.
-  const char* test_pick = g_launcher_test ? std::getenv("MELEE_LAUNCHER_TEST_ACCOUNT_PICK") : nullptr;
-  const UINT picked = test_pick ? (UINT)std::atoi(test_pick)
-                                : (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, at.x, at.y, 0, g_main, nullptr);
-  DestroyMenu(menu);   // takes the Forget menu with it when it was attached
-  if (!forgettable) DestroyMenu(forget);
+  const UINT picked = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, at.x, at.y, 0, g_main, nullptr);
+  DestroyMenu(menu);
   bool ok = true;
   if (picked == kFollow) ok = slippi::account::unpin(user_dir);
-  else if (picked == kAdd && !test_pick)
-    MessageBoxW(g_main, launcher::lang::txw(L"Sign in to the other account in the Slippi Launcher and press Play there once: "
+  else if (picked == kAdd)
+    MessageBoxW(g_main, L"Sign in to the other account in the Slippi Launcher and press Play there once: "
         L"the Slippi Launcher writes an account's sign-in only when it starts Slippi Dolphin.\n\n"
         L"Close Slippi Dolphin and come back here. The account is then in this menu and stays in it, "
-        L"whichever account the Slippi Launcher is on.").c_str(), L"Melee Unlocked", MB_ICONINFORMATION | MB_OK);
-  else if (picked >= kForget && picked - kForget < accounts.size()) ok = slippi::account::forget(user_dir, slippi::account::uid_of(accounts[picked - kForget]));
+        L"whichever account the Slippi Launcher is on.", L"Melee Unlocked Launcher", MB_ICONINFORMATION | MB_OK);
   else if (picked >= kPick && picked - kPick < accounts.size()) ok = slippi::account::pin(user_dir, slippi::account::uid_of(accounts[picked - kPick]));
-  if (!ok && !test_pick)
+  if (!ok)
     MessageBoxW(g_main, (launcher::lang::txw(L"Could not change the Slippi account. Check that this folder can be written:") + L"\n" +
-                         user_dir.wstring()).c_str(), L"Melee Unlocked", MB_ICONWARNING | MB_OK);
+                         user_dir.wstring()).c_str(), L"Melee Unlocked Launcher", MB_ICONWARNING | MB_OK);
   refresh_account_line();
   if (g_slippi_btn) ShowWindow(g_slippi_btn, g_tab == 0 && g_slippi_missing && !vanilla_active() ? SW_SHOW : SW_HIDE);
   invalidate(account_row_rect()); invalidate(slippi_text_rect());
-  if (test_pick) test_action((std::string("slippi account pick ") + test_pick + (ok ? ": " : " failed: ") + g_slippi_line +
-                              (g_slippi_pinned ? " (chosen here)" : " (the Slippi Launcher's)")).c_str());
 #endif
 }
 void choose_rail_image() {
@@ -2358,23 +2335,16 @@ LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_APP + 41: place_play_children(); capture_test_client(hwnd, "launcher-capture.bmp"); return 0;
 #ifndef MELEE_NO_SLIPPI
-    // The account line again when the launcher comes back to the front (a sign-in made in the Slippi
-    // Launcher meanwhile is saved for the picker), and when the server's name for the account arrives.
+    // Back from the Slippi Launcher: a sign-in it wrote meanwhile is saved for the picker. Only known
+    // files are read here; the full refresh (which can search folders) runs only when one changed.
     case WM_ACTIVATEAPP:
-      if (!wp) break;
-      [[fallthrough]];
-    case WM_APP_SLIPPI_PROFILE: {
-      const std::string line_before = g_slippi_line;
-      const bool missing_before = g_slippi_missing;
-      refresh_account_line();
-      if (line_before != g_slippi_line || missing_before != g_slippi_missing) {
+      if (wp && slippi::account::capture(slippi_user_dir()) > 0) {
+        refresh_account_line();
         if (g_slippi_btn) ShowWindow(g_slippi_btn, g_tab == 0 && g_slippi_missing && !vanilla_active() ? SW_SHOW : SW_HIDE);
         place_play_children();
         InvalidateRect(hwnd, nullptr, FALSE);
       }
-      if (msg == WM_APP_SLIPPI_PROFILE) return 0;
       break;
-    }
 #endif
     case WM_PAINT: {
       PAINTSTRUCT ps; HDC dc = BeginPaint(hwnd, &ps);

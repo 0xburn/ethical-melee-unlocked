@@ -4,11 +4,12 @@ import os
 import subprocess
 import tempfile
 import unittest
+from online_menu_test import compiler_command
 
 ROOT = Path(__file__).resolve().parents[2]
 
 PROGRAM = r'''
-#include "slippi_account.h"
+#include "slippi_account_store.h"
 #include <cstdio>
 #include <cstdlib>
 namespace fs = std::filesystem;
@@ -40,52 +41,51 @@ int main(int argc, char** argv) {
   CHECK(unpin(local) && !pin(local, "uidA") && !fs::exists(local / "user.json"));
 
   // The Slippi Launcher's first account is saved, byte for byte, once.
-  const std::string a = sign_in("uidA", "beta", "AAA#1");
+  const std::string a = sign_in("uidA", "A", "BBB#2");
   write(netplay, a);
   CHECK(capture(local, roots) == 1 && capture(local, roots) == 0);
-  CHECK(bytes_of(accounts_dir(local) / "uidA" / "user.json") == a);
-  CHECK(saved(local).size() == 1 && code(resolve(local, roots)) == "AAA#1" && !pinned(local));
+  CHECK(bytes_of(saved_file(local, "uidA")) == a);
+  CHECK(saved(local).size() == 1 && code(resolve(local, roots)) == "BBB#2" && !pinned(local));
 
-  // A second account replaces the Slippi Launcher's file: both stay saved, sorted by name.
-  write(netplay, sign_in("uidB", "Alpha", "BBB#2"));
+  // A second account replaces the Slippi Launcher's file: both stay saved, sorted by connect code.
+  write(netplay, sign_in("uidB", "B", "AAA#1"));
   CHECK(capture(local, roots) == 1);
   auto accounts = saved(local);
-  CHECK(accounts.size() == 2 && code(accounts[0]) == "BBB#2" && code(accounts[1]) == "AAA#1");
-  CHECK(code(resolve(local, roots)) == "BBB#2");
+  CHECK(accounts.size() == 2 && code(accounts[0]) == "AAA#1" && code(accounts[1]) == "BBB#2");
+  CHECK(code(resolve(local, roots)) == "AAA#1");
 
   // Choosing the first one plays on it whatever the Slippi Launcher's file says.
   CHECK(pin(local, "uidA"));
-  CHECK(bytes_of(local / "user.json") == a && !fs::exists(local / "user.json.new"));
-  CHECK(code(resolve(local, roots)) == "AAA#1" && uid_of(pinned(local)) == "uidA" && code(followed(roots)) == "BBB#2");
+  CHECK(bytes_of(local / "user.json") == a && !fs::exists(local / "user.json.tmp"));
+  CHECK(code(resolve(local, roots)) == "BBB#2" && uid_of(pinned(local)) == "uidA" && code(followed(roots)) == "AAA#1");
   CHECK(capture(local, roots) == 0);
 
-  // The chosen account cannot be dropped; the other can, and returns while the Slippi Launcher names it.
-  CHECK(!forget(local, "uidA") && saved(local).size() == 2);
-  CHECK(forget(local, "uidB") && saved(local).size() == 1 && !fs::exists(accounts_dir(local) / "uidB"));
-  CHECK(capture(local, roots) == 1 && saved(local).size() == 2);
-
-  // A renewed play key reaches the saved copy; the chosen file changes only when chosen again.
-  const std::string renewed = sign_in("uidB", "Alpha", "BBB#2", "new-key");
+  // A renewed sign-in for the chosen account flows Slippi Launcher -> saved copy -> chosen file, and stays.
+  const std::string renewed = sign_in("uidA", "A2", "BBB#2", "new-key");
   write(netplay, renewed);
-  CHECK(capture(local, roots) == 1 && bytes_of(accounts_dir(local) / "uidB" / "user.json") == renewed);
-  CHECK(bytes_of(local / "user.json") == a);
+  CHECK(capture(local, roots) == 2);
+  CHECK(bytes_of(saved_file(local, "uidA")) == renewed && bytes_of(local / "user.json") == renewed);
+  CHECK(capture(local, roots) == 0 && capture(local, roots) == 0);
+  // An older chosen file never overwrites the saved copy.
+  write(local / "user.json", a);
+  CHECK(capture(local, roots) == 1 && bytes_of(saved_file(local, "uidA")) == renewed && bytes_of(local / "user.json") == renewed);
 
   // Following the Slippi Launcher again removes only the local file.
   CHECK(unpin(local) && !fs::exists(local / "user.json") && saved(local).size() == 2);
   CHECK(code(resolve(local, roots)) == "BBB#2");
 
-  // A sign-in file somebody put in the local folder by hand is saved before it is removed.
-  write(local / "user.json", sign_in("uidC", "Gamma", "CCC#3"));
-  CHECK(code(resolve(local, roots)) == "CCC#3" && saved(local).size() == 2);
+  // A sign-in file put in the local folder by hand is saved when first seen, and kept after Follow.
+  write(local / "user.json", sign_in("uidC", "C", "CCC#3"));
+  CHECK(code(resolve(local, roots)) == "CCC#3" && capture(local, roots) == 1 && saved(local).size() == 3);
   CHECK(unpin(local) && !fs::exists(local / "user.json") && saved(local).size() == 3);
-  // One that is not a usable sign-in is left where it is.
+  // One that is not a sign-in (the tools' signed-out "{}") is ignored, and Follow leaves it alone.
   write(local / "user.json", "{}");
-  CHECK(!unpin(local) && fs::exists(local / "user.json"));
+  CHECK(!pinned(local) && capture(local, roots) == 0 && unpin(local) && bytes_of(local / "user.json") == "{}");
   fs::remove(local / "user.json");
 
-  // Ids are folder names: nothing outside Accounts can be named, read or removed.
+  // Ids are folder names: nothing outside Accounts can be named, read or written.
   for (const char* bad : {"", "..", "../uidA", "uid/A", "uid\\A", "a b", "C:evil"})
-    CHECK(!uid_is_safe(bad) && !pin(local, bad) && !forget(local, bad));
+    CHECK(!uid_is_safe(bad) && !pin(local, bad));
   write(netplay, sign_in("../escape", "Evil", "EVL#1"));
   CHECK(capture(local, roots) == 0 && saved(local).size() == 3 && !fs::exists(local / "escape"));
   // A saved file that names another account, or sits in a folder that is not an id, is not listed.
@@ -97,7 +97,7 @@ int main(int argc, char** argv) {
   write(netplay, nlohmann::json{{"uid", "uidD"}, {"playKey", "k"}, {"displayName", "NoCode"}}.dump());
   CHECK(capture(local, roots) == 0 && saved(local).size() == 3);
 
-  std::puts("saved accounts: capture, choose, follow, forget and unsafe ids passed");
+  std::puts("saved accounts: capture, choose, follow, renewal and unsafe ids passed");
   return 0;
 }
 '''
@@ -109,7 +109,7 @@ class SlippiAccountStoreTest(unittest.TestCase):
             exe = Path(folder) / 'store'
             source = Path(folder) / 'store.cpp'
             source.write_text(PROGRAM)
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17',
+            subprocess.run([*compiler_command(), '-std=c++17',
                             '-I', str(ROOT / 'port/runtime/hle'), '-I', str(ROOT / 'port/third_party'),
                             str(source), '-o', str(exe)], check=True)
             env = os.environ.copy()
@@ -119,11 +119,11 @@ class SlippiAccountStoreTest(unittest.TestCase):
 
     def test_launcher_offers_the_picker(self):
         launcher = (ROOT / 'port/app/launcher.cpp').read_text(encoding='utf-8')
-        line = launcher.split('std::string slippi_account_line()', 1)[1].split('\n}\n', 1)[0]
+        line = launcher.split('std::string slippi_account_line() {', 1)[1].split('\n}\n', 1)[0]
         self.assertLess(line.index('account::capture'), line.index('account::resolve'))
-        menu = launcher.split('void choose_slippi_account()', 2)[2]
-        for call in ('account::saved', 'account::pin', 'account::unpin', 'account::forget', 'TrackPopupMenu'):
-            self.assertIn(call, menu.split('\n}\n', 1)[0], call)
+        menu = launcher.split('void choose_slippi_account() {', 1)[1].split('\n}\n', 1)[0]
+        for call in ('account::saved', 'account::pin', 'account::unpin', 'TrackPopupMenu'):
+            self.assertIn(call, menu, call)
 
 
 if __name__ == '__main__':

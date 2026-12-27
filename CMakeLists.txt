@@ -59,6 +59,8 @@ target_compile_features(port_gx_object_layout_test PRIVATE cxx_std_17)
 add_test(NAME port_gx_object_layout COMMAND port_gx_object_layout_test)
 add_test(NAME port_slippi_agent_lock COMMAND "${Python3_EXECUTABLE}" -B
   "${CMAKE_CURRENT_SOURCE_DIR}/port/tests/slippi_agent_lock_test.py")
+add_test(NAME port_slippi_account_store COMMAND "${Python3_EXECUTABLE}" -B
+  "${CMAKE_CURRENT_SOURCE_DIR}/port/tests/slippi_account_store_test.py")
 add_test(NAME port_pipeline_cache_wiring COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/port/tests/pipeline_cache_wiring_test.py")
 add_executable(port_slippi_address_test port/tests/slippi_address_test.cpp)
 target_include_directories(port_slippi_address_test PRIVATE port/runtime/hle)

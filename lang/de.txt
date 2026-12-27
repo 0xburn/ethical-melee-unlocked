@@ -128,7 +128,6 @@ crash.offer = Das Spiel ist abgestürzt. Einen Absturzbericht senden, damit der 
 @Launcher color = Launcher-Farbe
 @Change look = Aussehen ändern
 @Switch account = Konto wechseln
-@Follow Slippi Launcher = Slippi Launcher folgen
 @Add another account... = Weiteres Konto hinzufügen...
 @Sign in to the other account in the Slippi Launcher and press Play there once: the Slippi Launcher writes an account's sign-in only when it starts Slippi Dolphin.\n\nClose Slippi Dolphin and come back here. The account is then in this menu and stays in it, whichever account the Slippi Launcher is on. = Melde dich im Slippi Launcher beim anderen Konto an und drücke dort einmal Play: Der Slippi Launcher schreibt die Anmeldung eines Kontos erst, wenn er Slippi Dolphin startet.\n\nSchließe Slippi Dolphin und komm hierher zurück. Das Konto ist dann in diesem Menü und bleibt dort, egal welches Konto im Slippi Launcher aktiv ist.
 @Could not change the Slippi account. Check that this folder can be written: = Das Slippi-Konto konnte nicht gewechselt werden. Prüfe, ob in diesen Ordner geschrieben werden kann:

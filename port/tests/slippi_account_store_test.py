@@ -35,10 +35,11 @@ int main(int argc, char** argv) {
   const fs::path launcher = root / "Roaming" / "Slippi Launcher";
   const fs::path netplay = launcher / "netplay" / "User" / "Slippi" / "user.json";
   const std::vector<fs::path> roots{launcher};
+  const fs::path none = root / "none";   // resolve() with no local file: the Slippi Launcher's account
 
-  // Nothing yet: no accounts, nothing chosen, and following the Slippi Launcher is already the state.
-  CHECK(saved(local).empty() && !pinned(local) && !followed(roots) && capture(local, roots) == 0);
-  CHECK(unpin(local) && !pin(local, "uidA") && !fs::exists(local / "user.json"));
+  // Nothing yet: no accounts and nothing chosen.
+  CHECK(saved(local).empty() && !pinned(local) && !resolve(none, roots) && capture(local, roots) == 0);
+  CHECK(!pin(local, "uidA") && !fs::exists(local / "user.json"));
 
   // The Slippi Launcher's first account is saved, byte for byte, once.
   const std::string a = sign_in("uidA", "A", "BBB#2");
@@ -57,30 +58,28 @@ int main(int argc, char** argv) {
   // Choosing the first one plays on it whatever the Slippi Launcher's file says.
   CHECK(pin(local, "uidA"));
   CHECK(bytes_of(local / "user.json") == a && !fs::exists(local / "user.json.tmp"));
-  CHECK(code(resolve(local, roots)) == "BBB#2" && uid_of(pinned(local)) == "uidA" && code(followed(roots)) == "AAA#1");
+  CHECK(code(resolve(local, roots)) == "BBB#2" && uid_of(pinned(local)) == "uidA" && code(resolve(none, roots)) == "AAA#1");
   CHECK(capture(local, roots) == 0);
 
-  // A renewed sign-in for the chosen account flows Slippi Launcher -> saved copy -> chosen file, and stays.
+  // A renewed sign-in in the Slippi Launcher's file reaches the saved copy; the chosen file is left as chosen.
   const std::string renewed = sign_in("uidA", "A2", "BBB#2", "new-key");
   write(netplay, renewed);
-  CHECK(capture(local, roots) == 2);
-  CHECK(bytes_of(saved_file(local, "uidA")) == renewed && bytes_of(local / "user.json") == renewed);
-  CHECK(capture(local, roots) == 0 && capture(local, roots) == 0);
-  // An older chosen file never overwrites the saved copy.
-  write(local / "user.json", a);
-  CHECK(capture(local, roots) == 1 && bytes_of(saved_file(local, "uidA")) == renewed && bytes_of(local / "user.json") == renewed);
+  CHECK(capture(local, roots) == 1 && capture(local, roots) == 0);
+  CHECK(bytes_of(saved_file(local, "uidA")) == renewed && bytes_of(local / "user.json") == a);
+  // Choosing it again picks up the renewal.
+  CHECK(pin(local, "uidA") && bytes_of(local / "user.json") == renewed);
 
-  // Following the Slippi Launcher again removes only the local file.
-  CHECK(unpin(local) && !fs::exists(local / "user.json") && saved(local).size() == 2);
-  CHECK(code(resolve(local, roots)) == "BBB#2");
+  // Another writer of the chosen file (the launcher's nickname update) is never undone.
+  const std::string nicknamed = sign_in("uidA", "A3", "BBB#2", "new-key");
+  write(local / "user.json", nicknamed);
+  CHECK(capture(local, roots) == 0 && capture(local, roots) == 0 && bytes_of(local / "user.json") == nicknamed);
 
-  // A sign-in file put in the local folder by hand is saved when first seen, and kept after Follow.
+  // A sign-in file put in the local folder by hand is saved when first seen.
   write(local / "user.json", sign_in("uidC", "C", "CCC#3"));
   CHECK(code(resolve(local, roots)) == "CCC#3" && capture(local, roots) == 1 && saved(local).size() == 3);
-  CHECK(unpin(local) && !fs::exists(local / "user.json") && saved(local).size() == 3);
-  // One that is not a sign-in (the tools' signed-out "{}") is ignored, and Follow leaves it alone.
+  // One that is not a sign-in (the tools' signed-out "{}") is ignored and left alone.
   write(local / "user.json", "{}");
-  CHECK(!pinned(local) && capture(local, roots) == 0 && unpin(local) && bytes_of(local / "user.json") == "{}");
+  CHECK(!pinned(local) && capture(local, roots) == 0 && bytes_of(local / "user.json") == "{}");
   fs::remove(local / "user.json");
 
   // Ids are folder names: nothing outside Accounts can be named, read or written.
@@ -97,7 +96,7 @@ int main(int argc, char** argv) {
   write(netplay, nlohmann::json{{"uid", "uidD"}, {"playKey", "k"}, {"displayName", "NoCode"}}.dump());
   CHECK(capture(local, roots) == 0 && saved(local).size() == 3);
 
-  std::puts("saved accounts: capture, choose, follow, renewal and unsafe ids passed");
+  std::puts("saved accounts: capture, choose, renewal and unsafe ids passed");
   return 0;
 }
 '''
@@ -122,7 +121,7 @@ class SlippiAccountStoreTest(unittest.TestCase):
         line = launcher.split('std::string slippi_account_line() {', 1)[1].split('\n}\n', 1)[0]
         self.assertLess(line.index('account::capture'), line.index('account::resolve'))
         menu = launcher.split('void choose_slippi_account() {', 1)[1].split('\n}\n', 1)[0]
-        for call in ('account::saved', 'account::pin', 'account::unpin', 'TrackPopupMenu'):
+        for call in ('account::saved', 'account::pin', 'TrackPopupMenu'):
             self.assertIn(call, menu, call)
 
 

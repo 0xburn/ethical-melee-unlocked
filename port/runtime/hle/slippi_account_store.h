@@ -6,10 +6,8 @@
 #include <utility>
 
 namespace slippi::account {
-// The Slippi Launcher writes one sign-in file, and only when it starts Slippi Dolphin, so the game
-// stayed on whichever account last pressed Play there. Each sign-in seen is kept as
-// <local user folder>/Accounts/<uid>/user.json; the chosen one is copied to <local user folder>/user.json,
-// which resolve() reads first. Copies only flow away from the Slippi Launcher's file.
+// Saved sign-ins are <local user folder>/Accounts/<uid>/user.json; the chosen one is copied to
+// <local user folder>/user.json, which resolve() reads first.
 inline std::filesystem::path accounts_dir(const std::filesystem::path& local_user_dir) {
   return local_user_dir / "Accounts";
 }
@@ -71,11 +69,11 @@ inline bool remember(const std::filesystem::path& local_user_dir, const Profile&
   const std::string uid = uid_of(profile);
   return uid_is_safe(uid) && detail::copy_if_different(profile.file, saved_file(local_user_dir, uid));
 }
-// The account chosen in the picker: the local sign-in file, or nothing when the Slippi Launcher's is followed.
+// The account chosen in the picker: the local sign-in file, or nothing when none was chosen.
 inline Profile pinned(const std::filesystem::path& local_user_dir) { return read(local_user_dir / "user.json"); }
 
-// Saves the sign-ins at the Slippi Launcher's known places (no folder search), and brings the chosen
-// account's file up to date with its saved copy. Returns how many files changed.
+// Saves the sign-ins at the Slippi Launcher's known places (no folder search), and a chosen file put
+// there by hand. The chosen file itself is written only by pin(). Returns how many saved copies changed.
 inline int capture(const std::filesystem::path& local_user_dir,
                    const std::vector<std::filesystem::path>& roots = launcher_roots()) {
   if (host::test_env::agent_copy()) return 0;
@@ -84,13 +82,8 @@ inline int capture(const std::filesystem::path& local_user_dir,
   for (const auto& file : sign_in_files(local_user_dir, roots))
     if (file != local)
       if (auto profile = read(file)) changed += remember(local_user_dir, profile) ? 1 : 0;
-  if (const auto chosen = pinned(local_user_dir)) {
-    const auto copy = saved_file(local_user_dir, uid_of(chosen));
-    // A chosen file with no saved copy (put there by hand) is saved; otherwise the saved copy wins.
-    if (!uid_is_safe(uid_of(chosen))) return changed;
-    if (!read(copy)) changed += remember(local_user_dir, chosen) ? 1 : 0;
-    else changed += detail::copy_if_different(copy, local) ? 1 : 0;
-  }
+  if (const auto chosen = pinned(local_user_dir); chosen && uid_is_safe(uid_of(chosen)))
+    if (!read(saved_file(local_user_dir, uid_of(chosen)))) changed += remember(local_user_dir, chosen) ? 1 : 0;
   return changed;
 }
 // The saved accounts, by connect code. A folder whose file is not that account's is skipped.
@@ -117,17 +110,5 @@ inline bool pin(const std::filesystem::path& local_user_dir, const std::string& 
   std::string bytes;
   if (!profile || uid_of(profile) != uid || !detail::read_bytes(copy, bytes)) return false;
   return detail::write_bytes(local_user_dir / "user.json", bytes);
-}
-// Back to the Slippi Launcher's account. A local sign-in is saved first, so it is never the only copy;
-// a local file that is not a sign-in (the tools' "{}" for a signed-out run) is already ignored, and left.
-inline bool unpin(const std::filesystem::path& local_user_dir) {
-  const auto file = local_user_dir / "user.json";
-  const auto profile = read(file);
-  if (!profile) return true;
-  if (!uid_is_safe(uid_of(profile))) return false;
-  remember(local_user_dir, profile);
-  if (!read(saved_file(local_user_dir, uid_of(profile)))) return false;
-  std::error_code ec;
-  return std::filesystem::remove(file, ec) && !ec;
 }
 }  // namespace slippi::account

@@ -124,9 +124,10 @@ inline std::vector<std::filesystem::path> settings_builds(const std::filesystem:
   return builds;
 }
 
-// The account the Slippi Launcher's own files name, whatever the local folder holds.
-inline Profile followed(const std::vector<std::filesystem::path>& roots = launcher_roots()) {
+inline Profile resolve(const std::filesystem::path& local_user_dir,
+                       const std::vector<std::filesystem::path>& roots = launcher_roots()) {
   if (host::test_env::agent_copy()) return {};
+  if (auto profile = read(local_user_dir / "user.json")) return profile;
   for (const auto& root : roots) {
     for (const char* build : {"netplay", "playback"})
       if (auto profile = read(root / build / "User" / "Slippi" / "user.json")) return profile;
@@ -136,12 +137,6 @@ inline Profile followed(const std::vector<std::filesystem::path>& roots = launch
     if (auto profile = search(root, 4, remaining)) return profile;
   }
   return {};
-}
-inline Profile resolve(const std::filesystem::path& local_user_dir,
-                       const std::vector<std::filesystem::path>& roots = launcher_roots()) {
-  if (host::test_env::agent_copy()) return {};
-  if (auto profile = read(local_user_dir / "user.json")) return profile;
-  return followed(roots);
 }
 
 // Why resolve() found nothing, so the launcher can say what to do instead of "log in" to a player

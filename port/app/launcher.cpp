@@ -1540,33 +1540,25 @@ void settings_standby_start() {
   CloseHandle(pi.hThread);
   g_settings_standby = pi.hProcess; g_settings_standby_exe = exe;
 }
-// The account picker: the saved sign-ins (slippi_account_store.h). Choosing one makes it the game
-// folder's own sign-in, which the game reads first; a running game keeps its account until its next Log In.
+// The saved Slippi accounts (slippi_account_store.h); a running game keeps its account until its next Log In.
 void choose_slippi_account() {
 #ifndef MELEE_NO_SLIPPI
-  enum : UINT { kFollow = 1, kAdd = 2, kPick = 100 };
+  enum : UINT { kAdd = 1, kPick = 100 };
   const auto user_dir = slippi_user_dir();
-  refresh_account_line();   // a sign-in made in the Slippi Launcher since the last look
   const auto accounts = slippi::account::saved(user_dir);
-  const std::string active = slippi::account::uid_of(slippi::account::resolve(user_dir));
-  const bool chosen = (bool)slippi::account::pinned(user_dir);
+  const std::string chosen = slippi::account::uid_of(slippi::account::pinned(user_dir));
   // Connect codes only: a saved file keeps the name from its last Slippi Launcher login.
   auto label = [](const slippi::account::Profile& p) { return widen(slippi::account::text(p.data, "connectCode")); };
   HMENU menu = CreatePopupMenu();
   for (size_t i = 0; i < accounts.size(); ++i)
-    AppendMenuW(menu, MF_STRING | (slippi::account::uid_of(accounts[i]) == active ? MF_CHECKED : 0), kPick + (UINT)i, label(accounts[i]).c_str());
+    AppendMenuW(menu, MF_STRING | (slippi::account::uid_of(accounts[i]) == chosen ? MF_CHECKED : 0), kPick + (UINT)i, label(accounts[i]).c_str());
   if (!accounts.empty()) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  const auto theirs = slippi::account::followed();
-  const std::wstring follow = launcher::lang::txw(L"Follow Slippi Launcher") + (theirs ? L": " + label(theirs) : std::wstring());
-  AppendMenuW(menu, MF_STRING | (chosen ? 0 : MF_CHECKED), kFollow, follow.c_str());
-  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kAdd, launcher::lang::txw(L"Add another account...").c_str());
   POINT at; GetCursorPos(&at);
   const UINT picked = (UINT)TrackPopupMenu(menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, at.x, at.y, 0, g_main, nullptr);
   DestroyMenu(menu);
   bool ok = true;
-  if (picked == kFollow) ok = slippi::account::unpin(user_dir);
-  else if (picked == kAdd)
+  if (picked == kAdd)
     MessageBoxW(g_main, L"Sign in to the other account in the Slippi Launcher and press Play there once: "
         L"the Slippi Launcher writes an account's sign-in only when it starts Slippi Dolphin.\n\n"
         L"Close Slippi Dolphin and come back here. The account is then in this menu and stays in it, "
